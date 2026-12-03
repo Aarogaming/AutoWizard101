@@ -1,0 +1,145 @@
+# End-to-end wiring audit (Claude, started 2026-12-03)
+
+Owner request: check that the repository is not only wired but logically sound, from one end to the
+other: every part has a caller, inputs, outputs and the support it needs.
+
+This is an offline source audit. It is not a live qualification and nothing here was run against the
+game client. Entries are appended as the audit proceeds; corrections are new entries.
+
+Owned path for this audit: this file. Source fixes are committed separately, one concern each.
+
+## Method and limits
+
+- Rust reachability: a name-based scan of `crates/` and `MaelstromNavigation/` at `60cb5517`, with
+  comments, strings and `#[cfg(test)]` items removed. Roots are the declared binaries and files with
+  exported (`no_mangle`) symbols. Shared names create extra edges, so the scan **under-reports**
+  unwired code: "unreachable" is a strong signal, "reachable" is not proof of a live caller.
+- Pipe commands: string search for each command name in tracked source. A sender that builds command
+  names at run time or passes them through from a user would not be seen.
+- Neither scan judges logic. Logic checks are recorded per path below.
+
+## E-001 — Rust modules no entry point reaches
+
+241 non-test modules, 202 reached, 36 with public items not reached (about 7,155 of 166,647 lines).
+Largest:
+
+| Module | Lines |
+|---|---|
+| `crates/maelstrom-core/src/card_instance_tracker.rs` | 851 |
+| `crates/maelstrom-fallback/src/pet_dance.rs` | 713 |
+| `crates/maelstrom-reflex/src/reflex_coordinator.rs` | 579 |
+| `crates/maelstrom-reflex/src/replay_ring.rs` | 544 |
+| `crates/maelstrom-core/src/classic_ml.rs` | 501 |
+| `crates/maelstrom-platform/src/combat_fusion.rs` | 358 |
+| `crates/maelstrom-core/src/subsystem.rs` | 267 |
+| `crates/maelstrom-core/src/pack_store.rs` | 243 |
+| `crates/maelstrom-core/src/rubric_frame.rs` | 218 |
+| `crates/maelstrom-reflex/src/audio_reflex.rs` | 194 |
+| `crates/maelstrom-reflex/src/optical_flow.rs` | 186 |
+
+The rest are each under 165 lines: waypoint feedback, state hash, causal DAG, WAD reader, bazaar bot,
+calibration, gameplay pause clock, SIMD HDC, trace context, keybind import, pane signature, session
+lifecycle, kinetic bus, telemetry oracle, navigation planner/world/qualification/location/prompt,
+audio capture, IPC and binary bus, encounter reactions, player controller, reflex `lib.rs`.
+
+Status: open. Each needs a decision: wire to a caller, keep as a tested library, or retire.
+
+## E-002 — Deck pipe commands and who sends them
+
+131 commands are advertised and all 131 have a handler.
+
+| Sent by | Commands |
+|---|---|
+| Non-test source | 45 |
+| Tests only | 41 |
+| Documents or data files only | 15 |
+| Nothing found | 30 |
+
+So 86 commands have a handler but no sender found in non-test source. Generic pass-through clients may
+reach some of them by hand.
+
+## E-003 — Paths with a handler but no operator or runtime caller
+
+| Path | Finding | Status |
+|---|---|---|
+| `ll-hook-reset` | The only thing that clears the Escape hard-stop and takeover latches (owner decision 2026-12-02). Only tests send it: no Studio, C# or runner control does. | open, wiring gap |
+| `fn-request-eval`, `w101-fetch-quest-plan-step`, `w101-fetch-quest-reset`, `w101-parse-quest-intent`, `w101-detect-quest-arrow` | The fetch-quest planner and its executor check run only from tests. | open |
+| `data-subscribe`, `data-poll-subscriber`, `data-unsubscribe` | No non-test subscriber. | open |
+| Resident vitals | The resident data server gets vitals when `evaluate-sensors` is requested, or from `data-ingest-adapter-snapshot` (tests only). No background sampler was found on this path. | open, to confirm |
+| `actuate-manifest-action`, `actuate-relative-look`, `steer-relative-look` | Only tests send them. | open, expected until live qualification |
+
+## E-004 — C# and Python
+
+C#: of 662 non-test files declaring types, a name-based walk from the `Main` methods did not reach 90.
+Projects with top-level statements (`MaelstromBot.Server`, `DevTools/FunctionalTestRunner`) and the
+sample plugin are false positives of that rule.
+
+One chain was confirmed by search: nothing outside tests constructs or calls
+`W101AccountScheduleRunner`. It is the caller of `W101WholeGameConductor`, which is the only non-test
+caller found for `W101AutopilotOperation` and `W101DailyCircuitOperation`. So the C# daily circuit,
+autopilot and whole-game conductor have no route from the application. `AGENTS.md` names
+`W101AccountScheduleRunner` as one of the two permitted schedulers. Status: open, wiring gap.
+
+Python: of 195 top-level tools, 76 are named by no non-test code or configuration; 69 of those are
+documented manual tools. Named only by their own tests: `audit_combat_turn_receipts.py`,
+`build_dodge_exploration_pack.py`, `check_capability_inventory.py`, `loop_timing_report.py`,
+`model_event_decoding.py`, `sorcery_stones_special_model.py`, `w101_resources.py`.
+
+## E-005 — Logic trace: standalone runner live loop
+
+Path: `maelstrom-runner` (feature `w101-builtin`, no `--dry-run`) → `run_legacy_w101_cli` →
+`PlatformRuntimeRunner::tick` → `AutonomousGameEngine::step` → native actuator.
+
+| ID | Finding | Status |
+|---|---|---|
+| E-005a | No input lease was taken before native dispatch, so the runner could drive a client alongside the resident host. | fixed in `a9ca8e8e` (`--data-dir` plus byte-0 lease); Rust gate passed |
+| E-005b | `run_runner_session` passes `verified = true` as a literal on every tick. The focus supervisor's runaway watchdog counts unverified cycles, so it cannot trigger; the supervisor's verification gate always passes. | open |
+| E-005c | The loop supplies no pose, hazards, pips, hand, player or enemies, so pose-driven steering has no input there. | open |
+| E-005d | With a hand read from pixels, the runner invents 4 pips, a Fire wizard, one Storm enemy with 1000 health, and card school, cost and damage. Combat choices then rest on made-up inputs; only the health and mana gauges gate them. | open, needs a decision before any live combat through this path |
+| E-005e | The actuator's default does not require the window to be foreground, no low-level hooks are installed on this path, and there is no countdown; Escape is polled and the focus supervisor runs. | open |
+| E-005f | Route hops record `arrival_error_units: 0.0` and `succeeded: true` as training samples without measuring arrival error. | open |
+
+## E-006 — Owner decision on combat with missing data (2026-12-03)
+
+Owner: avoid combat if able, but do not flee because of a momentary data loss; a reading that was
+full three seconds ago, with no visible damage since, can be tracked and deduced.
+
+Landed as `db848882`; Rust gate passed. The first attempt failed the gate on one platform test that
+expected a pixel-only duel to commit a turn; it now expects no plan from pixels alone and a commit
+only when a host supplies the combat data.
+
+- A health or mana reading carries for up to 5 s so an ongoing duel can still be planned. It is
+  dropped once the engine spends a turn, the window loses focus or the mouse is taken over.
+- Flee judges observed health only. A possibly fight-starting interact still needs a direct reading.
+- E-005d: the runner no longer invents pips, wizard or enemy from pixel-read cards, so that path
+  plans no turn until real combat data is supplied.
+
+Limit: damage that happens while the gauge is hidden is not detected; the 5 s bound is the only guard.
+Not carried over: the C# autopilot and the Rust `quest_combat_autopilot` tick.
+
+## E-007 — Full gate on `60cb5517`
+
+`python tools/local_gate.py --head --full` passed, on a throwaway checkout of HEAD:
+
+| Check | Result |
+|---|---|
+| Rust tests | passed |
+| .NET tests | 5842 passed, 3 skipped, 0 failed |
+| Python tests | 1405 run, OK, 15 skipped |
+| Board, claim evidence, response format, text encoding | passed |
+
+Not covered by this gate: the node and toolkit CI jobs, and anything live. Passing tests do not
+contradict E-001 to E-005: unwired code is tested in isolation.
+
+## E-008 — Pipe fields sent against fields read
+
+41 sender sites with literal command objects, covering 28 commands. For 23 of those commands the
+handler reads its fields inline and could be compared: no sender puts a field on a command that the
+handler does not read (the one hit is a C# result object in `MaelstromCli`, not a request). Not
+compared: `evaluate-sensors`, `host-tick`, `leaf-execute-sequence`, `preflight-window`,
+`recording-env-import`, and senders that build commands dynamically. Missing optional fields were not
+judged.
+
+## Pending sections
+
+Logic traces of the resident host, the C# application entry and the data service.
