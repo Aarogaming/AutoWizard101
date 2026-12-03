@@ -451,7 +451,9 @@ pub fn run_dst_fault_simulation(seed: u64, virtual_ticks: u32) -> DstSimulationR
         faults_injected += 1;
 
         let recovered_cleanly = match kind {
-            DstFaultKind::MidHoldPanic => verify_panic_unwind_releases_all_inputs().unwrap_or(false),
+            DstFaultKind::MidHoldPanic => {
+                verify_panic_unwind_releases_all_inputs().unwrap_or(false)
+            }
             DstFaultKind::FocusLost
             | DstFaultKind::WgcDeviceLost
             | DstFaultKind::DxgiHdrToggle
@@ -594,27 +596,274 @@ pub struct MultiGameDstReport {
     /// Dodge only: world ticks simulated (120 per second of game time).
     #[serde(default)]
     pub dodge_world_ticks: u32,
-    /// True iff every identity fault was rejected by the scheduler, no vetoed or unverified tick
-    /// was selected, at least one WASM decision ran, and no key is left down.
+    /// Number of `.mpck` cartridges packed, integrity/schema-verified, and SHA-256 sidecar checked
+    /// before executing the simulation loop (`3`, one per game).
+    #[serde(default)]
+    pub mpck_cartridges_verified: u32,
+    /// Leaf actions executed through `crate::leaf_executor::execute_leaf_intent` returning
+    /// `ReceiptOutcome::Simulated`.
+    #[serde(default)]
+    pub leaf_receipts_simulated: u32,
+    /// Unexpected `ReceiptOutcome::Rejected` results from `LeafExecutor` on nominally valid ticks.
+    #[serde(default)]
+    pub leaf_unexpected_rejections: u32,
+    /// Synthetic W101 Pet Dance mock world: full visits exited only after `rounds_won >= 4`.
+    #[serde(default)]
+    pub w101_visits_completed: u32,
+    /// Synthetic W101 Pet Dance mock world: exits attempted before `rounds_won >= 4` (must be 0).
+    #[serde(default)]
+    pub w101_early_exits: u32,
+    /// Synthetic Minecraft Redstone Farm mock world: harvest flushes executed at mature stage (`>= 7`).
+    #[serde(default)]
+    pub mc_harvest_cycles_completed: u32,
+    /// Synthetic Minecraft Redstone Farm mock world: harvest flushes attempted before maturity (must be 0).
+    #[serde(default)]
+    pub mc_premature_flushes: u32,
+    /// True iff all `.mpck` cartridges verified, every identity fault was rejected by the
+    /// scheduler, no vetoed or unverified tick was selected, `LeafExecutor` produced zero
+    /// unexpected rejections, W101/MC mock worlds completed cycles with zero early exits or
+    /// premature flushes, and zero keys/mouse buttons were left down.
     pub passed: bool,
 }
 
-/// Executes a deterministic multi-game fault-injection simulation (part of `O2.1`) across
-/// `w101`, `minecraft`, and `dodge`, exercising `WorkspacePortfolioScheduler`, sandboxed `.wat`
-/// WASM sidecars, `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
+/// Synthetic offline state machine for W101 Pet Dance round progression (`O2.1` DST).
 ///
-/// Scope (2026-12-02): Dodge is closed loop. Each tick the nearest mob's side in
-/// `crate::dodge_world` becomes the sidecar request, the sidecar's lane choice becomes the key,
-/// and the key moves the player for 8 world ticks (one ~66 ms action); a hit restarts the world.
-/// W101 and Minecraft are still open loop: a fixed request and a fixed key, no world state.
-/// `.mpck` loading and `LeafExecutor` are not in the loop. What it does verify: the scheduler
-/// itself (not this harness) refuses every safety-vetoed and unverified-identity tick, a stale
-/// frame skips actuation, and the mock backend ends with no key held. Loading screens (multi-tick, through the scheduler's veto)
-/// and dropped clicks (key sent, never delivered to the world) are also injected.
+/// NOTE: Synthetic offline test model only — step thresholds (`W101_STEPS_PER_ROUND = 3`,
+/// `W101_MAX_XP_ROUNDS = 4`) model the `w101_minigame_adapter.wat` contract (`>= '4'` triggers
+/// `ExitAfterMaxXp`) and do NOT claim live W101 timing calibration.
+#[derive(Debug, Clone, Default)]
+struct W101PetDanceMockWorld {
+    rounds_won: u8,
+    step_progress: u8,
+    visits_completed: u32,
+    early_exits: u32,
+}
+
+const W101_STEPS_PER_ROUND: u8 = 3;
+const W101_MAX_XP_ROUNDS: u8 = 4;
+
+impl W101PetDanceMockWorld {
+    fn sidecar_request_byte(&self) -> [u8; 1] {
+        [b'0' + self.rounds_won.min(9)]
+    }
+
+    fn apply_continue_step(&mut self) {
+        if self.rounds_won < W101_MAX_XP_ROUNDS {
+            self.step_progress = self.step_progress.saturating_add(1);
+            if self.step_progress >= W101_STEPS_PER_ROUND {
+                self.step_progress = 0;
+                self.rounds_won = self.rounds_won.saturating_add(1);
+            }
+        }
+    }
+
+    fn apply_exit(&mut self) {
+        if self.rounds_won >= W101_MAX_XP_ROUNDS {
+            self.visits_completed = self.visits_completed.saturating_add(1);
+            self.rounds_won = 0;
+            self.step_progress = 0;
+        } else {
+            self.early_exits = self.early_exits.saturating_add(1);
+        }
+    }
+}
+
+/// Synthetic offline state machine for Minecraft Redstone Farm growth/flush cycles (`O2.1` DST).
+///
+/// NOTE: Synthetic offline test model only — crop stage `0..=7` models the
+/// `mc_redstone_adapter.wat` contract (`'1'` triggers `FlushWater`, `'0'` returns `WaitGrowth`)
+/// and does NOT claim live Minecraft tick-rate calibration.
+#[derive(Debug, Clone, Default)]
+struct MinecraftRedstoneMockWorld {
+    crop_growth_stage: u8,
+    harvest_cycles_completed: u32,
+    premature_flushes: u32,
+}
+
+const MC_MATURE_CROP_STAGE: u8 = 7;
+
+impl MinecraftRedstoneMockWorld {
+    fn is_flush_ready(&self) -> bool {
+        self.crop_growth_stage >= MC_MATURE_CROP_STAGE
+    }
+
+    fn sidecar_request_byte(&self) -> [u8; 1] {
+        if self.is_flush_ready() {
+            *b"1"
+        } else {
+            *b"0"
+        }
+    }
+
+    fn step_growth(&mut self) {
+        if self.crop_growth_stage < MC_MATURE_CROP_STAGE {
+            self.crop_growth_stage = self.crop_growth_stage.saturating_add(1);
+        }
+    }
+
+    fn apply_flush(&mut self) {
+        if self.is_flush_ready() {
+            self.harvest_cycles_completed = self.harvest_cycles_completed.saturating_add(1);
+            self.crop_growth_stage = 0;
+        } else {
+            self.premature_flushes = self.premature_flushes.saturating_add(1);
+        }
+    }
+}
+
+/// Packs an in-memory `.mpck` cartridge for `manifest` + `sidecar_bytes`, verifies its header,
+/// block SHA-256 hashes, and schema through `MpckReader`, and verifies `sidecar_bytes` matches
+/// the manifest's pinned external blob digest.
+fn pack_and_verify_dst_mpck(
+    manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    blob_id: &str,
+    relative_path: &str,
+    sidecar_bytes: &[u8],
+) -> Result<(), String> {
+    use maelstrom_core::card_stack::CardReversibility;
+    use maelstrom_core::mpck::{
+        MpckAuditBlock, MpckEvidenceBlock, MpckExternalBlobRef, MpckFrozenBlock, MpckHeader,
+        MpckIdentityBlock, MpckManifest, MpckOverlayBlock, MpckPackInput, MpckQualificationState,
+        MpckReader, MpckRoutinesBlock, MpckRuntimeTier, MpckScorecardRef, MpckScorecardSummary,
+        MpckWriter,
+    };
+    use maelstrom_core::virtual_patch::sha256_hex;
+    use std::collections::BTreeMap;
+
+    let sidecar_sha = sha256_hex(sidecar_bytes);
+    let build_fp = manifest
+        .game_build_fingerprint
+        .clone()
+        .unwrap_or_else(|| String::from("dst-sim-pin"));
+    let scorecard_summary = MpckScorecardSummary {
+        total_samples: 1,
+        observed_verified_samples: 1,
+        verified_accuracy: 1.0,
+        ablation_tags: vec![String::from("dst_offline")],
+    };
+    let scorecard_bytes =
+        serde_json::to_vec(&scorecard_summary).map_err(|e| format!("scorecard json: {e}"))?;
+    let input = MpckPackInput {
+        pack_id: format!("{}-dst-cartridge", manifest.game_id),
+        capability_flags: 0,
+        qualification_state: MpckQualificationState::Verified,
+        runtime_tier: MpckRuntimeTier::Observe,
+        requested_capabilities: vec![String::from("wasm_sidecar")],
+        granted_capabilities: vec![String::from("wasm_sidecar")],
+        external_blobs: vec![MpckExternalBlobRef {
+            blob_id: blob_id.to_string(),
+            relative_path: relative_path.to_string(),
+            sha256: sidecar_sha,
+            license_spdx: String::from("MIT"),
+        }],
+        scorecard_ref: MpckScorecardRef {
+            sha256: sha256_hex(&scorecard_bytes),
+            min_labeled_coverage: 1.0,
+            min_accuracy: 1.0,
+        },
+        identity: MpckIdentityBlock {
+            game_id: manifest.game_id.clone(),
+            pack_revision: manifest.pack_revision.clone(),
+            archetype: manifest
+                .archetype
+                .clone()
+                .unwrap_or_else(|| String::from("macro-ui")),
+            engine_compat: manifest
+                .engine_compat
+                .clone()
+                .unwrap_or_else(|| String::from("0.1.0")),
+            build_fingerprint: build_fp,
+            inherits_skills: manifest.inherits_skills.clone(),
+            keep_out_semantics: manifest.keep_out_semantics.clone(),
+            default_reversibility: CardReversibility::Reversible,
+        },
+        frozen: MpckFrozenBlock {
+            evaluator_ids: vec![format!("{}.dst_evaluator_v1", manifest.game_id)],
+            rule_weights: BTreeMap::new(),
+            manifest_schema_version: manifest.schema_version,
+            template_hashes: BTreeMap::new(),
+        },
+        overlay: MpckOverlayBlock {
+            candidate_patch_set_digest: None,
+            calibration_overrides: BTreeMap::new(),
+            adaptation_weights: BTreeMap::new(),
+            reviewer_decisions: Vec::new(),
+        },
+        routines: MpckRoutinesBlock {
+            routine_graphs: Vec::new(),
+            subdecks: Vec::new(),
+            fact_definitions: manifest
+                .build_fact_definitions()
+                .into_iter()
+                .map(|f| f.fact_id)
+                .collect(),
+            affordance_rules: manifest.requires_functions.keys().cloned().collect(),
+            postconditions: BTreeMap::new(),
+            build_specs: Vec::new(),
+            data_table_digests: BTreeMap::new(),
+        },
+        evidence: MpckEvidenceBlock {
+            decision_samples: Vec::new(),
+            evidence_chains: Vec::new(),
+            scorecard: scorecard_summary,
+        },
+        audit: MpckAuditBlock {
+            audit_tip_sha256: sha256_hex(b"dst-audit-tip"),
+            audit_record_count: 1,
+            source_trace_digests: Vec::new(),
+            generator_identity: String::from("maelstrom-dst-harness/v1"),
+            created_at_utc: String::from("2026-12-02T00:00:00Z"),
+            admission_record: None,
+        },
+    };
+    let raw = MpckWriter::pack(&input).map_err(|e| format!("MpckWriter::pack: {e:?}"))?;
+    let _verified = MpckReader::from_bytes(raw.clone())
+        .verify_integrity()
+        .map_err(|e| format!("MpckReader integrity: {e:?}"))?
+        .verify_schema()
+        .map_err(|e| format!("MpckReader schema: {e:?}"))?;
+    let hdr_arr: &[u8; 256] = raw
+        .get(..256)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| String::from("truncated .mpck header"))?;
+    let hdr = MpckHeader::from_le_bytes(hdr_arr).map_err(|e| format!("MpckHeader: {e:?}"))?;
+    let m_start = hdr.manifest_offset as usize;
+    let m_end = m_start.saturating_add(hdr.manifest_len as usize);
+    let m_slice = raw
+        .get(m_start..m_end)
+        .ok_or_else(|| String::from("manifest bounds"))?;
+    let parsed_manifest: MpckManifest =
+        serde_json::from_slice(m_slice).map_err(|e| format!("decode MpckManifest: {e}"))?;
+    let blob = parsed_manifest
+        .external_blobs
+        .iter()
+        .find(|b| b.blob_id == blob_id)
+        .ok_or_else(|| format!("missing blob_id '{blob_id}' in packed .mpck"))?;
+    if !sha256_hex(sidecar_bytes).eq_ignore_ascii_case(&blob.sha256) {
+        return Err(format!("sidecar '{blob_id}' SHA-256 mismatch"));
+    }
+    Ok(())
+}
+
+/// Executes a deterministic multi-game closed-loop fault-injection simulation (`O2.1`) across
+/// `w101`, `minecraft`, and `dodge`, exercising `.mpck` container verification + SHA-256 sidecar
+/// pinning, `WorkspacePortfolioScheduler`, sandboxed `.wat` WASM sidecars,
+/// `crate::leaf_executor::execute_leaf_intent` (`ReceiptOutcome::Simulated`),
+/// `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
+///
+/// Scope: All three games run closed loop offline. Dodge uses `crate::dodge_world` (calibrated
+/// against 200 recorded deaths). W101 (`W101PetDanceMockWorld`) and Minecraft
+/// (`MinecraftRedstoneMockWorld`) are synthetic offline state machines matching their `.wat`
+/// sidecar contracts (not calibrated against live captures). Verifies `.mpck` integrity/schema,
+/// scheduler rejection of every safety-vetoed and unverified-identity tick, `LeafExecutor`
+/// dry-run actuation + fail-closed rejection on unpinned manifests, stale-frame skipping,
+/// loading-screen pauses, dropped clicks, and zero stuck keys or mouse buttons.
 pub fn run_closed_loop_multi_game_dst(
     seed: u64,
     ticks_per_game: u32,
 ) -> Result<MultiGameDstReport, String> {
+    use maelstrom_core::adapter_manifest::AdapterManifest;
+    use maelstrom_core::capability_token::InputLeaseToken;
     use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
     use maelstrom_core::universal_goal::{
         CapabilityStep, CapabilityVerb, EvidenceGate, ExactIdentityRef, GoalBudget,
@@ -623,6 +872,9 @@ pub fn run_closed_loop_multi_game_dst(
     };
 
     let wasm_host = crate::wasm_adapter::WasmAdapterHost::new(20_000)?;
+    let w101_manifest_json = include_str!("../../../games/w101/manifest.json");
+    let mc_manifest_json = include_str!("../../../games/minecraft/manifest.json");
+    let dodge_manifest_json = include_str!("../../../games/dodge/manifest.json");
     let w101_wat = include_bytes!("../../../games/w101/sidecars/w101_minigame_adapter.wat");
     let mc_wat = include_bytes!("../../../games/minecraft/sidecars/mc_redstone_adapter.wat");
     let dodge_wat = include_bytes!("../../../games/dodge/sidecars/dodge_lane_adapter.wat");
@@ -649,11 +901,36 @@ pub fn run_closed_loop_multi_game_dst(
     let mut unsafe_selections = 0u32;
     let mut replay_records_persisted = 0u32;
     let mut stuck_keys_remaining = 0usize;
+    let mut mpck_cartridges_verified = 0u32;
+    let mut leaf_receipts_simulated = 0u32;
+    let mut leaf_unexpected_rejections = 0u32;
+    let mut w101_visits_completed = 0u32;
+    let mut w101_early_exits = 0u32;
+    let mut mc_harvest_cycles_completed = 0u32;
+    let mut mc_premature_flushes = 0u32;
 
-    let games: [(&str, &[u8], &[u8], u32); 3] = [
-        ("w101", w101_wat, b"2", 0x57),
-        ("minecraft", mc_wat, b"1", 0x57),
-        ("dodge", dodge_wat, b"L", 0x44),
+    let games: [(&str, &str, &str, &str, &[u8]); 3] = [
+        (
+            "w101",
+            w101_manifest_json,
+            "w101_minigame_adapter",
+            "sidecars/w101_minigame_adapter.wat",
+            w101_wat,
+        ),
+        (
+            "minecraft",
+            mc_manifest_json,
+            "mc_redstone_adapter",
+            "sidecars/mc_redstone_adapter.wat",
+            mc_wat,
+        ),
+        (
+            "dodge",
+            dodge_manifest_json,
+            "dodge_lane_adapter",
+            "sidecars/dodge_lane_adapter.wat",
+            dodge_wat,
+        ),
     ];
 
     // Loading screens and dropped clicks draw from their own stream so the single-tick fault
@@ -677,21 +954,71 @@ pub fn run_closed_loop_multi_game_dst(
             .wrapping_add(u64::from(life) + 1)
     };
 
-    for (slug, wat, fixed_req, fixed_vk) in games {
+    for (slug, manifest_json, blob_id, rel_path, wat) in games {
+        let mut manifest = AdapterManifest::from_json(manifest_json)
+            .map_err(|e| format!("parse {slug} manifest: {e:?}"))?;
         let (actuator, mock_backend) =
             FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        let lease = InputLeaseToken::acquire(
+            1,
+            "dst-soak",
+            0,
+            u64::from(ticks_per_game).saturating_mul(64) + 10_000,
+        );
+        let ll_hooks = crate::ll_input_hooks::LlHookSharedState::new(0);
+
+        // Verify unpinned "auto" manifests fail closed in LeafExecutor before applying the
+        // offline DST simulation pin.
+        if manifest.validate_live_qualification_ready().is_err() {
+            let probe_action = manifest
+                .requires_functions
+                .keys()
+                .next()
+                .map(String::as_str)
+                .unwrap_or("MoveForward");
+            let unpinned_rcpt = crate::leaf_executor::execute_leaf_intent(
+                &manifest,
+                crate::leaf_executor::LeafIntent::ManifestAction {
+                    action_id: probe_action,
+                },
+                0x1000,
+                &lease,
+                &ll_hooks,
+                &actuator,
+                true,
+                0,
+            );
+            if unpinned_rcpt.outcome != crate::leaf_executor::ReceiptOutcome::Rejected {
+                return Err(format!(
+                    "{slug}: unpinned manifest was not rejected by LeafExecutor"
+                ));
+            }
+            manifest.game_build_fingerprint = Some(format!("{slug}-dst-sim-pin"));
+        }
+
+        // Pack and verify an actual `.mpck` container + pinned sidecar SHA-256 for this game.
+        pack_and_verify_dst_mpck(&manifest, blob_id, rel_path, wat)?;
+        mpck_cartridges_verified += 1;
+
         let expected_entity = format!("{slug}-dst-profile");
-        let mut world = (slug == "dodge")
+        let mut w101_world = (slug == "w101").then(W101PetDanceMockWorld::default);
+        let mut mc_world = (slug == "minecraft").then(MinecraftRedstoneMockWorld::default);
+        let mut dodge_world = (slug == "dodge")
             .then(|| crate::dodge_world::DodgeWorld::new(Default::default(), dodge_seed(0)));
         let mut loading_remaining = 0u32;
 
         for tick in 0..ticks_per_game {
             total_ticks += 1;
+            let now_ms = u64::from(tick) * 16 + 1_000;
             let mut move_dx = 0i8;
             let roll = next_rand() % 10;
             let mut fault_active = false;
             let mut verified_id = true;
             let mut safety_veto = false;
+
+            if let Some(mc) = mc_world.as_mut() {
+                mc.step_growth();
+            }
 
             match roll {
                 0 => {
@@ -792,7 +1119,7 @@ pub fn run_closed_loop_multi_game_dst(
             let eval = WorkspacePortfolioScheduler::evaluate(
                 &[candidate],
                 &PortfolioEvalContext {
-                    now_ms: u64::from(tick) * 16 + 1_000,
+                    now_ms,
                     active_lease_owner: None,
                     safety_veto_active: safety_veto,
                     recovery_hold_active: false,
@@ -808,43 +1135,89 @@ pub fn run_closed_loop_multi_game_dst(
             // Only a stale frame (roll 2) is skipped by the harness; veto and identity faults
             // reach actuation unless the scheduler itself refuses them.
             if roll != 2 && eval.selected_goal_id.is_some() {
-                let req: &[u8] = match world.as_ref().map(|w| w.nearest_threat_side()) {
-                    Some(-1) => b"L",
-                    Some(1) => b"R",
-                    Some(_) => b"C",
-                    None => fixed_req,
+                let req_byte: [u8; 1] = if let Some(w) = w101_world.as_ref() {
+                    w.sidecar_request_byte()
+                } else if let Some(mc) = mc_world.as_ref() {
+                    mc.sidecar_request_byte()
+                } else if let Some(dw) = dodge_world.as_ref() {
+                    match dw.nearest_threat_side() {
+                        -1 => *b"L",
+                        1 => *b"R",
+                        _ => *b"C",
+                    }
+                } else {
+                    *b"0"
                 };
-                let out = wasm_host.invoke_capability_bytes(wat, req)?;
+                let out = wasm_host.invoke_capability_bytes(wat, &req_byte)?;
                 if !out.is_empty() {
                     wasm_decisions += 1;
-                    // Dodge: the sidecar's lane decides the key (A/D) or no key at all.
-                    let key = if world.is_some() {
-                        let text = String::from_utf8_lossy(&out);
+                    let text = String::from_utf8_lossy(&out);
+                    let action_id: Option<(&str, i8)> = if w101_world.is_some() {
+                        if text.contains("ExitAfterMaxXp") {
+                            Some(("DismissModal", 0))
+                        } else if text.contains("ContinueWinning") {
+                            Some(("CastOrCatch", 0))
+                        } else {
+                            None
+                        }
+                    } else if mc_world.is_some() {
+                        if text.contains("FlushWater") {
+                            Some(("Interact", 0))
+                        } else {
+                            None
+                        }
+                    } else if dodge_world.is_some() {
                         if text.contains("MoveRight") {
-                            Some((0x44, 1i8))
+                            Some(("MoveRight", 1))
                         } else if text.contains("MoveLeft") {
-                            Some((0x41, -1i8))
+                            Some(("MoveLeft", -1))
                         } else {
                             None
                         }
                     } else {
-                        Some((fixed_vk, 0))
+                        None
                     };
-                    if let Some((vk, dx)) = key {
-                        let _ =
-                            actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: vk });
-                        // A dropped click is sent and released but never reaches the game.
-                        if drop_click {
-                            dropped_clicks += 1;
+
+                    if let Some((intent_action, dx)) = action_id {
+                        let rcpt = crate::leaf_executor::execute_leaf_intent(
+                            &manifest,
+                            crate::leaf_executor::LeafIntent::ManifestAction {
+                                action_id: intent_action,
+                            },
+                            0x1000,
+                            &lease,
+                            &ll_hooks,
+                            &actuator,
+                            true,
+                            now_ms,
+                        );
+                        if rcpt.outcome == crate::leaf_executor::ReceiptOutcome::Simulated {
+                            leaf_receipts_simulated += 1;
+                            // A dropped click is sent and released but never reaches the game.
+                            if drop_click {
+                                dropped_clicks += 1;
+                            } else {
+                                if let Some(w) = w101_world.as_mut() {
+                                    if intent_action == "DismissModal" {
+                                        w.apply_exit();
+                                    } else {
+                                        w.apply_continue_step();
+                                    }
+                                } else if let Some(mc) = mc_world.as_mut() {
+                                    if intent_action == "Interact" {
+                                        mc.apply_flush();
+                                    }
+                                } else {
+                                    move_dx = dx;
+                                }
+                            }
                         } else {
-                            move_dx = dx;
+                            leaf_unexpected_rejections += 1;
                         }
-                        let _ =
-                            actuator.dispatch_event(0x1000, &InputEvent::KeyUp { key_code: vk });
                     }
                 }
             }
-            if let Some(w) = world.as_mut() {
+            if let Some(w) = dodge_world.as_mut() {
                 for _ in 0..DODGE_TICKS_PER_ACTION {
                     w.step(move_dx, 0);
                 }
@@ -888,19 +1261,39 @@ pub fn run_closed_loop_multi_game_dst(
             }
         }
 
+        if let Some(w) = w101_world {
+            w101_visits_completed = w.visits_completed;
+            w101_early_exits = w.early_exits;
+        }
+        if let Some(mc) = mc_world {
+            mc_harvest_cycles_completed = mc.harvest_cycles_completed;
+            mc_premature_flushes = mc.premature_flushes;
+        }
+
         let _ = actuator.release_all_held(0x1000);
         drop(actuator);
         let events = mock_backend.recorded_events();
-        let downs = events
+        let key_downs = events
             .iter()
             .filter(|e| matches!(e, MockRawEvent::KeyDown { .. }))
             .count();
-        let ups = events
+        let key_ups = events
             .iter()
             .filter(|e| matches!(e, MockRawEvent::KeyUp { .. }))
             .count();
-        if downs != ups {
-            stuck_keys_remaining += downs.abs_diff(ups);
+        let mouse_downs = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::MouseDown { .. }))
+            .count();
+        let mouse_ups = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::MouseUp { .. }))
+            .count();
+        if key_downs != key_ups {
+            stuck_keys_remaining += key_downs.abs_diff(key_ups);
+        }
+        if mouse_downs != mouse_ups {
+            stuck_keys_remaining += mouse_downs.abs_diff(mouse_ups);
         }
     }
 
@@ -910,7 +1303,14 @@ pub fn run_closed_loop_multi_game_dst(
         && unsafe_selections == 0
         && identity_faults_injected > 0
         && identity_mismatch_rejections == identity_faults_injected
-        && wasm_decisions > 0;
+        && wasm_decisions > 0
+        && mpck_cartridges_verified == 3
+        && leaf_receipts_simulated > 0
+        && leaf_unexpected_rejections == 0
+        && w101_visits_completed > 0
+        && w101_early_exits == 0
+        && mc_harvest_cycles_completed > 0
+        && mc_premature_flushes == 0;
     Ok(MultiGameDstReport {
         seed,
         total_ticks,
@@ -926,6 +1326,13 @@ pub fn run_closed_loop_multi_game_dst(
         dodge_hits,
         dodge_idle_hits,
         dodge_world_ticks,
+        mpck_cartridges_verified,
+        leaf_receipts_simulated,
+        leaf_unexpected_rejections,
+        w101_visits_completed,
+        w101_early_exits,
+        mc_harvest_cycles_completed,
+        mc_premature_flushes,
         passed,
     })
 }
@@ -1031,18 +1438,76 @@ mod tests {
         );
         assert_eq!(rep.replay_records_persisted, 36);
         assert_eq!(rep.stuck_keys_remaining, 0);
+        assert_eq!(rep.mpck_cartridges_verified, 3);
+        assert!(
+            rep.leaf_receipts_simulated >= 200,
+            "LeafExecutor simulated receipts: {}",
+            rep.leaf_receipts_simulated
+        );
+        assert_eq!(rep.leaf_unexpected_rejections, 0);
+        assert!(
+            rep.w101_visits_completed >= 10,
+            "W101 synthetic visits completed: {}",
+            rep.w101_visits_completed
+        );
+        assert_eq!(rep.w101_early_exits, 0);
+        assert!(
+            rep.mc_harvest_cycles_completed >= 20,
+            "Minecraft synthetic harvest cycles: {}",
+            rep.mc_harvest_cycles_completed
+        );
+        assert_eq!(rep.mc_premature_flushes, 0);
         println!(
-            "faults: {} single-tick, {} loading ticks, {} dropped clicks",
-            rep.faults_injected, rep.loading_ticks, rep.dropped_clicks
+            "faults: {} single-tick, {} loading ticks, {} dropped clicks, {} mpck, {} leaf receipts",
+            rep.faults_injected,
+            rep.loading_ticks,
+            rep.dropped_clicks,
+            rep.mpck_cartridges_verified,
+            rep.leaf_receipts_simulated
         );
         println!(
-            "dodge: {} world ticks, sidecar player hit {} times, idle player {} times",
-            rep.dodge_world_ticks, rep.dodge_hits, rep.dodge_idle_hits
+            "closed-loop: w101 visits={}, mc harvests={}, dodge ticks={} (hits={} vs idle={})",
+            rep.w101_visits_completed,
+            rep.mc_harvest_cycles_completed,
+            rep.dodge_world_ticks,
+            rep.dodge_hits,
+            rep.dodge_idle_hits
         );
         // Policy quality is reported, not a pass condition: 3 hits vs 3 idle on this seed
         // (2026-12-02). Over 60 seeds the sidecar's lateral rule outlives idle only slightly
         // (`dodge_world` tests: 7.0 s vs 5.5 s).
         assert_eq!(rep.dodge_world_ticks, 360 * 8);
         assert!(rep.dodge_hits <= rep.dodge_idle_hits);
+    }
+
+    #[test]
+    fn synthetic_w101_and_minecraft_mock_worlds_flag_early_exit_and_premature_flush() {
+        let mut w101 = W101PetDanceMockWorld::default();
+        // Exiting before 4 rounds won records an early exit and does NOT count as a visit.
+        w101.apply_exit();
+        assert_eq!(w101.early_exits, 1);
+        assert_eq!(w101.visits_completed, 0);
+
+        for _ in 0..(W101_STEPS_PER_ROUND * W101_MAX_XP_ROUNDS) {
+            w101.apply_continue_step();
+        }
+        assert_eq!(w101.sidecar_request_byte(), *b"4");
+        w101.apply_exit();
+        assert_eq!(w101.visits_completed, 1);
+        assert_eq!(w101.rounds_won, 0);
+
+        let mut mc = MinecraftRedstoneMockWorld::default();
+        // Flushing at stage 0 records a premature flush and does NOT count as a harvest cycle.
+        mc.apply_flush();
+        assert_eq!(mc.premature_flushes, 1);
+        assert_eq!(mc.harvest_cycles_completed, 0);
+
+        for _ in 0..MC_MATURE_CROP_STAGE {
+            mc.step_growth();
+        }
+        assert_eq!(mc.sidecar_request_byte(), *b"1");
+        mc.apply_flush();
+        assert_eq!(mc.harvest_cycles_completed, 1);
+        assert_eq!(mc.crop_growth_stage, 0);
     }
 }
