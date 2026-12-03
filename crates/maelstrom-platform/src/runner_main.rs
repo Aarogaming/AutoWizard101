@@ -1301,6 +1301,7 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
             max_ticks,
             tick_ms,
             true,
+            None,
         )?;
         println!(
             "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
@@ -1320,6 +1321,16 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
             "maelstrom-runner",
             &lease_dir,
         )?;
+        // E-005e: install global WH_KEYBOARD_LL / WH_MOUSE_LL hooks so physical Escape and user
+        // takeover are captured between ticks and during the pre-start countdown. Fail closed if
+        // hook installation fails.
+        let ll_hook_state =
+            maelstrom_platform::ll_input_hooks::LlHookSharedState::new(RUNNER_LL_EXEMPT_TAG);
+        let _ll_hook_guard = maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start_shared(
+            ll_hook_state.clone(),
+        )
+        .map_err(|e| format!("Failed to install live runner low-level safety hooks: {e}"))?;
+
         let window_tracker = Arc::new(WinWindowTracker);
         let capturer = Arc::new(WinScreenCapturer);
         let actuator = Arc::new(FailSafeInputActuator::new_native(
@@ -1362,7 +1373,6 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
                         }
                     }
                 }
-                runner.start(0.0);
             }
             Err(e) => {
                 println!(
@@ -1372,6 +1382,38 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
             }
         }
 
+        // E-005e: visible 3-second pre-start countdown before any live run begins dispatching.
+        let mut countdown_probe =
+            maelstrom_platform::focus_supervisor::OsHumanActivityProbe::new(8);
+        let _ = countdown_probe.poll(); // prime cursor baseline
+        match run_pre_start_countdown(
+            LIVE_PRE_START_COUNTDOWN_MS,
+            LIVE_COUNTDOWN_POLL_MS,
+            Some(&ll_hook_state),
+            || countdown_probe.poll(),
+            std::thread::sleep,
+        ) {
+            PreStartCountdownOutcome::Completed => {}
+            PreStartCountdownOutcome::AbortedHardStop => {
+                println!(
+                    "[MaelstromRunner] Escape hard-stop during pre-start countdown; aborting with zero inputs dispatched."
+                );
+                runner.detach();
+                return Ok(());
+            }
+            PreStartCountdownOutcome::AbortedUserTakeover => {
+                println!(
+                    "[MaelstromRunner] User takeover during pre-start countdown; aborting with zero inputs dispatched."
+                );
+                runner.detach();
+                return Ok(());
+            }
+        }
+
+        if runner.is_attached() && !repl_mode {
+            runner.start(0.0);
+        }
+
         run_runner_session(
             &mut runner,
             repl_mode,
@@ -1379,7 +1421,9 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
             max_ticks,
             tick_ms,
             false,
+            Some(&ll_hook_state),
         )?;
+        runner.detach();
         println!("[MaelstromRunner] Execution finished.");
         Ok(())
     }
@@ -1388,6 +1432,80 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     {
         println!("[MaelstromRunner] Non-Windows OS detected. Live desktop attachment requires Windows. Use --dry-run.");
         Ok(())
+    }
+}
+
+/// Visible pre-start countdown before live standalone runner actuation begins (`AGENTS.md` & E-005e),
+/// matching `DispatchSupervisor`'s 3-second pre-resume countdown.
+#[cfg(feature = "w101-builtin")]
+const LIVE_PRE_START_COUNTDOWN_MS: u64 = 3_000;
+
+/// Poll slice during the pre-start countdown so Escape / takeover aborts within 100 ms.
+#[cfg(feature = "w101-builtin")]
+const LIVE_COUNTDOWN_POLL_MS: u64 = 100;
+
+/// Maelstrom self-exemption `dwExtraInfo` tag (`"MAEL"`) shared with low-level Win32 hooks.
+#[cfg(feature = "w101-builtin")]
+const RUNNER_LL_EXEMPT_TAG: usize = 0x4D41_454C;
+
+/// Result of the visible pre-start countdown before live actuation.
+#[cfg(feature = "w101-builtin")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreStartCountdownOutcome {
+    Completed,
+    AbortedHardStop,
+    AbortedUserTakeover,
+}
+
+/// Runs a visible pre-start countdown (`countdown_ms`) before live actuation begins (E-005e).
+/// Checks LL hook latches and the caller's input probe every `poll_ms` slice so physical Escape
+/// or human takeover aborts before tick 1 with zero inputs dispatched.
+#[cfg(feature = "w101-builtin")]
+fn run_pre_start_countdown<F, S>(
+    countdown_ms: u64,
+    poll_ms: u64,
+    ll_hooks: Option<&std::sync::Arc<maelstrom_platform::ll_input_hooks::LlHookSharedState>>,
+    mut poll_input: F,
+    mut sleep_fn: S,
+) -> PreStartCountdownOutcome
+where
+    F: FnMut() -> (bool, bool),
+    S: FnMut(std::time::Duration),
+{
+    use std::sync::atomic::Ordering;
+
+    let step = poll_ms.max(1);
+    let mut elapsed: u64 = 0;
+    let mut last_announced_sec: Option<u64> = None;
+    loop {
+        if let Some(ll) = ll_hooks {
+            if ll.hard_stop.load(Ordering::Acquire) {
+                return PreStartCountdownOutcome::AbortedHardStop;
+            }
+            if ll.human_takeover.load(Ordering::Acquire) {
+                return PreStartCountdownOutcome::AbortedUserTakeover;
+            }
+        }
+        let (mouse_moved, esc_pressed) = poll_input();
+        if esc_pressed {
+            return PreStartCountdownOutcome::AbortedHardStop;
+        }
+        if mouse_moved {
+            return PreStartCountdownOutcome::AbortedUserTakeover;
+        }
+        if elapsed >= countdown_ms {
+            return PreStartCountdownOutcome::Completed;
+        }
+        let remaining_sec = (countdown_ms - elapsed).div_ceil(1_000);
+        if last_announced_sec != Some(remaining_sec) {
+            println!(
+                "[MaelstromRunner] Live run starting in {remaining_sec}s (press Escape or move mouse to cancel)..."
+            );
+            last_announced_sec = Some(remaining_sec);
+        }
+        let wait = (countdown_ms - elapsed).min(step);
+        sleep_fn(std::time::Duration::from_millis(wait));
+        elapsed = elapsed.saturating_add(wait);
     }
 }
 
@@ -1410,7 +1528,10 @@ fn run_runner_session(
     max_ticks: usize,
     tick_ms: u64,
     verbose_dry_run: bool,
+    ll_hooks: Option<&std::sync::Arc<maelstrom_platform::ll_input_hooks::LlHookSharedState>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::Ordering;
+
     if combat_farm {
         runner.start_combat_farming(None);
         println!("[MaelstromRunner] CombatFarmingLoop registered and started.");
@@ -1432,6 +1553,22 @@ fn run_runner_session(
         } else {
             start_instant.elapsed().as_secs_f64() * 1000.0
         };
+        if let Some(ll) = ll_hooks {
+            if ll.hard_stop.load(Ordering::Acquire) {
+                println!(
+                    "[MaelstromRunner] Low-level Escape hard-stop latched; stopping runner and releasing inputs."
+                );
+                runner.stop(now_ms);
+                break;
+            }
+            if ll.human_takeover.load(Ordering::Acquire) {
+                println!(
+                    "[MaelstromRunner] Low-level human takeover latched; pausing runner and releasing inputs."
+                );
+                runner.pause(now_ms);
+                break;
+            }
+        }
         let frame_start = std::time::Instant::now();
         let (mouse_moved, esc_pressed) = if verbose_dry_run {
             (false, false)
@@ -1439,8 +1576,10 @@ fn run_runner_session(
             activity_probe.poll()
         };
         if esc_pressed {
-            println!("[MaelstromRunner] Escape key detected; pausing runner and releasing inputs.");
-            runner.pause(now_ms);
+            println!(
+                "[MaelstromRunner] Escape key detected; stopping runner and releasing inputs."
+            );
+            runner.stop(now_ms);
             break;
         }
         let tick_verified = derive_runner_tick_verified(runner);
@@ -2358,11 +2497,139 @@ mod tests {
         assert!(super::derive_runner_tick_verified(&runner));
 
         runner.start(0.0);
-        super::run_runner_session(&mut runner, false, false, 10, 10, true).expect("session");
+        super::run_runner_session(&mut runner, false, false, 10, 10, true, None).expect("session");
         assert_eq!(
             runner.focus_supervisor().expect("focus sup").state(),
             FocusState::SafeHalt
         );
         assert_eq!(runner.cycle_count(), 3);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn test_pre_start_countdown_completes_and_aborts_on_hard_stop_or_takeover() {
+        use maelstrom_platform::ll_input_hooks::{LlHookSharedState, VK_ESCAPE};
+
+        // 1. Uninterrupted 3s countdown completes cleanly (self-exempt events do not cancel).
+        let exempt_ll = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        exempt_ll.record_keyboard(VK_ESCAPE, super::RUNNER_LL_EXEMPT_TAG);
+        exempt_ll.record_mouse(super::RUNNER_LL_EXEMPT_TAG);
+        let mut sleeps = 0u64;
+        let outcome = super::run_pre_start_countdown(
+            super::LIVE_PRE_START_COUNTDOWN_MS,
+            super::LIVE_COUNTDOWN_POLL_MS,
+            Some(&exempt_ll),
+            || (false, false),
+            |_| sleeps += 1,
+        );
+        assert_eq!(outcome, super::PreStartCountdownOutcome::Completed);
+        assert_eq!(sleeps, 30);
+
+        // 2. Physical Escape mid-countdown aborts immediately before completion.
+        let esc_ll = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        let mut esc_sleeps = 0u64;
+        let esc_out = super::run_pre_start_countdown(
+            super::LIVE_PRE_START_COUNTDOWN_MS,
+            super::LIVE_COUNTDOWN_POLL_MS,
+            Some(&esc_ll),
+            || (false, false),
+            |_| {
+                esc_sleeps += 1;
+                if esc_sleeps == 2 {
+                    esc_ll.record_keyboard(VK_ESCAPE, 0);
+                }
+            },
+        );
+        assert_eq!(esc_out, super::PreStartCountdownOutcome::AbortedHardStop);
+        assert_eq!(esc_sleeps, 2);
+
+        // 3. Human mouse takeover mid-countdown aborts immediately before completion.
+        let mouse_ll = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        let mut mouse_sleeps = 0u64;
+        let mouse_out = super::run_pre_start_countdown(
+            super::LIVE_PRE_START_COUNTDOWN_MS,
+            super::LIVE_COUNTDOWN_POLL_MS,
+            Some(&mouse_ll),
+            || (false, false),
+            |_| {
+                mouse_sleeps += 1;
+                if mouse_sleeps == 3 {
+                    mouse_ll.record_mouse(0);
+                }
+            },
+        );
+        assert_eq!(
+            mouse_out,
+            super::PreStartCountdownOutcome::AbortedUserTakeover
+        );
+        assert_eq!(mouse_sleeps, 3);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn test_run_runner_session_honors_ll_hook_hard_stop_and_takeover_latches() {
+        use maelstrom_core::dispatch_supervisor::{DispatchState, OperatingMode};
+        use maelstrom_core::normalized_interaction::{
+            InteractionViewport, NormalizedInteractionScaler,
+        };
+        use maelstrom_platform::ll_input_hooks::{LlHookSharedState, VK_ESCAPE};
+        use maelstrom_platform::platform_runner::{
+            MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
+        };
+        use maelstrom_platform::safe_input_actuator::{
+            FailSafeInputActuator, MockRawBackend, SafeActuatorConfig,
+        };
+        use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+        use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
+        use std::sync::Arc;
+
+        let build_runner = || {
+            let tracker = Arc::new(MockWindowTracker::new());
+            tracker.register_window("WizardGraphicalClient", 0x9300, (0, 0, 1280, 720));
+            tracker.set_foreground(Some(0x9300));
+            let capturer = Arc::new(MockScreenCapturer::new());
+            capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
+            let actuator = Arc::new(FailSafeInputActuator::new_with_backend(
+                Arc::new(MockRawBackend::new()),
+                SafeActuatorConfig::default(),
+            ));
+            let mut runner = PlatformRuntimeRunner::new(
+                PlatformRunnerConfig::default(),
+                tracker,
+                capturer,
+                actuator,
+                AutonomousEngineConfig::default(),
+                CombatTurnEvaluator::new(MagicSchool::Fire, 1.0),
+                NormalizedInteractionScaler::new(InteractionViewport::new(1280, 720)),
+                OperatingMode::Normal,
+                42,
+            );
+            runner.attach().expect("attach");
+            runner.start(0.0);
+            runner
+        };
+
+        // 1. LL Escape hard-stop stops before tick 1 and latches Stopped.
+        let mut r_stop = build_runner();
+        let ll_stop = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_stop.record_keyboard(VK_ESCAPE, 0);
+        super::run_runner_session(&mut r_stop, false, false, 5, 10, true, Some(&ll_stop))
+            .expect("hard stop session");
+        assert_eq!(r_stop.cycle_count(), 0);
+        assert_eq!(r_stop.engine().supervisor().state(), DispatchState::Stopped);
+        assert!(r_stop.actuator().is_clean());
+
+        // 2. LL mouse takeover pauses before tick 1 and latches ExplicitlyPaused.
+        let mut r_pause = build_runner();
+        let ll_pause = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_pause.record_mouse(0);
+        super::run_runner_session(&mut r_pause, false, false, 5, 10, true, Some(&ll_pause))
+            .expect("takeover session");
+        assert_eq!(r_pause.cycle_count(), 0);
+        assert_eq!(
+            r_pause.engine().supervisor().state(),
+            DispatchState::ExplicitlyPaused
+        );
+        assert!(r_pause.actuator().is_clean());
     }
 }

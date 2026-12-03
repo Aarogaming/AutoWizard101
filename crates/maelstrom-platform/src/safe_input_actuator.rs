@@ -521,7 +521,9 @@ pub struct SafeActuatorConfig {
 impl Default for SafeActuatorConfig {
     fn default() -> Self {
         Self {
-            enforce_foreground: false,
+            // Fail closed by default (AGENTS.md & E-005e): require OS foreground focus on the
+            // target window before dispatching physical input.
+            enforce_foreground: true,
             auto_release_on_error: true,
             min_sleep_clamp_ms: 1,
         }
@@ -1224,6 +1226,20 @@ mod tests {
         // Because auto_release_on_error is enabled, all previously held keys must be released!
         assert!(actuator.is_clean());
         assert!(actuator.verify_cleanup().is_ok());
+    }
+
+    #[test]
+    fn test_default_config_enforces_foreground_by_default() {
+        let cfg = SafeActuatorConfig::default();
+        assert!(cfg.enforce_foreground);
+        assert!(cfg.auto_release_on_error);
+
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let target_hwnd = 0x4005;
+        mock.set_foreground(Some(0x9999));
+        let res = actuator.dispatch_event(target_hwnd, &InputEvent::KeyDown { key_code: 0x57 });
+        assert!(matches!(res, Err(PlatformError::AccessDenied(_))));
+        assert!(actuator.is_clean());
     }
 
     #[test]
