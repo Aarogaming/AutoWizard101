@@ -154,7 +154,14 @@ Found while reviewing `440441dd`; read from source, no test run.
 - `ProgressionContext` in Rust takes plain numbers, so the autopilot tick substitutes `1.0` for the
   supervisor and gates the resulting engage actions afterwards.
 
-Status: open. The owner rule (2026-12-03) says unread vitals may roam, never engage.
+Status: fixed in Gemini's `0dc87452` for new engagements: both Rust conductors take optional ratios
+and hold mob pulls, sigil entry and dungeon encounters; the C# chain reads gauges with the 5 s limit
+(the expiry lives in C#, not in Rust). Claude's follow-up makes a dungeon vitals hold wait and retry
+instead of ending the run. Related .NET tests (339) and `maelstrom-w101` tests (379) passed.
+
+Still open: once a duel is already running, `ProgressionSupervisor` and the dungeon conductor still
+issue a combat turn with unread vitals, and the C# battle step does not hold; the Rust engine and
+autopilot do. Decide after PIPELINE P-6 shows whether the gauges are drawn during card selection.
 
 ## E-010 — Resident data service keeps vitals with no age limit
 

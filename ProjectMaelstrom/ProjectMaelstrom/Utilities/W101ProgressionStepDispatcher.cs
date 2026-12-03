@@ -58,6 +58,7 @@ internal sealed record W101ProgressionStepBindings(
 internal static class W101ProgressionStepDispatcher
 {
     internal const string AwaitPotionBaseline = W101QuestPotionRecovery.AwaitPotionBaseline;
+    internal const string AwaitDungeonVitals = "dungeon-awaiting-vitals-evidence";
 
     /// <summary>
     /// Builds a complete <see cref="W101ProgressionRuntime"/> backed by <paramref name="bindings"/>.
@@ -656,7 +657,7 @@ internal static class W101ProgressionStepDispatcher
                 }
 
             case "AwaitVitalsEvidence":
-                return new OperationOutcome(OperationState.Interrupted, "dungeon-awaiting-vitals-evidence", []);
+                return new OperationOutcome(OperationState.Interrupted, AwaitDungeonVitals, []);
 
             case "ExitCompletedDungeon":
             case "EmergencyExitDungeon":

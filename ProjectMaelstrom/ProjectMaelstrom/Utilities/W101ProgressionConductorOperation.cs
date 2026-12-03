@@ -1014,7 +1014,9 @@ internal static partial class W101ProgressionConductorOperation
                 }
                 if (stepOutcome.State != OperationState.Completed)
                 {
-                    if (stepOutcome is { State: OperationState.Interrupted, Message: W101ProgressionStepDispatcher.AwaitPotionBaseline } &&
+                    // A dungeon gauge lost for a moment is waited out, not treated as the end of the run.
+                    if (stepOutcome is { State: OperationState.Interrupted, Message: W101ProgressionStepDispatcher.AwaitPotionBaseline
+                            or W101ProgressionStepDispatcher.AwaitDungeonVitals } &&
                         cycle < limits.MaximumCycles)
                     {
                         await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);

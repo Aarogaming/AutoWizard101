@@ -105,6 +105,39 @@ public sealed class W101ProgressionVitalsTests
         finally { temp.Delete(true); }
     }
 
+    [Fact]
+    public async Task AMomentaryDungeonVitalsHoldDoesNotEndTheRun()
+    {
+        var temp = Directory.CreateTempSubdirectory("quest-vitals-");
+        try
+        {
+            var exe = Path.Combine(temp.FullName, "inert.exe");
+            File.WriteAllText(exe, "offline");
+            var target = new WizwalkerTarget(1, 77, 100, "WizardGraphicalClient", exe, GameExperiments.Digest(exe));
+            var binding = W101QuestStep.TargetBinding(target);
+            using var hub = new MaelstromDataHub();
+            var steps = new List<string>();
+            DataBorrow Read() => Publish(hub, steps.Count == 0
+                ? """{"in_combat":true,"combat.hand_visible":true,"combat.planning_visible":true,"health.percent":1,"potions":0.75}"""
+                : """{"in_combat":false,"health.percent":1}""", binding);
+            var runtime = new W101ProgressionRuntime(_ => true, () => 1, (_, _) => true, Read,
+                (_, decision, _, _) =>
+                {
+                    steps.Add(decision.ActionKind);
+                    return Task.FromResult(steps.Count == 1
+                        ? new OperationOutcome(OperationState.Interrupted, W101ProgressionStepDispatcher.AwaitDungeonVitals, [])
+                        : OperationOutcome.Completed("offline child"));
+                }, () => 1000 + 50 * steps.Count, (_, _) => Task.CompletedTask, Router: new MaelstromCapabilityRouter(hub));
+            await using var scheduler = new OperationScheduler(temp.FullName, Path.Combine(temp.FullName, "locks"));
+            var job = W101ProgressionConductorOperation.Prepare(target, true, runtime, new W101ProgressionSessionState(),
+                new W101ProgressionLimits(MaximumCycles: 2));
+            var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
+            Assert.True(receipt.State == OperationState.Completed, receipt.Message);
+            Assert.Equal(2, steps.Count);
+        }
+        finally { temp.Delete(true); }
+    }
+
     [Theory]
     [InlineData("different-character-id")]
     [InlineData("different-profile")]
