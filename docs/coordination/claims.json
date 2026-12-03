@@ -8363,6 +8363,16 @@
         "docs/coordination/results/RUST-BUILT-UNQUALIFIED-INVENTORY-01.md"
       ],
       "notes": "Inventory of Rust components that are built and offline-gated but lack end-to-end live qualification, with a Codex deep-dive plan including the multiradix system. Read-only documentation work; no build, dependency, live session, capture, input, install or game action."
+    },
+    {
+      "task_id": "CORE-W101-FETCH-QUEST-PROP-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/drafts/PROP-W101-FETCH-QUEST-LOOP-01.md"
+      ],
+      "notes": "Proposal-only lane: prepare PROP-W101-FETCH-QUEST-LOOP-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, build, live, capture, input, install or allowlist work."
     }
   ]
 }
