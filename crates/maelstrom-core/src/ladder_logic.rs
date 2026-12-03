@@ -73,10 +73,12 @@ impl LadderContact {
         match self {
             Self::Xic { tag } => tags.get(tag).copied().unwrap_or(0.0) > 0.5,
             Self::Xio { tag } => tags.get(tag).copied().unwrap_or(0.0) <= 0.5,
-            Self::Compare { tag, op, threshold } => {
-                let val = tags.get(tag).copied().unwrap_or(0.0);
-                op.evaluate(val, *threshold)
-            }
+            Self::Compare { tag, op, threshold } => match tags.get(tag) {
+                Some(val) => op.evaluate(*val, *threshold),
+                // An unobserved vital is not zero: neither a low nor a high rung may fire on it.
+                None if crate::tag_db::is_vital_tag(tag) => false,
+                None => op.evaluate(0.0, *threshold),
+            },
         }
     }
 }

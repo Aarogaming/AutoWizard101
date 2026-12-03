@@ -26,8 +26,9 @@ use serde::{Deserialize, Serialize};
 pub use maelstrom_core::tag_db::{
     CoreTelemetrySnapshot, InterlockDecision, TagDatabase, TagKind, TAG_CMD_EVASIVE_RETREAT,
     TAG_CMD_FLEE, TAG_CMD_HEAL_POTION, TAG_CMD_PAUSE, TAG_NAV_ARRIVED, TAG_NAV_HAZARD_COUNT,
-    TAG_SYS_HEALTH_PCT, TAG_SYS_INTERACT_PROMPT, TAG_SYS_IN_COMBAT, TAG_SYS_IN_DIALOGUE,
-    TAG_SYS_IS_FOCUSED, TAG_SYS_IS_LOADING, TAG_SYS_MANA_PCT,
+    TAG_SYS_HEALTH_KNOWN, TAG_SYS_HEALTH_PCT, TAG_SYS_INTERACT_PROMPT, TAG_SYS_IN_COMBAT,
+    TAG_SYS_IN_DIALOGUE, TAG_SYS_IS_FOCUSED, TAG_SYS_IS_LOADING, TAG_SYS_MANA_KNOWN,
+    TAG_SYS_MANA_PCT,
 };
 
 use crate::autonomous_game_engine::VisualReflexInput;
@@ -143,7 +144,9 @@ mod tests {
     #[test]
     fn test_tag_database_registration_and_telemetry_sync() {
         let mut db = TagDatabase::new();
-        assert_eq!(db.get_tag(TAG_SYS_HEALTH_PCT), 1.0);
+        assert!(!db.raw_tags().contains_key(TAG_SYS_HEALTH_PCT));
+        assert_eq!(db.get_tag(TAG_SYS_HEALTH_KNOWN), 0.0);
+        assert_eq!(db.get_tag(TAG_SYS_MANA_KNOWN), 0.0);
         assert_eq!(db.get_tag(TAG_SYS_IN_COMBAT), 0.0);
         assert!(db.is_energized(TAG_SYS_IS_FOCUSED));
 

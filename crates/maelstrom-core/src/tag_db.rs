@@ -18,8 +18,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-/// Canonical system health ratio tag (`0.0..=1.0`).
+/// Canonical system health ratio tag (`0.0..=1.0`). Absent while health is unobserved.
 pub const TAG_SYS_HEALTH_PCT: &str = "sys.health_pct";
+/// `1.0` while [`TAG_SYS_HEALTH_PCT`] holds an observed value; rungs use `Xio` on it to act on blindness.
+pub const TAG_SYS_HEALTH_KNOWN: &str = "sys.health_known";
+/// `1.0` while [`TAG_SYS_MANA_PCT`] holds an observed value.
+pub const TAG_SYS_MANA_KNOWN: &str = "sys.mana_known";
 /// Canonical system secondary resource / mana ratio tag (`0.0..=1.0`).
 pub const TAG_SYS_MANA_PCT: &str = "sys.mana_pct";
 /// Canonical active-combat indicator (`1.0` = in combat, `0.0` = out of combat).
@@ -46,6 +50,12 @@ pub const TAG_CMD_HEAL_POTION: &str = "cmd.heal_potion";
 /// Executive command coil requesting evasive retreat from nearby hazards.
 pub const TAG_CMD_EVASIVE_RETREAT: &str = "cmd.evasive_retreat";
 
+/// Measured vitals that may be unobserved. An absent vital tag satisfies no comparison, in
+/// either direction, where any other absent tag reads as `0.0`.
+pub fn is_vital_tag(tag: &str) -> bool {
+    tag == TAG_SYS_HEALTH_PCT || tag == TAG_SYS_MANA_PCT
+}
+
 /// Classification of tags within the deterministic PLC tag database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TagKind {
@@ -62,9 +72,9 @@ pub enum TagKind {
 /// Game-neutral telemetry snapshot written into canonical `sys.*` and `nav.*` input tags.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct CoreTelemetrySnapshot {
-    /// Normalized health ratio (`0.0..=1.0`); `None` defaults to `1.0`.
+    /// Normalized health ratio (`0.0..=1.0`); `None` leaves the tag absent (unknown).
     pub health_ratio: Option<f64>,
-    /// Normalized secondary resource / mana ratio (`0.0..=1.0`); `None` defaults to `1.0`.
+    /// Normalized secondary resource / mana ratio (`0.0..=1.0`); `None` leaves the tag absent.
     pub mana_ratio: Option<f64>,
     /// `true` when the target is in active combat.
     pub in_combat: bool,
@@ -104,8 +114,13 @@ impl TagDatabase {
         };
 
         // System & navigation input tags
-        db.register_tag(TAG_SYS_HEALTH_PCT, 1.0, TagKind::Input);
-        db.register_tag(TAG_SYS_MANA_PCT, 1.0, TagKind::Input);
+        // Vitals start unknown: classified here, given a value only by an observation.
+        db.kinds
+            .insert(TAG_SYS_HEALTH_PCT.to_string(), TagKind::Input);
+        db.kinds
+            .insert(TAG_SYS_MANA_PCT.to_string(), TagKind::Input);
+        db.register_tag(TAG_SYS_HEALTH_KNOWN, 0.0, TagKind::Input);
+        db.register_tag(TAG_SYS_MANA_KNOWN, 0.0, TagKind::Input);
         db.register_tag(TAG_SYS_IN_COMBAT, 0.0, TagKind::Input);
         db.register_tag(TAG_SYS_IS_LOADING, 0.0, TagKind::Input);
         db.register_tag(TAG_SYS_IS_FOCUSED, 1.0, TagKind::Input);
@@ -159,16 +174,22 @@ impl TagDatabase {
         }
     }
 
+    /// Writes an observed vital, or removes it so the previous reading cannot stand in.
+    fn set_vital(&mut self, value_tag: &str, known_tag: &str, observed: Option<f64>) {
+        let observed = observed.filter(|value| value.is_finite());
+        match observed {
+            Some(value) => self.set_tag(value_tag, value.clamp(0.0, 1.0)),
+            None => {
+                self.tags.remove(value_tag);
+            }
+        }
+        self.set_tag(known_tag, if observed.is_some() { 1.0 } else { 0.0 });
+    }
+
     /// Synchronizes canonical game-neutral input telemetry into `sys.*` and `nav.*` tags.
     pub fn sync_core_telemetry(&mut self, snap: CoreTelemetrySnapshot) {
-        self.set_tag(
-            TAG_SYS_HEALTH_PCT,
-            snap.health_ratio.unwrap_or(1.0).clamp(0.0, 1.0),
-        );
-        self.set_tag(
-            TAG_SYS_MANA_PCT,
-            snap.mana_ratio.unwrap_or(1.0).clamp(0.0, 1.0),
-        );
+        self.set_vital(TAG_SYS_HEALTH_PCT, TAG_SYS_HEALTH_KNOWN, snap.health_ratio);
+        self.set_vital(TAG_SYS_MANA_PCT, TAG_SYS_MANA_KNOWN, snap.mana_ratio);
         self.set_tag(TAG_SYS_IN_COMBAT, if snap.in_combat { 1.0 } else { 0.0 });
         self.set_tag(TAG_SYS_IS_LOADING, if snap.is_loading { 1.0 } else { 0.0 });
         self.set_tag(TAG_SYS_IS_FOCUSED, if snap.is_focused { 1.0 } else { 0.0 });
@@ -242,6 +263,38 @@ mod tests {
         db.clear_momentary_commands();
         assert!(!db.is_energized(TAG_CMD_PAUSE));
         assert!(db.is_energized("latch.engaged"));
+    }
+
+    #[test]
+    fn unobserved_vitals_satisfy_no_comparison_and_never_keep_the_last_reading() {
+        use crate::ladder_logic::{CompareOp, LadderContact};
+        let compare = |tag: &str, op: CompareOp, threshold: f64| LadderContact::Compare {
+            tag: tag.to_string(),
+            op,
+            threshold,
+        };
+        let low = compare(TAG_SYS_HEALTH_PCT, CompareOp::Less, 0.25);
+        let high = compare(TAG_SYS_HEALTH_PCT, CompareOp::Greater, 0.8);
+        let blind = LadderContact::Xio {
+            tag: TAG_SYS_HEALTH_KNOWN.to_string(),
+        };
+        let observed = |health_ratio: Option<f64>| CoreTelemetrySnapshot {
+            health_ratio,
+            ..CoreTelemetrySnapshot::default()
+        };
+
+        let mut db = TagDatabase::new();
+        for health in [None, Some(0.1), None, Some(f64::NAN)] {
+            db.sync_core_telemetry(observed(health));
+            let measured = health.is_some_and(f64::is_finite);
+            assert_eq!(low.evaluate(db.raw_tags()), measured, "{health:?}");
+            assert!(!high.evaluate(db.raw_tags()), "{health:?}");
+            assert_eq!(blind.evaluate(db.raw_tags()), !measured, "{health:?}");
+        }
+        db.sync_core_telemetry(observed(Some(0.9)));
+        assert!(high.evaluate(db.raw_tags()) && !low.evaluate(db.raw_tags()));
+        // Other absent tags still read as zero.
+        assert!(compare("custom.counter", CompareOp::Less, 1.0).evaluate(db.raw_tags()));
     }
 
     #[test]
