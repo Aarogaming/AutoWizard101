@@ -376,6 +376,14 @@ public sealed class TrayAndCliTests
             }
             Assert.False(finalRunning);
             Assert.Equal("cancelled", finalError);
+
+            // 6. The latch stays in force: another live schedule is refused until the deck is started.
+            string haltedOut = Path.Combine(tempRoot, "halted-start.json");
+            int haltedExit = await MaelstromCli.RunAsync(
+                ["--cli", "account-schedule", "--enable-actions", "--data-root", tempRoot, "--output", haltedOut],
+                err);
+            Assert.Equal(2, haltedExit);
+            Assert.Contains("pause or stop", await File.ReadAllTextAsync(haltedOut), StringComparison.Ordinal);
         }
         finally
         {

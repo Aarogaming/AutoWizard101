@@ -827,6 +827,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 args.TryGetProperty("enableActions", out var ea) &&
                 ea.ValueKind == JsonValueKind.True;
             bool effectiveEnableActions = requestedActions && _questEnabled;
+            // A pause or stop cancels a running schedule; it must also keep a new live one out.
+            if (effectiveEnableActions && _lifecycle.ExplicitlyHalted)
+                throw new InvalidOperationException("An operator pause or stop is in force. Start the deck to lift it before a live account schedule.");
 
             _scheduleStop?.Dispose();
             _scheduleStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);

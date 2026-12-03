@@ -323,3 +323,11 @@ Limits: a latch set while no command arrives shows only with the next one; a rea
 also omitted; context frames still carry actions and governance as they stood. E-017a (the core defaults)
 and E-017b remain open. Offline tests only.
 
+## E-021 — A live account schedule could start under an operator pause or stop
+
+Gemini's `cbcfb57f` gives E-016c a sender: `--cli account-schedule` and `account-schedule-status` over the
+deck pipe. Option bounds, the observe-only clamp and cancellation by pause or stop read as claimed. But the
+host did not check the pause or stop latch at start, so a new schedule with actions enabled was accepted
+while the operator halt was still in force. Fixed: it is refused until the deck is started again. 89
+related .NET tests and the format check passed; offline only.
+
