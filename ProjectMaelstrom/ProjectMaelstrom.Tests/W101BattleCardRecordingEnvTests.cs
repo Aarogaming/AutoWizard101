@@ -170,8 +170,57 @@ public sealed class W101BattleCardRecordingEnvTests
               }]
             }
             """);
-            Assert.Throws<InvalidDataException>(() =>
+            var leak = Assert.Throws<InvalidDataException>(() =>
                 W101BattleCardReplay.PublishRecordingManifestToDataHub(leakPath, tempDir, hub));
+            Assert.Contains("hwnd-OTHER", leak.Message, StringComparison.Ordinal);
+
+            // 4. Stale session identity in a frame fails closed (claimed by 0524af2a, untested).
+            string stalePath = Path.Combine(tempDir, "stale.json");
+            File.WriteAllText(stalePath, $$"""
+            {
+              "schema_version": 1,
+              "session_id": "neg-4",
+              "target_window_id": "hwnd-1",
+              "assets": [{ "asset_id": "a0", "relative_path": "ok.json", "sha256": "{{goodSha}}" }],
+              "frames": [{
+                "frame_id": "f0",
+                "clock": { "virtual_time_ms": 1000 },
+                "binding": { "target_session_id": "neg-OLD", "target_window_id": "hwnd-1" },
+                "asset_ids": ["a0"]
+              }]
+            }
+            """);
+            var stale = Assert.Throws<InvalidDataException>(() =>
+                W101BattleCardReplay.PublishRecordingManifestToDataHub(stalePath, tempDir, hub));
+            Assert.Contains("Stale session identity", stale.Message, StringComparison.Ordinal);
+
+            // 5. Virtual time going backwards fails closed (claimed by 0524af2a, untested).
+            string backwardsPath = Path.Combine(tempDir, "backwards.json");
+            File.WriteAllText(backwardsPath, $$"""
+            {
+              "schema_version": 1,
+              "session_id": "neg-5",
+              "target_window_id": "hwnd-1",
+              "assets": [{ "asset_id": "a0", "relative_path": "ok.json", "sha256": "{{goodSha}}" }],
+              "frames": [
+                {
+                  "frame_id": "f0",
+                  "clock": { "virtual_time_ms": 2000 },
+                  "binding": { "target_session_id": "neg-5", "target_window_id": "hwnd-1" },
+                  "asset_ids": ["a0"]
+                },
+                {
+                  "frame_id": "f1",
+                  "clock": { "virtual_time_ms": 1000 },
+                  "binding": { "target_session_id": "neg-5", "target_window_id": "hwnd-1" },
+                  "asset_ids": ["a0"]
+                }
+              ]
+            }
+            """);
+            var backwards = Assert.Throws<InvalidDataException>(() =>
+                W101BattleCardReplay.PublishRecordingManifestToDataHub(backwardsPath, tempDir, hub));
+            Assert.Contains("Non-monotonic", backwards.Message, StringComparison.Ordinal);
         }
         finally
         {
