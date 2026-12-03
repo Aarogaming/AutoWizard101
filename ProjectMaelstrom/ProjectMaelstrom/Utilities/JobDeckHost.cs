@@ -601,6 +601,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
             {
                 if (_stop.IsCancellationRequested || _draining)
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
+                if (_watchCombat)
+                    throw new InvalidOperationException("The combat watch connection is read-only.");
+                if (_lifecycle.ExplicitlyHalted)
+                    throw new InvalidOperationException("The deck is explicitly paused or stopped; start it again before live actuation.");
                 if (_session == null || (!_travelEnabled && !_questEnabled))
                     throw new InvalidOperationException("Connect W101 and enable travel/quest actions before live actuation.");
             }
@@ -634,8 +638,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     }
                     var actuator = new DesktopInputActuator(_liveInputRuntime);
                     RoutineReceipt r = steering != null
-                        ? await actuator.DispatchSteeringAsync(steering, ctx, target, () => Volatile.Read(ref _session) != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false)
-                        : await actuator.DispatchKinematicClickAsync(kinematic!, ctx, target, () => Volatile.Read(ref _session) != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false);
+                        ? await actuator.DispatchSteeringAsync(steering, ctx, target, () => Volatile.Read(ref _session) != null && !_lifecycle.ExplicitlyHalted && !ct.IsCancellationRequested, ct).ConfigureAwait(false)
+                        : await actuator.DispatchKinematicClickAsync(kinematic!, ctx, target, () => Volatile.Read(ref _session) != null && !_lifecycle.ExplicitlyHalted && !ct.IsCancellationRequested, ct).ConfigureAwait(false);
                     inputReleased = r.InputReleased;
                     return new OperationOutcome(
                         r.Accepted ? OperationState.Completed : OperationState.Failed,

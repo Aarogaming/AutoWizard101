@@ -208,4 +208,24 @@ public sealed class JobDeckHostActuationTests : IDisposable
         Assert.False(reply.GetProperty("ok").GetBoolean());
         Assert.Contains("Connect W101 and enable travel/quest actions before live actuation", reply.GetProperty("error").GetString());
     }
+
+    [Theory]
+    [InlineData("pause")]
+    [InlineData("stop")]
+    public async Task Actuate_LiveModeAfterExplicitPauseOrStop_IsRefused(string halt)
+    {
+        await using var scheduler = CreateScheduler();
+        await using var host = new JobDeckHost(_root, scheduler);
+        Result(await Call(halt));
+
+        var reply = await Call("actuate", new
+        {
+            simulation = false,
+            target = "pid-123-start-456",
+            steering = new { forwardPulseMs = 150, turnLeftPulseMs = 0, turnRightPulseMs = 0, reversePulseMs = 0, curvature = 0.05, angleErrorRad = 0.0, isArrived = false }
+        });
+
+        Assert.False(reply.GetProperty("ok").GetBoolean());
+        Assert.Contains("explicitly paused or stopped", reply.GetProperty("error").GetString());
+    }
 }

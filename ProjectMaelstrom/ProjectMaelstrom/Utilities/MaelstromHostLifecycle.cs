@@ -139,6 +139,12 @@ internal sealed class MaelstromHostLifecycle
         }
     }
 
+    /// <summary>True while an operator pause or stop is in force.</summary>
+    internal bool ExplicitlyHalted
+    {
+        get { lock (_gate) return _explicitPause || _explicitStop; }
+    }
+
     internal void SetExplicitPause(bool paused)
     {
         lock (_gate)
