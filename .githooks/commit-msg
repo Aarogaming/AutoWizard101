@@ -1,7 +1,9 @@
 #!/bin/sh
 # Stamps a commit that passed the pre-commit local gate with a "Local-Gate: passed (...)" trailer,
 # only when the tree being committed is the tree the gate checked. Never blocks a commit: a commit
-# without the trailer (gate skipped or bypassed) is listed by `python tools/local_gate.py --audit`.
+# without the trailer (gate skipped or bypassed) is listed by `cargo xtask gate --audit`.
+[ "$MAELSTROM_GATE_SKIP" = "1" ] && exit 0
 root="$(git rev-parse --show-toplevel)" || exit 0
-python "$root/tools/local_gate.py" --stamp "$1" || true
+gate="$(sh "$root/.githooks/build-gate")" || exit 0
+"$gate" gate --repo "$root" --stamp "$1" || true
 exit 0

@@ -25,7 +25,7 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
 ### Stage R0 — Freeze & Deprecate *(Available Immediately, Zero Live Risk)*
 - **Policy:** Feature-freeze `tools/maelstrom_mcp_server.py`, `JobDeckHost.cs`, `MaelstromHomeForm.cs`, and `Installer/`. Only bug/security fixes or parity-test updates are allowed.
 - **Signals:** Keep `docs/RUST_MIGRATION_PROGRESS.md` and `docs/coordination/PROPOSED_CHANGES.md` explicitly marking C#/Python hosts as transitional.
-- **Gate:** `python tools/local_gate.py --head --full` stays green with zero new dual-host drift.
+- **Gate:** `cargo xtask gate --head --full` stays green with zero new dual-host drift.
 
 ### Stage R1 — Retire Python Runtime Workers *(After `Bundle 3D-1` Live `Observe` Qualification)*
 - **Prerequisite:** 1 owner-authorized `Observe`-only live session against Minecraft or Wizard101 verifying `maelstrom-runner --serve-mcp` (`44` tools), `adapter-pin-fingerprint`, `preflight-window`, `WGC` + `WASAPI`, and `shadow-record`.
@@ -33,7 +33,7 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
   1. Switch MCP launch documentation/configs from `tools/maelstrom_mcp_server.py` to native `rmcp` (`maelstrom-runner --serve-mcp`).
   2. Archive/remove `tools/maelstrom_mcp_server.py` and migrate any remaining Python-only contract tests to Rust `mcp_host.rs` tests.
   3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in. (Fixtures checked in 2026-12-02: `crates/maelstrom-core/tests/fixtures/autofill-python-oracle.jsonl`, zero field differences apart from two deliberate Rust changes; see `PROP-AUTOFILL-RUST-01`. Removed 2026-12-02 together with its test and the corpus generator.)
-- **Retained Python Tools:** Governance and offline analysis scripts (`tools/local_gate.py`, `tools/check_project_board.py`, `tools/check_response_format.py`, `tools/replay_scorecard.py`, `tools/adapter_manifest.py`) remain — they are tooling, not runtime hosts.
+- **Retained Python Tools:** `tools/check_project_board.py` (copied into the desktop package), `tools/replay_scorecard.py` and `tools/adapter_manifest.py` remain — they are tooling, not runtime hosts. The commit gate and its checks are Rust (`cargo xtask gate`).
 
 ### Stage R2 — Switch Packaging & Retire `MaelstromSetup.exe` *(After `Bundle 3D-2` Live Bounded `Play`)*
 - **Prerequisite:** Live bounded `Play` qualification passes on Minecraft (`Sprint`/`Sneak`, `CursorLockGuard`, verified cleanup) and Wizard101 (Gap 4 `ScopedHookTransaction`, Pet Dance / Fairgrounds under `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`), plus 1 clean install/uninstall cycle via `scripts/build_desktop_rust.ps1`.
@@ -45,12 +45,12 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
 - **Prerequisite:** Stage R2 complete + 1 full operator cycle run end-to-end from `crates/maelstrom-ide` Studio + `Win32TrayIcon` with zero fallback to WinForms.
 - **Actions:**
   1. Remove `MaelstromHomeForm.cs`, `MaelstromTrayHost.cs`, `JobDeckHost.cs`, `MaelstromCli.cs`, `GameAdapterSkeleton.cs`, `GameAdapterRegistry.cs`, and `MaelstromRustBridge.cs` (or archive `ProjectMaelstrom/` if kept as historical reference).
-  2. Update `tools/local_gate.py` to remove the `MaelstromRustBridge.cs` `DllImport` parity check and `dotnet` build/test step once no C# runtime target remains.
+  2. Update `crates/xtask/src/gate.rs` to remove the `MaelstromRustBridge.cs` `DllImport` parity check and `dotnet` build/test step once no C# runtime target remains.
   3. Slim or retire `crates/maelstrom-ffi` if no external C-ABI consumer remains.
 
 ---
 
 ## 3. Rollback & Safety Invariants
-- Never bypass `tools/local_gate.py` during any retirement commit.
+- Never bypass `cargo xtask gate` during any retirement commit.
 - Never remove a live-qualified C# path until the corresponding Rust path has recorded `Bundle 3D` evidence in `docs/coordination/PROPOSED_CHANGES.md` and `docs/RUST_MIGRATION_PROGRESS.md`.
 - Preserve `AGENTS.md` single-input-owner, hard-stop, and verified-cleanup guarantees across every transition.

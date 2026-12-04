@@ -12,7 +12,7 @@ Ordering below reflects **dependency and offline-vs-live readiness**, not calend
 | --- | --- | --- |
 | **Pure-Rust Runtime** | Active canonical target | 9 workspace crates (incl. `xtask`, `285+` `.rs` files across `crates/` + `MaelstromNavigation`), `0` `unwrap_expect` and `0` `undocumented_unsafe` (`cargo xtask verify-glassbox`). |
 | **Host & Control Plane** | Offline E2E complete | `RustJobDeckHost` (`124` named-pipe commands, per its `capabilities` list on 2026-12-02), native `rmcp` `MaelstromMcpServer` (`61` privilege-gated tools, per `mcp_host` tests), `StudioShellState` (`crates/maelstrom-ide` with Pack Workshop / BuildSpec / Episode Timeline), `Win32TrayIcon`, `rust_installer.rs`, `maelstrom-runner --scorecard`, `cargo xtask check`. |
-| **Game-Neutral Engine Isolation** | Verified default (`default = []`) | `UniversalGoal` / 12-verb `CapabilityVerb` / `BuildSpec` / `WorkspacePortfolioScheduler` (`maelstrom-core`), `maelstrom-ide` has zero `maelstrom-w101` dependency, `maelstrom-platform` defaults to `default = []` (`w101-builtin` is strictly opt-in; gated in CI + `tools/local_gate.py`). |
+| **Game-Neutral Engine Isolation** | Verified default (`default = []`) | `UniversalGoal` / 12-verb `CapabilityVerb` / `BuildSpec` / `WorkspacePortfolioScheduler` (`maelstrom-core`), `maelstrom-ide` has zero `maelstrom-w101` dependency, `maelstrom-platform` defaults to `default = []` (`w101-builtin` is strictly opt-in; gated in CI + `cargo xtask gate`). |
 | **Game Packs & WASM Sidecars** | 3 real games packaged | `games/w101`, `games/minecraft`, and `games/dodge` each ship `manifest.json`, `decks.json`, `build-specs.json`, `intents.json`, and `.wat` WASM sidecars verified via `--mpck pack`/`verify`, cross-game WASM parity tests, and a `1,080`-tick multi-game fault-injection DST (Dodge closed loop against a calibrated world model; W101 and Minecraft still open loop, see O2.1). `games/w101` also exports `combat_knowledge.json`, `world_topology.json`, and `quest_anchors.json`. |
 | **Legacy C# & Python Surfaces** | **Stage R0 — Frozen & Deprecated** | `ProjectMaelstrom/` (WinForms, `JobDeckHost.cs`, `MaelstromRustBridge.cs`), `Installer/`, and `tools/maelstrom_mcp_server.py` are feature-frozen (`tools/skeleton_autofill.py` was removed 2026-12-02 after a recorded parity check) per [LEGACY_SURFACE_RETIREMENT_PLAN.md](LEGACY_SURFACE_RETIREMENT_PLAN.md). No new features are added there; only test/bug fixes until Live Stages R1–R3 retire them. |
 
@@ -22,7 +22,7 @@ Ordering below reflects **dependency and offline-vs-live readiness**, not calend
 
 ## 2. Active Offline Execution Plan (Work to Execute Until Live Is Available)
 
-Everything in Phases **O1–O5** is 100% offline, verifiable through `python tools/local_gate.py --head --full` and `cargo xtask verify-glassbox`, and requires zero live game window or desktop actuation.
+Everything in Phases **O1–O5** is 100% offline, verifiable through `cargo xtask gate --head --full` and `cargo xtask verify-glassbox`, and requires zero live game window or desktop actuation.
 
 ### Phase O1 — Multi-Game Pack Parity & Draining `maelstrom-w101` Out of Rust Core
 *Goal: Make the pure game-neutral host (`--no-default-features`) capable of driving W101, Minecraft, and Dodge entirely from `.mpck` cartridges + WASM sidecars without compiling legacy game crates.*
@@ -54,7 +54,7 @@ Everything in Phases **O1–O5** is 100% offline, verifiable through `python too
 | **O3.4** | **Studio `egui` / `egui_tiles` refresh** | Upgrade `egui` / `egui_tiles` once O3.1–O3.3 panel layouts stabilize (tracked in `PROPOSED_CHANGES.md` §F.11). | Clean release build, zero warnings, all `maelstrom-ide` tests pass. |
 
 ### Phase O4 — Pure-Rust Engineering Toolchain (`cargo xtask` & Automated Assurance)
-*Goal: Move repo verification and developer tooling onto pure Rust as well (`PROP-RUST-ECOSYSTEM-01`), keeping `tools/local_gate.py` working until full cutover.*
+*Goal: Move repo verification and developer tooling onto pure Rust as well (`PROP-RUST-ECOSYSTEM-01`), with the commit gate and its checks already Rust (`cargo xtask gate`).*
 
 | Order | Work Package | Concrete Deliverables | Offline Acceptance Gate |
 | --- | --- | --- | --- |
@@ -76,7 +76,7 @@ No shipped legacy surface is deleted before its Rust replacement passes its corr
 | --- | --- | --- |
 | **Stage R1 — Retire Python Runtime Workers** | `Bundle 3D-1` Live `Observe` smoke check (`maelstrom-runner --serve-mcp`, `adapter-pin-fingerprint`, `preflight-window`, WGC + WASAPI, `shadow-record`) against Minecraft or Wizard101. | Switch MCP configs to `maelstrom-runner --serve-mcp`; remove `tools/maelstrom_mcp_server.py` (`tools/skeleton_autofill.py` already removed 2026-12-02). |
 | **Stage R2 — Retire C# Installer (`MaelstromSetup.exe`)** | `Bundle 3D-2` Live bounded `Play` qualification on Minecraft (`Sprint`/`Sneak`, `CursorLockGuard`, verified cleanup) and W101 (Gap 4 `ScopedHookTransaction`, Pet Dance / Fairgrounds under [W101_CLIENT_SIDE_EXCEPTION_20261110.md](W101_CLIENT_SIDE_EXCEPTION_20261110.md)), plus 1 clean install/uninstall cycle via `scripts/build_desktop_rust.ps1`. | Promote `scripts/build_desktop_rust.ps1` in `PACKAGING.md`; remove `Installer/`, `Installer.Tests/`, `scripts/build_installer.ps1`, and CI installer job. |
-| **Stage R3 — Final Single-Rust-Host Cutover** | Stage R2 + 1 full operator cycle run end-to-end from Rust Studio (`crates/maelstrom-ide`) + `Win32TrayIcon` with zero WinForms fallback. | Remove `MaelstromHomeForm.cs`, `MaelstromTrayHost.cs`, `JobDeckHost.cs`, `MaelstromCli.cs`, `GameAdapterSkeleton.cs`, `GameAdapterRegistry.cs`, and `MaelstromRustBridge.cs`; remove `dotnet` gate from `tools/local_gate.py`; slim or retire `crates/maelstrom-ffi`. |
+| **Stage R3 — Final Single-Rust-Host Cutover** | Stage R2 + 1 full operator cycle run end-to-end from Rust Studio (`crates/maelstrom-ide`) + `Win32TrayIcon` with zero WinForms fallback. | Remove `MaelstromHomeForm.cs`, `MaelstromTrayHost.cs`, `JobDeckHost.cs`, `MaelstromCli.cs`, `GameAdapterSkeleton.cs`, `GameAdapterRegistry.cs`, and `MaelstromRustBridge.cs`; remove the `dotnet` gate from `crates/xtask/src/gate.rs`; slim or retire `crates/maelstrom-ffi`. |
 
 ### Live Gameplay Qualification Curriculum *(Post-Cutover / Authorized Live Sessions Only)*
 1. **Complete Pet Dance Visit (W101):** approach/sigil → arena → Play/loading → specialist → results → no-feed exit → verified native Idle across repeat visits.
@@ -90,5 +90,5 @@ No shipped legacy surface is deleted before its Rust replacement passes its corr
 
 - **Single Input Owner & Safety Floor:** One `GameInputLease` / scheduler owns actuation; `Observe` vs `Play` permission is strictly orthogonal to `SAFE` vs `NORMAL` resume policy; explicit pause/stop and hard-stop keypresses always win; Crown Shop purchases and volume changes remain excluded; unattended runs never feed snacks.
 - **UI-Only Default & W101 Exception:** General games stay UI-only. The [W101 client-side exception](W101_CLIENT_SIDE_EXCEPTION_20261110.md) authorizes reviewed read-only memory/hook integration under the single scheduler; network manipulation remains excluded and installed game files stay read-only.
-- **No Unstamped / Ungated Commits:** Every change passes `python tools/local_gate.py` (pre-commit hook + `--head --full` before handoff) and `cargo xtask verify-glassbox`.
+- **No Unstamped / Ungated Commits:** Every change passes `cargo xtask gate` (pre-commit hook + `--head --full` before handoff) and `cargo xtask verify-glassbox`.
 - **Historical Context:** Earlier November C# checkpoints and navigation logs are preserved in [navigation checkpoints archive](history/NAVIGATION_CHECKPOINTS_202611.md), [RUST-LIVE-RELEASE-62.md](coordination/results/RUST-LIVE-RELEASE-62.md), and [INDEX.md](INDEX.md).

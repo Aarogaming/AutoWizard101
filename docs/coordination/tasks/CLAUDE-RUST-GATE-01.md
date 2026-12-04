@@ -7,7 +7,7 @@ this in `claims.json`; this brief does not edit that file.
 ## Lane
 
 Repository maintenance gates only: GlassBox first, then the board, claim-evidence, response-format
-and encoding checks, then `tools/local_gate.py` itself.
+and encoding checks, then the local commit gate and its git hooks.
 
 Not in this lane: runtime, capture, input, pet-dance, navigation, packaging or installer code, and
 any file another agent has uncommitted changes in.
@@ -15,10 +15,11 @@ any file another agent has uncommitted changes in.
 ## Owned paths
 
 - `crates/xtask/**`
-- `tools/check_glassbox.py`, `tools/tests/test_check_glassbox.py` (retirement)
-- the GlassBox lines of `tools/local_gate.py`, `tools/tests/test_local_gate.py`,
-  `.github/workflows/ci.yml`, `AGENTS.md`, `native-policy.toml`
-- the four document-gate steps of `.github/workflows/ci.yml` (not the FFI or scorecard steps)
+- `.githooks/**`, `.gitattributes`
+- the gate commands and gate steps in `.github/workflows/ci.yml` (not the FFI or scorecard steps),
+  `AGENTS.md`, `WORKER_MANUAL.md`, `README.md`, `MaelstromNavigation/README.md`, `docs/OPERATIONS_GUIDE.md`,
+  `docs/PROJECT_ORGANIZATION.md`, `docs/ROADMAP.md`, `docs/coordination/EXTERNAL_AGENT_GUIDE.md`,
+  `native-policy.toml`
 - this brief
 
 ## Rule for each slice
@@ -32,31 +33,46 @@ stricter, list the difference here.
 | Slice | Rust | Python |
 | --- | --- | --- |
 | GlassBox | `cargo xtask verify-glassbox` | retired (`6928847e`) |
-| Text encoding | `cargo xtask verify-encoding [--quiet]` | called by `tools/local_gate.py` only |
-| Response format | `cargo xtask verify-response [--strict]` | called by `tools/local_gate.py` only |
-| Claim evidence | `cargo xtask verify-claims [--strict]` | called by `tools/local_gate.py` only |
-| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` (replaces the partial xtask check) | called by `tools/local_gate.py` only |
-| Local gate | `cargo xtask gate` (same options) | still what the hooks and the CI stamp audit run |
+| Text encoding | `cargo xtask verify-encoding [--quiet]` | retired |
+| Response format | `cargo xtask verify-response [--strict]` | retired |
+| Claim evidence | `cargo xtask verify-claims [--strict]` | retired |
+| Local gate and hooks | `cargo xtask gate`, `.githooks/` | retired |
+| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` | no gate calls it; `tools/check_project_board.py` is still copied into the desktop package |
 
-CI runs those four gates only through `cargo xtask check` in `rust-tests`, which fails on an empty
-file list. The git hooks still run the Python ones.
+CI runs the four document gates only through `cargo xtask check` in `rust-tests`, which fails on an
+empty file list. The same job runs the stamp audit on full history.
 
-Before the hooks can call the Rust gate: `cargo xtask` builds from the shared working tree, and
-`xtask` depends on `maelstrom-core`, so another agent's half-finished edit there would block every
-commit. The hook needs the gate built from a clean checkout, or a gate crate without that
-dependency. The `commit-msg` stamp has the same constraint.
+## How the hooks get the gate
 
-Gate differences from Python:
+`.githooks/build-gate` exports the committed `HEAD`, builds `xtask --no-default-features` from it and
+reuses that binary until `crates/xtask`, the workspace manifest, the lockfile, the toolchain file or
+`.cargo/config.toml` change at `HEAD`. Consequences:
 
-- The board, claim, response and encoding checks run inside the gate against the checkout, so a
-  document-only commit compiles nothing once `xtask` is built.
+- Uncommitted work, by anyone, can neither block a commit nor change the rules applied to it.
+- A commit that changes the gate is checked by the gate before it; its tests run in the Rust area, as
+  do those for a change under `.githooks/`.
+- The `runtime-checks` feature (pack and scorecard checks) is off in that build, so no runtime crate
+  is compiled for a commit that does not touch one.
+- A first build needs the locked dependencies, from the cargo cache or the network.
+
+## Records that name retired files
+
+Closed claims and result reports are not rewritten. `crates/xtask/retired_paths.txt` pairs each
+retired file with its replacement, and the board and claim gates accept that absence. An entry fails
+the gate if the file is back or the replacement is missing. The Python board checker copied into the
+desktop package does not read the list and would warn on those claims.
+
+Gate differences from the retired Python:
+
+- The board, claim, response and encoding checks run inside the gate against the checkout.
 - `--only` that leaves no check to run fails (Python passed it and wrote an empty pass marker).
 - `--only` keeps the standard check order.
 - Changed paths are read with `-z`; path dependencies declared for one target count.
 - `RUSTUP_TOOLCHAIN`, which `cargo xtask` exports, is dropped from build steps so the checkout's
   `rust-toolchain.toml` decides.
+- The audit refuses a shallow clone, where the default range was empty and passed.
 
-Checks stricter than Python:
+Checks stricter than the retired Python:
 
 - Encoding: reads `git ls-files -z` (Python skipped quoted non-ASCII paths), refuses an empty or
   failed file list instead of walking the directory, and reports a file it cannot read.

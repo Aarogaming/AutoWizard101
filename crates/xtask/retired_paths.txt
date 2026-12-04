@@ -1,0 +1,11 @@
+# Files removed once their Rust replacement took over. Closed claims and result reports still name
+# them; the board and claim gates accept those names while the file stays absent.
+# One `retired path => replacement` per line.
+tools/local_gate.py => crates/xtask/src/gate.rs
+tools/tests/test_local_gate.py => crates/xtask/src/gate.rs
+tools/check_claim_evidence.py => crates/xtask/src/claim_checks.rs
+tools/tests/test_check_claim_evidence.py => crates/xtask/src/claim_checks.rs
+tools/check_response_format.py => crates/xtask/src/text_checks.rs
+tools/tests/test_check_response_format.py => crates/xtask/src/text_checks.rs
+tools/check_text_encoding.py => crates/xtask/src/text_checks.rs
+tools/tests/test_text_encoding.py => crates/xtask/src/text_checks.rs

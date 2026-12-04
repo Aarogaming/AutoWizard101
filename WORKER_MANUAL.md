@@ -28,18 +28,18 @@ work, widen scope, or approve your own result. Deeper documents are linked at th
 ## Evidence required
 
 ```text
-python tools/check_project_board.py --allow-missing-local --strict-claims
-python tools/check_claim_evidence.py --strict
-python tools/check_text_encoding.py --quiet
-python tools/check_response_format.py --strict      # plan or report documents that carry the marker
+cargo xtask verify-board --allow-missing-local --strict-claims
+cargo xtask verify-claims --strict
+cargo xtask verify-encoding --quiet
+cargo xtask verify-response --strict      # plan or report documents that carry the marker
 ```
 
 Plus the tests for the code you changed (commands: `AGENTS.md`, "How to run the project"), and the local gate on
 exactly what you commit (the pre-commit hook runs it; to run it yourself first):
 
 ```text
-python tools/local_gate.py --staged --auto --affected   # what the hook runs
-python tools/local_gate.py --head --full                # everything, before handing back
+cargo xtask gate --staged --auto --affected   # what the hook runs
+cargo xtask gate --head --full                # everything, before handing back
 ```
 
 ## Report block

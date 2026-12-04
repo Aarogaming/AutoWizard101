@@ -65,8 +65,8 @@ For bounded observation and card execution commands (`windows`, `wizwalker-check
 
 - **Pre-commit / repo-wide gate**:
   ```powershell
-  python tools/local_gate.py --head --full
-  python tools/check_project_board.py --allow-missing-local --strict-claims
+  cargo xtask gate --head --full
+  cargo xtask verify-board --allow-missing-local --strict-claims
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/scan_for_secrets.ps1
   ```
 - **Common blockers**:

@@ -148,8 +148,8 @@ that never existed). Two scripts now check the mechanical parts; run both before
 report and fix what they print:
 
 ```powershell
-python tools/check_project_board.py --strict-claims
-python tools/check_claim_evidence.py --strict
+cargo xtask verify-board --strict-claims
+cargo xtask verify-claims --strict
 ```
 
 1. **Copy numbers from output you just ran.** Every test count, row count or timing in
@@ -198,7 +198,7 @@ Rules:
 1. Write `n/a - reason` for an item that does not apply; do not omit it.
 2. "After" must name what remains unproven. A dispatched or proposed step is not proof of an outcome.
 3. In a document, put `<!-- response-format: 5w1h-bda -->` in the first 5 lines and use one `## R<n>. Title` section per
-   response, with bold labels such as `**Who.**`. Then run `python tools/check_response_format.py --strict`.
+   response, with bold labels such as `**Who.**`. Then run `cargo xtask verify-response --strict`.
 4. Live gameplay, installs and dependency adoption still need the explicit scope and approvals in `AGENTS.md`; a
    complete "Before" section does not grant them.
 

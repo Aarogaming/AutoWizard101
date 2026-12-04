@@ -54,9 +54,6 @@ jobs:
       - name: Replay scorecard gate
         run: python tools/replay_scorecard.py tools/fixtures/replay_scorecard_baseline.json
 
-      - name: Local-Gate stamp audit
-        run: python tools/local_gate.py --audit
-
       - name: Python syntax check
         run: python -m compileall -q tools
 
@@ -69,13 +66,19 @@ jobs:
   rust-tests:
     runs-on: windows-latest
     steps:
+      # Full history: the stamp audit below refuses a shallow clone.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # rust-toolchain.toml pins the compiler. Install what it names explicitly instead of relying on
       # rustup doing so on first use; this changes nothing when that toolchain is already present.
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Local-Gate stamp audit
+        run: cargo xtask gate --audit
 
       - name: Rust tests (game-neutral default)
         run: cargo test --workspace --locked

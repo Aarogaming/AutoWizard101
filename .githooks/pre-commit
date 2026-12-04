@@ -1,8 +1,9 @@
 #!/bin/sh
 # Maelstrom local gate: checks exactly what is being committed, in a throwaway checkout. Always
 # builds/compiles every touched area (Rust, C#, Python; encoding always) and runs the tests the
-# change can affect. See tools/local_gate.py. Turned on per checkout with:
-#   python tools/local_gate.py --install-hooks
+# change can affect. The gate is crates/xtask/src/gate.rs, built from HEAD by .githooks/build-gate.
+# Turned on per checkout with:
+#   cargo xtask gate --install-hooks
 #
 # MAELSTROM_GATE_FULL=1   run every test in the touched areas instead of the affected ones.
 # MAELSTROM_GATE_QUICK=1  builds only (no tests) - for a commit you will gate fully next.
@@ -16,11 +17,15 @@ root="$(git rev-parse --show-toplevel)" || exit 1
 mode="--affected"
 [ "$MAELSTROM_GATE_FULL" = "1" ] && mode="--full"
 [ "$MAELSTROM_GATE_QUICK" = "1" ] && mode=""
-python "$root/tools/local_gate.py" --staged --auto $mode
+if ! gate="$(sh "$root/.githooks/build-gate")"; then
+  echo "Commit blocked: the local gate could not be built from HEAD." >&2
+  exit 1
+fi
+"$gate" gate --repo "$root" --staged --auto $mode
 status=$?
 if [ $status -ne 0 ]; then
   echo "" >&2
   echo "Commit blocked by the local gate: fix the failures above." >&2
-  echo "Reproduce with: python tools/local_gate.py --staged --auto --affected" >&2
+  echo "Reproduce with: cargo xtask gate --staged --auto --affected" >&2
 fi
 exit $status

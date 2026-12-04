@@ -94,7 +94,7 @@ dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj
 dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj
 cargo test --workspace --offline
 python -m unittest discover -s tools/tests
-python tools/local_gate.py --only board,claims,response,encoding
+cargo xtask gate --only board,claims,response,encoding
 git diff --check
 ```
 

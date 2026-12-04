@@ -12,3 +12,5 @@ tools/w101_moving_pose.py text eol=crlf
 tools/w101_ui_session.py text eol=lf
 # The offline observer fixture manifest hashes the CRLF form of its JSON files.
 tools/fixtures/diego_observer/v1/**/*.json text eol=crlf
+# Shell hooks run under sh, which a CRLF checkout breaks.
+.githooks/* text eol=lf

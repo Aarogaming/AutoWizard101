@@ -1,4 +1,4 @@
-//! Claim-evidence gate: the Rust counterpart of `tools/check_claim_evidence.py`. It only reads.
+//! Claim-evidence gate. It only reads.
 //!
 //! Report warnings (fatal only with `--strict`): a result report cites a path or `test_*` name the
 //! checkout does not have, states a test count that disagrees with the test file, or uses an
@@ -6,8 +6,7 @@
 //! claim without an evidenced `release_note`, or owning a missing or uncommitted path. A file
 //! listed in the [`crate::retired`] record is not a missing path.
 //!
-//! Unlike the Python checker, a git command that fails is an error. Python walked the directory
-//! instead of reading the file list, and silently skipped the uncommitted-path check.
+//! A git command that fails is an error, so the uncommitted-path check cannot be skipped silently.
 
 use std::collections::BTreeSet;
 use std::fs;

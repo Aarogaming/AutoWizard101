@@ -54,6 +54,6 @@ Workstream evidence must say whether it is a code inspection, synthetic simulati
 
 Use stable workstream IDs in briefs and reports. Link a focused explanation instead of copying it into several status documents. The roadmap is the current ordered plan; the delivery course and dated reports retain the audit trail. Avoid appending a new conflicting “next step” to the bottom of an old document.
 
-Run `python tools/check_project_board.py` after changing the board. It catches invalid references and missing evidence; it cannot establish that a claim is true. A human/coordinator review still verifies evidence meaning. Keep third-party source under existing source/library locations, experiments under `.local`, and reusable fixture data/tests in the appropriate tracked test directories.
+Run `cargo xtask verify-board` after changing the board. It catches invalid references and missing evidence; it cannot establish that a claim is true. A human/coordinator review still verifies evidence meaning. Keep third-party source under existing source/library locations, experiments under `.local`, and reusable fixture data/tests in the appropriate tracked test directories.
 
 Ready-to-assign briefs are in [the external-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md). They prepare independent work; they do not hand off ownership of the whole project or require the user to operate the games.

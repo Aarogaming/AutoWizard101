@@ -31,13 +31,13 @@ Do not escalate for ordinary engineering, schema, refactor, or routine dependenc
 ## Agent replies & Maelstrom 5W1H+BDA telemetry
 - **Coding agents**: Reply concisely in normal prose/markdown with exact file paths, commands, and observed results. Do **not** wrap chat replies in a `Who / What / When / Where / Why / How / Before / During / After` template.
 - **Maelstrom runtime**: `5W1H + BDA` (**Who, What, When, Where, Why, How** + **Before, During, After**) is a Maelstrom runtime/session-telemetry concept—Maelstrom itself should be able to answer these questions about its own automated actions, preconditions, safeguards, and verified outcomes as it works.
-- **Opt-in `docs/` reports**: Formal documents under `docs/` that explicitly opt in with `<!-- response-format: 5w1h-bda -->` on line 1 use one `## R<n>` section per response and are checked by `python tools/check_response_format.py --strict` (see `docs/coordination/EXTERNAL_AGENT_GUIDE.md`).
+- **Opt-in `docs/` reports**: Formal documents under `docs/` that explicitly opt in with `<!-- response-format: 5w1h-bda -->` on line 1 use one `## R<n>` section per response and are checked by `cargo xtask verify-response --strict` (see `docs/coordination/EXTERNAL_AGENT_GUIDE.md`).
 
 ## Repo workflow
 - Branch naming: maelstrom/<short-task-name>
 - Commit style: conventional commits (feat:, fix:, refactor:, test:, docs:)
 - Before finalizing: run format + lint + tests.
-- Every commit passes the local gate. The pre-commit hook (`.githooks/pre-commit`, on via `git config core.hooksPath .githooks`) runs `python tools/local_gate.py --staged --auto --affected`: exactly what is being committed, in a throwaway checkout, building every area it touches and running the tests that change can affect (`MAELSTROM_GATE_FULL=1` runs every test). Before handing back substantial work, run `python tools/local_gate.py --head --full`. Do not bypass it (`--no-verify`, `MAELSTROM_GATE_SKIP=1`) without the owner's explicit direction; a passing commit is stamped `Local-Gate:` by the commit-msg hook and `python tools/local_gate.py --audit` lists any commit without the stamp. New checkout: `python tools/local_gate.py --install-hooks`. In this shared checkout commit only your own files by name (`git commit -m "..." -- <files>`), never a bare commit after `git add`.
+- Every commit passes the local gate. The pre-commit hook (`.githooks/pre-commit`, on via `git config core.hooksPath .githooks`) builds the Rust gate from the committed `HEAD` (`.githooks/build-gate`) and runs it as `cargo xtask gate --staged --auto --affected` would: exactly what is being committed, in a throwaway checkout, building every area it touches and running the tests that change can affect (`MAELSTROM_GATE_FULL=1` runs every test). Before handing back substantial work, run `cargo xtask gate --head --full`. Do not bypass it (`--no-verify`, `MAELSTROM_GATE_SKIP=1`) without the owner's explicit direction; a passing commit is stamped `Local-Gate:` by the commit-msg hook and `cargo xtask gate --audit` lists any commit without the stamp. New checkout: `cargo xtask gate --install-hooks`. In this shared checkout commit only your own files by name (`git commit -m "..." -- <files>`), never a bare commit after `git add`.
 
 ## Start here
 - New here? Read `WORKER_MANUAL.md` first (about 3 minutes); it is enough to claim a task, stay in scope and hand it back with evidence.
@@ -57,8 +57,8 @@ Run from this repository root in PowerShell. Routine dependency additions inside
 - Native lint: `dotnet format analyzers ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj --no-restore --verify-no-changes --include <owned changed C# paths>` plus the warnings-as-errors build above.
 - Python tests: `python -m unittest discover -s tools/tests -p test_<component>.py` (stdlib tests; optional vision tools use existing isolated environments).
 - Python formatting: `python -m black --check <owned changed Python paths>`; syntax: `python -m compileall -q <owned changed Python paths>`. Run any component-specific lint/checker too; do not claim a linter ran if it was unavailable.
-- Project-board check: `python tools/check_project_board.py`.
-- Response-format check: `python tools/check_response_format.py --strict`.
+- Project-board check: `cargo xtask verify-board`.
+- Response-format check: `cargo xtask verify-response --strict`.
 - Offline routine replay: native executable `--replay-routine <routine.json> <session.json> <new-report.json>`; no desktop input is available in this mode. See `docs/ROUTINE_GRAPHS.md`.
 - Packaging/installation: follow `PACKAGING.md` only when assigned. An offline task does not authorize live gameplay or installation.
 

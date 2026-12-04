@@ -1,11 +1,9 @@
-//! Repository text gates: the Rust counterparts of `tools/check_text_encoding.py` and
-//! `tools/check_response_format.py`. Both only read.
+//! Repository text gates: encoding and response format. Both only read.
 //!
 //! The encoding gate fails on tracked text files that are not UTF-8 or that carry mojibake. The
 //! response gate checks Markdown that opts into the 5W1H plus before/during/after layout. A file
-//! list or file that cannot be read is an error. Unlike the Python checker, the encoding gate reads
-//! `git ls-files -z`, so a non-ASCII path is checked instead of skipped, and refuses to run without
-//! a file list.
+//! list or file that cannot be read is an error. The encoding gate reads `git ls-files -z`, so a
+//! non-ASCII path is checked rather than skipped, and refuses to run without a file list.
 
 use std::fs;
 use std::path::{Path, PathBuf};

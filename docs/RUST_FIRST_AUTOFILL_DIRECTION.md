@@ -67,7 +67,7 @@ Its genuinely new pieces are:
 
 - `docs/PRODUCT.md`, `docs/INDEX.md`, `docs/ADR_MAELSTROM_INDEPENDENT.md` and `docs/coordination/results/RUST-PORT-AUDIT-30.md` now frame Rust as canonical and C#/Python interactive hosts as transitional surfaces.
 - `docs/coordination/PROPOSED_CHANGES.md` and `docs/RUST_MIGRATION_PROGRESS.md` are synced to **94** `RustJobDeckHost` commands and **44** `rmcp` tools.
-- `python tools/local_gate.py --audit` passes with `0` unstamped commits, and `tools/glassbox_baseline.json` is ratcheted to `unwrap_expect = 0` and `undocumented_unsafe = 0` across all 8 workspace crates.
+- `cargo xtask gate --audit` passes with `0` unstamped commits, and `tools/glassbox_baseline.json` is ratcheted to `unwrap_expect = 0` and `undocumented_unsafe = 0` across all 8 workspace crates.
 - Studio `GameSwitcher` and `ArbiterTelemetry` panes sync live over `RustJobDeckHost` (`83e15dd2`), and `maelstrom_create_live` uses `WgcOrGdiScreenCapturer` (`e1b3261b`); live W101 Gap 4 qualification remains gated on owner-authorized `WinSta0\Default` runs.
 
 ## 6. Gate for the future Rust module

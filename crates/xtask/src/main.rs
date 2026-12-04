@@ -21,8 +21,8 @@
 //!   layout.
 //! - `cargo xtask check`: Runs all nine checks, the board and claim gates as strictly as the local
 //!   gate does, except that uncommitted owned paths are listed instead of failed.
-//! - `cargo xtask gate [options]`: The local commit gate, see [`gate`]. The git hooks do not call it
-//!   yet.
+//! - `cargo xtask gate [options]`: The local commit gate, see [`gate`]. The git hooks run it from a
+//!   build of the committed `HEAD`.
 
 mod board_checks;
 mod claim_checks;

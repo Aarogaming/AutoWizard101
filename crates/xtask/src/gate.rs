@@ -1,6 +1,5 @@
-//! The local commit gate: the Rust counterpart of `tools/local_gate.py`, run as `cargo xtask gate`.
-//! The git hooks still call the Python gate; this one reads and writes the same lock files and pass
-//! marker, so the two can run side by side.
+//! The local commit gate, run as `cargo xtask gate` and by the git hooks, which build it from the
+//! committed `HEAD` (`.githooks/build-gate`) so uncommitted work cannot block or alter a commit.
 //!
 //! It checks a commit before it lands: `--head` or `--staged` build a throwaway checkout so other
 //! agents' uncommitted files can neither break nor hide the result, `--auto` keeps only the areas a
@@ -8,10 +7,8 @@
 //! cannot be run is a failure. Nothing here touches the game, installs anything or writes to the
 //! repository, apart from the pass marker inside the git directory.
 //!
-//! Differences from Python: the board, claim-evidence, response and encoding checks run inside this
-//! process against the checkout instead of spawning the Python checkers; changed paths are read with
-//! `-z`, so non-ASCII names are not quoted; and path dependencies declared for one target count when
-//! working out which crates a change affects.
+//! The board, claim-evidence, response and encoding checks run inside this process against the
+//! checkout, so they apply the rules of the gate that is running, not of the commit under test.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -236,6 +233,7 @@ fn commands(
 
 fn is_rust_area(path: &str) -> bool {
     path.starts_with("crates/")
+        || path.starts_with(".githooks/")
         || path.starts_with("MaelstromNavigation/")
         || [
             "Cargo.toml",
@@ -321,8 +319,12 @@ fn affected_rust(changed: &[String], root: &Path) -> Result<Tests, String> {
     }
     let touched: BTreeSet<&str> = changed
         .iter()
-        .filter_map(|p| p.strip_prefix("crates/")?.split_once('/'))
-        .map(|(folder, _)| folder)
+        .filter_map(|p| {
+            if p.starts_with(".githooks/") {
+                return Some("xtask"); // its tests read the hooks that call it
+            }
+            Some(p.strip_prefix("crates/")?.split_once('/')?.0)
+        })
         .collect();
     if touched.is_empty() {
         return Ok(Tests::Only(Vec::new()));
@@ -544,8 +546,8 @@ fn affected(check: &str, changed: &[String], root: &Path) -> Result<Option<Tests
     }
 }
 
-/// Holds one shared build folder; released when dropped. The same byte-range lock the Python gate
-/// takes, so the two exclude each other.
+/// Holds one shared build folder; released when dropped. The lock sits beside the folder, so gate
+/// runs from any checkout or build of this binary exclude each other.
 fn lock(out_dir: &Path, name: &str) -> Result<File, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     let path = out_dir.join(format!("{name}.lock"));
@@ -1331,6 +1333,23 @@ mod tests {
             [("bbbbbbbb".into(), "B".into(), "bare\twith tab".into())]
         );
         assert_eq!(unstamped(&log, true).len(), 2);
+    }
+
+    #[test]
+    fn the_hooks_build_from_head_and_run_affected_tests_by_default() {
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks");
+        let read = |name: &str| fs::read_to_string(hooks.join(name)).expect(name);
+        let before = read("pre-commit");
+        assert!(before.contains("mode=\"--affected\""));
+        assert!(before.contains("gate --repo \"$root\" --staged --auto $mode"));
+        assert!(read("commit-msg").contains("gate --repo \"$root\" --stamp \"$1\""));
+        let build = read("build-gate");
+        assert!(build.contains("git -C \"$root\" archive HEAD"));
+        assert!(build.contains("-p xtask --no-default-features"));
+        assert_eq!(
+            area_checks(&paths(&[".githooks/pre-commit"])),
+            ["rust", "encoding"]
+        );
     }
 
     #[test]

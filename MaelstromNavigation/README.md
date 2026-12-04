@@ -41,7 +41,7 @@ Run the current checks from the repository root:
 cargo test --workspace --offline
 dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -warnaserror
 python -m unittest discover -s tools/tests
-python tools/local_gate.py --only board,claims,response,encoding
+cargo xtask gate --only board,claims,response,encoding
 ```
 
 The Rust suite includes the flat-core contracts, saved waypoint corpus, C ABI, and the linked
