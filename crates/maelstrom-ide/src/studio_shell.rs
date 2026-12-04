@@ -216,6 +216,12 @@ pub struct StudioShellState {
     pub os_capabilities_line: String,
     pub pipe_name: String,
     pub last_pipe_response: Option<String>,
+    /// Stable caller `request_id` retained across transport failures or reconciliation-required
+    /// holds so Studio retries never allocate a fresh key for an unconfirmed step (`P-21`).
+    #[serde(default)]
+    pub pending_step_request_id: Option<String>,
+    #[serde(default)]
+    pub step_request_seq: u64,
     pub install_dir_input: String,
     pub mpck_path_input: String,
     pub mpck_status_line: Option<String>,
@@ -372,6 +378,8 @@ impl Default for StudioShellState {
             os_capabilities_line: "Native Capabilities: unprobed".to_string(),
             pipe_name: String::new(),
             last_pipe_response: None,
+            pending_step_request_id: None,
+            step_request_seq: 0,
             install_dir_input: "dist/maelstrom-user".to_string(),
             mpck_path_input: "dist/minecraft.mpck".to_string(),
             mpck_status_line: None,
@@ -385,6 +393,46 @@ impl Default for StudioShellState {
 }
 
 impl StudioShellState {
+    /// Executes one keyed `"step"` over `send`, retaining a stable caller `request_id` across
+    /// transport retries and across subsequent manual retries after `TransportUnconfirmed` or
+    /// `ReconciliationRequired` (`P-21`). Clears the pending key only on confirmed `Completed` or
+    /// `Rejected` replies.
+    pub fn step_with_stable_key<F>(
+        &mut self,
+        max_attempts: usize,
+        send: F,
+    ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String>
+    where
+        F: FnMut(&str) -> Result<String, String>,
+    {
+        let key = if let Some(existing) = self.pending_step_request_id.clone() {
+            existing
+        } else {
+            self.step_request_seq = self.step_request_seq.saturating_add(1);
+            let fresh = format!("studio-step-{}", self.step_request_seq);
+            self.pending_step_request_id = Some(fresh.clone());
+            fresh
+        };
+        let outcome = maelstrom_platform::deck_pipe_server::execute_keyed_step_with_retry(
+            &key,
+            max_attempts,
+            send,
+        )?;
+        match &outcome {
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Completed { .. }
+            | maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Rejected { .. } => {
+                self.pending_step_request_id = None;
+            }
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::ReconciliationRequired {
+                ..
+            }
+            | maelstrom_platform::deck_pipe_server::KeyedStepOutcome::TransportUnconfirmed {
+                ..
+            } => {}
+        }
+        Ok(outcome)
+    }
+
     /// Parses a `RustJobDeckHost` `"hardware-profile"` JSON response into `health_telemetry`.
     pub fn ingest_hardware_profile_json(&mut self, raw_json: &str) -> bool {
         let Some(parsed) =

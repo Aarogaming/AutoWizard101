@@ -507,3 +507,99 @@ fn serve_pipe_opt_in_loopback_broadcast_streams_sanitized_domains_and_stops_clea
         "host exited with non-zero status: {status}"
     );
 }
+
+#[test]
+fn live_serve_pipe_keyed_step_retry_recovers_lost_reply_and_accepts_camel_case_request_id() {
+    use maelstrom_platform::deck_pipe_server::{execute_keyed_step_with_retry, KeyedStepOutcome};
+
+    let root = tempfile::tempdir().unwrap();
+    let pipe = pipe_name_for_root(root.path());
+    let _host = Host::start(root.path());
+
+    // 1. Live named-pipe transport retry: attempt 1 sends the real keyed step frame, waits for
+    //    step-1/journal.jsonl to reach terminal state, then closes the pipe without reading the
+    //    reply. Attempt 2 retries with the EXACT same request_id and gets `replayed: true`.
+    let mut attempts = 0usize;
+    let outcome = execute_keyed_step_with_retry("live-retry-key-1", 3, |payload| {
+        attempts += 1;
+        if attempts == 1 {
+            let start = Instant::now();
+            let mut f = loop {
+                match OpenOptions::new().read(true).write(true).open(&pipe) {
+                    Ok(f) => break f,
+                    Err(e) => {
+                        assert!(start.elapsed() < Duration::from_secs(10), "{e}");
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                }
+            };
+            let b = payload.as_bytes();
+            let mut packet = Vec::with_capacity(4 + b.len());
+            packet.extend((b.len() as u32).to_le_bytes());
+            packet.extend(b);
+            f.write_all(&packet).unwrap();
+            let _ = f.flush();
+            // Wait until host durably wrote step-1 journal, then drop pipe without reading reply.
+            let j1 = root.path().join("operations/step-1/journal.jsonl");
+            let wait_start = Instant::now();
+            while !j1.is_file()
+                || std::fs::read_to_string(&j1)
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+                    < 3
+            {
+                assert!(
+                    wait_start.elapsed() < Duration::from_secs(5),
+                    "step-1 journal never finished"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            drop(f);
+            return Err("simulated-lost-pipe-reply".into());
+        }
+        let req: Value = serde_json::from_str(payload).unwrap();
+        Ok(call(&pipe, req).to_string())
+    })
+    .expect("keyed step retry");
+
+    assert_eq!(attempts, 2);
+    assert_eq!(
+        outcome,
+        KeyedStepOutcome::Completed {
+            operation_id: "step-1".into(),
+            request_id: "live-retry-key-1".into(),
+            state: "succeeded".into(),
+            replayed: true,
+        }
+    );
+    assert!(
+        !root.path().join("operations/step-2/journal.jsonl").exists(),
+        "lost-reply retry must not create step-2"
+    );
+
+    // 2. CamelCase `requestId` (as sent by JobDeckWire / maelstrom_deck_client.py) is accepted
+    //    by both `lookup-request` and `step` on the live resident host.
+    let lookup_camel = call(
+        &pipe,
+        json!({"command": "lookup-request", "requestId": "live-retry-key-1"}),
+    );
+    assert_eq!(lookup_camel["ok"], true, "{lookup_camel}");
+    assert_eq!(lookup_camel["found"], true);
+    assert_eq!(lookup_camel["operation_id"], "step-1");
+
+    let replay_camel = call(
+        &pipe,
+        json!({"command": "step", "requestId": "live-retry-key-1"}),
+    );
+    assert_eq!(replay_camel["ok"], true, "{replay_camel}");
+    assert_eq!(replay_camel["operation_id"], "step-1");
+    assert_eq!(replay_camel["replayed"], true);
+
+    // Conflicting snake_case and camelCase keys fail closed.
+    let conflict = call(
+        &pipe,
+        json!({"command": "step", "request_id": "key-a", "requestId": "key-b"}),
+    );
+    assert_eq!(conflict["ok"], false, "{conflict}");
+}

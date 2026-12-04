@@ -635,8 +635,16 @@ pub fn serve_single_named_pipe_request_until<F: FnMut(&str) -> String>(
         return Ok(false);
     }
 
-    let req_str =
-        std::str::from_utf8(&req_bytes).map_err(|e| format!("utf8 request frame: {e}"))?;
+    let req_str = match std::str::from_utf8(&req_bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            // SAFETY: Disconnect broken/non-UTF8 client session before returning the frame error.
+            unsafe {
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Err(format!("utf8 request frame: {e}"));
+        }
+    };
     let resp = handler(req_str);
     let res = write_frame(&mut stream, resp.as_bytes());
     // SAFETY: `pipe_guard.0` is a live named-pipe handle; `FlushFileBuffers` waits until the
@@ -664,6 +672,19 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
 #[path = "resident_observations.rs"]
 mod resident_observations;
 
+/// Returns `true` only for per-client frame/disconnect errors (such as a caller closing the pipe
+/// before reading its reply, or sending a malformed/oversize/non-UTF8 frame) so the persistent
+/// server loop recovers cleanly while server-bind failures (`CreateNamedPipeW`, `CreateEventW`)
+/// still fail closed (`P-21`).
+#[cfg(windows)]
+fn is_recoverable_client_pipe_error(err: &str) -> bool {
+    err.starts_with("read frame ")
+        || err.starts_with("write frame ")
+        || err.starts_with("flush frame ")
+        || err.starts_with("frame len ")
+        || err.starts_with("utf8 request frame:")
+}
+
 /// Runs a persistent named-pipe server loop until `host.is_stopped()` or `stop_file` appears.
 #[cfg(windows)]
 pub fn serve_named_pipe_loop(
@@ -672,11 +693,13 @@ pub fn serve_named_pipe_loop(
     host: &mut RustJobDeckHost,
 ) -> Result<(), String> {
     while !host.is_stopped() && !stop_file.is_some_and(Path::exists) {
-        let served = serve_single_named_pipe_request_until(pipe_name, stop_file, |req| {
+        match serve_single_named_pipe_request_until(pipe_name, stop_file, |req| {
             host.handle_command(req, 0)
-        })?;
-        if !served {
-            break;
+        }) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if is_recoverable_client_pipe_error(&e) => continue,
+            Err(e) => return Err(e),
         }
     }
     Ok(())
@@ -730,7 +753,7 @@ pub fn serve_resident_named_pipe_loop(
             break;
         }
         let mut fatal = None;
-        let served = serve_single_named_pipe_request_until(pipe_name, stop_file, |raw| {
+        let served_res = serve_single_named_pipe_request_until(pipe_name, stop_file, |raw| {
             let req: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             if req["command"] == "observe-label-once" {
                 return store
@@ -750,12 +773,15 @@ pub fn serve_resident_named_pipe_loop(
                 }
             }
             result
-        })?;
+        });
         if let Some(e) = fatal {
             return Err(e);
         }
-        if !served {
-            break;
+        match served_res {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if is_recoverable_client_pipe_error(&e) => continue,
+            Err(e) => return Err(e),
         }
     }
     Ok(())
@@ -2015,22 +2041,10 @@ impl RustJobDeckHost {
                     })
                     .to_string();
                 }
-                let caller_request_id: Option<&str> = match parsed.get("request_id") {
-                    None | Some(serde_json::Value::Null) => None,
-                    Some(serde_json::Value::String(s)) => {
-                        match crate::operation_scheduler::validate_request_id(s) {
-                            Ok(valid) => Some(valid),
-                            Err(err) => {
-                                return serde_json::json!({ "ok": false, "error": err }).to_string()
-                            }
-                        }
-                    }
-                    Some(_) => {
-                        return serde_json::json!({
-                            "ok": false,
-                            "error": "invalid request_id: expected string"
-                        })
-                        .to_string();
+                let caller_request_id = match extract_caller_request_id(&parsed) {
+                    Ok(opt) => opt,
+                    Err(err) => {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string()
                     }
                 };
                 if let Some(req_id) = caller_request_id {
@@ -2155,19 +2169,17 @@ impl RustJobDeckHost {
                 }
             }
             "lookup-request" => {
-                let req_id = match parsed.get("request_id").and_then(|v| v.as_str()) {
-                    Some(raw) => match crate::operation_scheduler::validate_request_id(raw) {
-                        Ok(valid) => valid,
-                        Err(err) => {
-                            return serde_json::json!({ "ok": false, "error": err }).to_string()
-                        }
-                    },
-                    None => {
+                let req_id = match extract_caller_request_id(&parsed) {
+                    Ok(Some(valid)) => valid,
+                    Ok(None) => {
                         return serde_json::json!({
                             "ok": false,
                             "error": "missing or invalid request_id"
                         })
                         .to_string();
+                    }
+                    Err(err) => {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string()
                     }
                 };
                 match self.scheduler.lookup_request_id(req_id) {
@@ -7014,6 +7026,151 @@ pub struct HostStatusSummary {
     pub stopped: bool,
     pub deck_len: usize,
     pub steps_executed: u64,
+    pub reconciled_interrupted_count: usize,
+    pub damaged_journal_count: usize,
+}
+
+/// Extracts and validates an optional caller idempotency key from either `"request_id"`
+/// (snake_case, Rust host convention) or `"requestId"` (camelCase, `JobDeckWire`/MCP convention).
+/// Fails closed if either field is non-string/invalid or if both are supplied with different values.
+fn extract_caller_request_id(parsed: &serde_json::Value) -> Result<Option<&str>, String> {
+    let parse_field = |key: &str| -> Result<Option<&str>, String> {
+        match parsed.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => {
+                crate::operation_scheduler::validate_request_id(s).map(Some)
+            }
+            Some(_) => Err(format!("invalid {key}: expected string")),
+        }
+    };
+    let snake = parse_field("request_id")?;
+    let camel = parse_field("requestId")?;
+    match (snake, camel) {
+        (Some(a), Some(b)) if a != b => {
+            Err("conflicting request_id and requestId fields in request".into())
+        }
+        (Some(a), _) => Ok(Some(a)),
+        (None, Some(b)) => Ok(Some(b)),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Typed outcome of a keyed `"step"` pipe request executed through
+/// [`execute_keyed_step_with_retry`] (`P-21`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KeyedStepOutcome {
+    Completed {
+        operation_id: String,
+        request_id: String,
+        state: String,
+        replayed: bool,
+    },
+    ReconciliationRequired {
+        operation_id: Option<String>,
+        request_id: String,
+        state: Option<String>,
+        error: String,
+    },
+    Rejected {
+        request_id: String,
+        error: String,
+    },
+    TransportUnconfirmed {
+        request_id: String,
+        attempts: usize,
+        last_error: String,
+    },
+}
+
+/// Sends a keyed `"step"` command over an arbitrary request/reply transport, retrying ONLY on
+/// transport errors (`Err`) while retaining the exact same `request_id` (`P-21`).
+///
+/// Never allocates a fresh key on retry and never retries after any confirmed host reply
+/// (`Completed`, `ReconciliationRequired`, or `Rejected`).
+pub fn execute_keyed_step_with_retry<F>(
+    request_id: &str,
+    max_attempts: usize,
+    mut send: F,
+) -> Result<KeyedStepOutcome, String>
+where
+    F: FnMut(&str) -> Result<String, String>,
+{
+    let key = crate::operation_scheduler::validate_request_id(request_id)?;
+    if max_attempts == 0 || max_attempts > 8 {
+        return Err("max_attempts must be 1..=8".into());
+    }
+    let payload = serde_json::json!({
+        "command": "step",
+        "request_id": key,
+    })
+    .to_string();
+
+    let mut last_transport_err = String::new();
+    for attempt in 1..=max_attempts {
+        match send(&payload) {
+            Ok(raw) => {
+                let v: serde_json::Value = serde_json::from_str(&raw)
+                    .map_err(|e| format!("invalid step reply json: {e}"))?;
+                if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+                    let op_id = v
+                        .get("operation_id")
+                        .and_then(|s| s.as_str())
+                        .ok_or_else(|| "step reply missing operation_id".to_string())?
+                        .to_string();
+                    let state = v
+                        .get("state")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    let replayed = v.get("replayed").and_then(|b| b.as_bool()).unwrap_or(false);
+                    return Ok(KeyedStepOutcome::Completed {
+                        operation_id: op_id,
+                        request_id: key.to_string(),
+                        state,
+                        replayed,
+                    });
+                }
+                let err = v
+                    .get("error")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or(raw.as_str())
+                    .to_string();
+                if v.get("reconciliation_required").and_then(|b| b.as_bool()) == Some(true) {
+                    return Ok(KeyedStepOutcome::ReconciliationRequired {
+                        operation_id: v
+                            .get("operation_id")
+                            .and_then(|s| s.as_str())
+                            .map(ToString::to_string),
+                        request_id: key.to_string(),
+                        state: v
+                            .get("state")
+                            .and_then(|s| s.as_str())
+                            .map(ToString::to_string),
+                        error: err,
+                    });
+                }
+                return Ok(KeyedStepOutcome::Rejected {
+                    request_id: key.to_string(),
+                    error: err,
+                });
+            }
+            Err(err) => {
+                last_transport_err = err;
+                if attempt == max_attempts {
+                    return Ok(KeyedStepOutcome::TransportUnconfirmed {
+                        request_id: key.to_string(),
+                        attempts: attempt,
+                        last_error: last_transport_err,
+                    });
+                }
+            }
+        }
+    }
+    Ok(KeyedStepOutcome::TransportUnconfirmed {
+        request_id: key.to_string(),
+        attempts: max_attempts,
+        last_error: last_transport_err,
+    })
 }
 
 /// Parses a `RustJobDeckHost` `"status"` JSON response without requiring callers (such as `maelstrom-ide`)
@@ -7047,6 +7204,14 @@ pub fn parse_host_status_response(raw_json: &str) -> Option<HostStatusSummary> {
             .get("steps_executed")
             .and_then(|n| n.as_u64())
             .unwrap_or(0),
+        reconciled_interrupted_count: v
+            .get("reconciled_interrupted_count")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize,
+        damaged_journal_count: v
+            .get("damaged_journal_count")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize,
     })
 }
 

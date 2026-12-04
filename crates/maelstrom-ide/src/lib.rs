@@ -339,6 +339,21 @@ impl IdeState {
         Ok(summary)
     }
 
+    /// Sends one keyed `"step"` over `studio_shell.pipe_name`, retaining the caller `request_id`
+    /// across transient transport retries and unconfirmed/reconciliation-required outcomes (`P-21`).
+    pub fn step_host_pipe_once(
+        &mut self,
+    ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String> {
+        let pipe = self.studio_shell.pipe_name.clone();
+        let outcome = self.studio_shell.step_with_stable_key(3, |payload| {
+            studio_shell::StudioShellState::send_pipe_command(&pipe, payload)
+        })?;
+        self.client_state_log
+            .push(format!("[HostPipe] keyed step -> {outcome:?}"));
+        let _ = self.refresh_arbiter_from_pipe();
+        Ok(outcome)
+    }
+
     /// Queries `RustJobDeckHost` `"ll-hook-status"` over `studio_shell.pipe_name` and updates
     /// `host_ll_hook_status` fail-closed (clearing to `None` on transport or schema error).
     pub fn refresh_ll_hook_status_from_pipe(
@@ -950,9 +965,9 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     ui.colored_label(Color32::GRAY, "LL-Hook Latches: unknown / not synced");
                 }
                 if let Some(ref live) = self.state.host_live_status {
-                    let badge_color = if live.stopped {
+                    let badge_color = if live.stopped || live.damaged_journal_count > 0 {
                         Color32::RED
-                    } else if live.paused {
+                    } else if live.paused || live.reconciled_interrupted_count > 0 {
                         Color32::YELLOW
                     } else {
                         Color32::GREEN
@@ -960,12 +975,14 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     ui.colored_label(
                         badge_color,
                         format!(
-                            "RustJobDeckHost: mode={} | lease={:?} | paused={} | stopped={} | steps={}",
+                            "RustJobDeckHost: mode={} | lease={:?} | paused={} | stopped={} | steps={} | interrupted={} | damaged={}",
                             live.mode,
                             live.lease_owner,
                             live.paused,
                             live.stopped,
-                            live.steps_executed
+                            live.steps_executed,
+                            live.reconciled_interrupted_count,
+                            live.damaged_journal_count
                         ),
                     );
                 } else {
@@ -1469,6 +1486,79 @@ mod tests {
             maelstrom_platform::deck_pipe_server::parse_ll_hook_status_response(r#"{"ok":true}"#)
                 .is_err()
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_shell_retains_stable_step_request_id_across_transport_retries_and_reconciliation() {
+        use maelstrom_platform::deck_pipe_server::{KeyedStepOutcome, RustJobDeckHost};
+
+        let tmp =
+            std::env::temp_dir().join(format!("maelstrom_ide_keyed_step_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut host = RustJobDeckHost::open(&tmp, None, None, 100).expect("open host");
+        let mut shell = studio_shell::StudioShellState::default();
+
+        // 1. Attempt 1 executes on host, but transport drops reply -> TransportUnconfirmed retains key.
+        let mut seen_payloads = Vec::new();
+        let unconfirmed = shell
+            .step_with_stable_key(1, |payload| {
+                seen_payloads.push(payload.to_string());
+                let _ = host.handle_command(payload, 101);
+                Err("simulated-dropped-reply".into())
+            })
+            .expect("unconfirmed result");
+        assert!(matches!(
+            unconfirmed,
+            KeyedStepOutcome::TransportUnconfirmed {
+                ref request_id,
+                attempts: 1,
+                ..
+            } if request_id == "studio-step-1"
+        ));
+        assert_eq!(
+            shell.pending_step_request_id.as_deref(),
+            Some("studio-step-1")
+        );
+
+        // 2. Retry reuses the EXACT same `studio-step-1`, receives `replayed: true` (`step-1`),
+        //    clears pending key, and leaves `steps_executed == 1`.
+        let replayed = shell
+            .step_with_stable_key(2, |payload| {
+                seen_payloads.push(payload.to_string());
+                Ok(host.handle_command(payload, 102))
+            })
+            .expect("replayed result");
+        assert_eq!(
+            replayed,
+            KeyedStepOutcome::Completed {
+                operation_id: "step-1".into(),
+                request_id: "studio-step-1".into(),
+                state: "succeeded".into(),
+                replayed: true,
+            }
+        );
+        assert_eq!(seen_payloads[0], seen_payloads[1]);
+        assert!(shell.pending_step_request_id.is_none());
+
+        // 3. ReconciliationRequired must also retain the pending key (never minting a fresh key).
+        let recon = shell
+            .step_with_stable_key(3, |_| {
+                Ok(r#"{"ok":false,"reconciliation_required":true,"operation_id":"step-2","state":"interrupted","error":"reconciliation-required: verify effect"}"#.into())
+            })
+            .expect("recon outcome");
+        assert!(matches!(
+            recon,
+            KeyedStepOutcome::ReconciliationRequired {
+                ref request_id,
+                ..
+            } if request_id == "studio-step-2"
+        ));
+        assert_eq!(
+            shell.pending_step_request_id.as_deref(),
+            Some("studio-step-2")
+        );
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -67,10 +67,78 @@ def call_deck(
                     return payload
             return {
                 "ok": False,
+                "transport_unconfirmed": True,
                 "error": f"Native deck bridge returned no valid result (exit {result.returncode}). No completion is inferred.",
             }
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         return {
             "ok": False,
+            "transport_unconfirmed": True,
             "error": f"Deck owner unavailable or response unconfirmed: {type(error).__name__}. Inspect state before retrying with the same request ID.",
         }
+
+
+def _validate_request_id(request_id: str) -> str | None:
+    if not isinstance(request_id, str):
+        return None
+    stripped = request_id.strip()
+    if (
+        not stripped
+        or stripped != request_id
+        or len(stripped) > 128
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped)
+    ):
+        return None
+    return stripped
+
+
+def lookup_request(request_id: str) -> dict[str, Any]:
+    """Read-only lookup of a stable caller request_id on the running deck host (P-21)."""
+    valid = _validate_request_id(request_id)
+    if valid is None:
+        return {
+            "ok": False,
+            "error": "request_id must be 1..=128 printable characters without surrounding whitespace.",
+        }
+    return call_deck("lookup-request", {}, valid)
+
+
+def call_deck_step_with_retry(request_id: str, max_attempts: int = 2) -> dict[str, Any]:
+    """Submits a keyed `step` and retries ONLY on `transport_unconfirmed` failures while
+    retaining the exact same caller `request_id` (P-21). Never allocates a fresh key on retry
+    and never retries after any confirmed host reply (including `reconciliation_required`).
+    """
+    valid = _validate_request_id(request_id)
+    if valid is None:
+        return {
+            "ok": False,
+            "error": "request_id must be 1..=128 printable characters without surrounding whitespace.",
+        }
+    if (
+        not isinstance(max_attempts, int)
+        or isinstance(max_attempts, bool)
+        or not (1 <= max_attempts <= 8)
+    ):
+        return {"ok": False, "error": "max_attempts must be an integer in 1..=8."}
+
+    last_reply: dict[str, Any] = {
+        "ok": False,
+        "transport_unconfirmed": True,
+        "request_id": valid,
+        "error": "No attempt executed.",
+    }
+    for attempt in range(1, max_attempts + 1):
+        reply = call_deck("step", {}, valid)
+        last_reply = reply
+        if reply.get("ok") is True:
+            return reply
+        if reply.get("reconciliation_required") is True:
+            return reply
+        if reply.get("transport_unconfirmed") is not True:
+            return reply
+        last_reply = {
+            **reply,
+            "request_id": valid,
+            "attempts": attempt,
+        }
+    return last_reply

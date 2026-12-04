@@ -240,6 +240,103 @@ class MaelstromDeckClientTests(unittest.TestCase):
         self.assertIn("OSError", result["error"])
         self.run.assert_called_once()
 
+    def test_keyed_step_retry_retains_same_request_id_and_stops_on_confirmed_or_reconciliation(
+        self,
+    ):
+        sent_requests = []
+        attempt_counter = {"n": 0}
+
+        def drop_first_then_replay(argv, **kwargs):
+            sent_requests.append(json.loads(Path(argv[3]).read_text(encoding="utf-8")))
+            attempt_counter["n"] += 1
+            if attempt_counter["n"] == 1:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            Path(argv[4]).write_text(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "operation_id": "step-1",
+                        "request_id": "d" * 32,
+                        "state": "succeeded",
+                        "replayed": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.run.side_effect = drop_first_then_replay
+        result = maelstrom_deck_client.call_deck_step_with_retry(
+            "d" * 32, max_attempts=3
+        )
+        self.assertIs(result["ok"], True)
+        self.assertIs(result["replayed"], True)
+        self.assertEqual(2, len(sent_requests))
+        self.assertEqual("d" * 32, sent_requests[0]["requestId"])
+        self.assertEqual("d" * 32, sent_requests[1]["requestId"])
+
+        # reconciliation_required stops immediately on attempt 1 (no retry).
+        self.run.reset_mock()
+        self.respond(
+            json.dumps(
+                {
+                    "ok": False,
+                    "reconciliation_required": True,
+                    "operation_id": "step-2",
+                    "error": "reconciliation-required: verify effect",
+                }
+            ).encode("utf-8")
+        )
+        recon = maelstrom_deck_client.call_deck_step_with_retry(
+            "e" * 32, max_attempts=3
+        )
+        self.assertIs(recon["ok"], False)
+        self.assertIs(recon["reconciliation_required"], True)
+        self.run.assert_called_once()
+
+        # Confirmed host refusal (e.g. paused) stops immediately on attempt 1.
+        self.run.reset_mock()
+        self.respond(
+            json.dumps({"ok": False, "error": "host-paused-or-stopped"}).encode("utf-8")
+        )
+        refused = maelstrom_deck_client.call_deck_step_with_retry(
+            "f" * 32, max_attempts=3
+        )
+        self.assertIs(refused["ok"], False)
+        self.assertEqual("host-paused-or-stopped", refused["error"])
+        self.run.assert_called_once()
+
+        # Blank request_id and invalid max_attempts fail closed without invoking subprocess.
+        self.run.reset_mock()
+        self.assertIs(
+            maelstrom_deck_client.call_deck_step_with_retry("  ")["ok"], False
+        )
+        self.assertIs(
+            maelstrom_deck_client.call_deck_step_with_retry("a" * 32, max_attempts=0)[
+                "ok"
+            ],
+            False,
+        )
+        self.assertIs(maelstrom_deck_client.lookup_request("")["ok"], False)
+        self.run.assert_not_called()
+
+        # lookup_request forwards command="lookup-request" with the exact requestId.
+        captured = {}
+
+        def capture_lookup(argv, **kwargs):
+            captured["req"] = json.loads(Path(argv[3]).read_text(encoding="utf-8"))
+            Path(argv[4]).write_text(
+                json.dumps({"ok": True, "found": True, "operation_id": "step-1"}),
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.run.side_effect = capture_lookup
+        found = maelstrom_deck_client.lookup_request("1" * 32)
+        self.assertIs(found["ok"], True)
+        self.assertEqual("lookup-request", captured["req"]["command"])
+        self.assertEqual("1" * 32, captured["req"]["requestId"])
+
 
 if __name__ == "__main__":
     unittest.main()
