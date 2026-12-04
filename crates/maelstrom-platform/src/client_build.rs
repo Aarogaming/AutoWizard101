@@ -599,7 +599,9 @@ pub fn record_build_status_report_entry(
         outcome,
         bytes: report.exe_byte_len,
         last_accessed_ms: now_ms,
-        pinned_golden: false,
+        // The ledger may share the replay database, whose TTL purge drops unpinned episodes.
+        // Drift is history and is pinned; unchanged checks are routine and may expire.
+        pinned_golden: outcome == EpisodeOutcome::Snag,
     };
     let wad_delta_str = report
         .wad_change_count
@@ -661,6 +663,45 @@ mod tests {
             wad_bytes,
         )
         .expect("write wad");
+    }
+
+    #[test]
+    fn drift_ledger_entries_survive_the_replay_purge_and_routine_checks_do_not() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = ReplayIndexStore::open(&tmp.path().join("ledger.sqlite")).expect("open");
+        let unchanged = BuildStatusReport {
+            tier: PatchTier::Tier0AssetOrUnchanged,
+            reviewed_exe_sha256: "a".repeat(64),
+            exe_sha256: "a".repeat(64),
+            exe_relative_path: DEFAULT_W101_EXE_REL_PATH.to_string(),
+            exe_byte_len: 1,
+            exe_changed: false,
+            latest_file_list_sha256: None,
+            wad_count: 1,
+            baseline_checked: true,
+            baseline_note: None,
+            latest_file_list_changed: None,
+            wad_change_count: Some(0),
+            wad_changes: Vec::new(),
+            pe_valid: true,
+            signature_scan_ok: true,
+            signature_scan_reason: String::new(),
+            summary: String::new(),
+            source_tag: "test".to_string(),
+        };
+        let mut drifted = unchanged.clone();
+        drifted.wad_change_count = Some(1);
+        record_build_status_report_entry(&store, "w101", &unchanged, 1_000).expect("unchanged");
+        let kept = record_build_status_report_entry(&store, "w101", &drifted, 2_000)
+            .expect("drifted")
+            .episode_id;
+
+        assert_eq!(store.purge_expired_episodes(10_000, 1).expect("purge"), 1);
+        let rows = store
+            .query_by_workspace_and_hypothesis("w101", None)
+            .expect("query");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].episode_id, kept);
     }
 
     #[test]
