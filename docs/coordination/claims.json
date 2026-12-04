@@ -8407,6 +8407,16 @@
         "docs/coordination/results/MAELSTROM-HIGH-PRIORITY-ROI-AUDIT-01.md"
       ],
       "notes": "Read-only ranking of high-priority, high-return Maelstrom gaps from the live qualification record, E2E wiring audit and migration tracker. No source edits, build, dependency, live, capture, input, install or game action."
+    },
+    {
+      "task_id": "CORE-MC-ACHIEVEMENT-PROP-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/drafts/PROP-MC-ACHIEVEMENT-OPERATIONS-01.md"
+      ],
+      "notes": "Proposal-only lane: prepare PROP-MC-ACHIEVEMENT-OPERATIONS-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, mod install, download, build, live, capture, input or game action."
     }
   ]
 }
