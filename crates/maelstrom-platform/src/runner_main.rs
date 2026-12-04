@@ -80,7 +80,7 @@ OPTIONS:
                                Read-only offline fixture manifest integrity check (Rust counterpart to tools/check_fixture_integrity.py; exit 0=pass, 1=fail).
     --check-desktop-package [--script <PATH>] [--root <PATH>]
                                Read-only audit of scripts/build_desktop.ps1 tools/$name list (Rust counterpart to tools/check_desktop_package.py; exit 0=pass, 1=gaps, 2=error).
-    --game-pack <create|replay|evaluate|compare|check-gates> ...
+    --game-pack <create|replay|evaluate|compare|compare-runs|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
     --macro <compile|inspect> ...
                                Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
@@ -1103,6 +1103,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(2);
                 }
             },
+            GamePackCliCommand::CompareRuns { first, second } => {
+                match maelstrom_platform::offline_game_pack::compare_dodge_runs(&first, &second) {
+                    Ok(rep) => {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        eprintln!("ERROR: {err}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             GamePackCliCommand::CheckGates { pack_dir, expect } => {
                 let report = check_core_pack_contract_gates(&pack_dir, expect.as_deref());
                 print!("{}", report.format_table());

@@ -173,6 +173,13 @@ pub enum GamePackCliCommand {
         /// Path to `session.json`.
         session: PathBuf,
     },
+    /// Compare two bounded dodge test reports (`tools/compare_pack_versions.py::compare_runs`).
+    CompareRuns {
+        /// First run report JSON.
+        first: PathBuf,
+        /// Second run report JSON.
+        second: PathBuf,
+    },
     /// Run offline G1–G3 contract gates for a pack directory (`tools/check_core_pack_contract_gates.py`).
     CheckGates {
         /// Pack directory containing `pack.json` and optional `session.json` / `sessions/*.json`.
@@ -341,6 +348,26 @@ pub fn parse_game_pack_args(args: &[String]) -> Result<GamePackCliCommand, Strin
                 first: PathBuf::from(&positional[0]),
                 second: PathBuf::from(&positional[1]),
                 session: PathBuf::from(&positional[2]),
+            })
+        }
+        "compare-runs" => {
+            let mut positional = Vec::new();
+            for item in rest {
+                if item.starts_with("--") {
+                    return Err(format!(
+                        "unexpected option '{item}' for --game-pack compare-runs"
+                    ));
+                }
+                positional.push(item.clone());
+            }
+            if positional.len() != 2 {
+                return Err(String::from(
+                    "--game-pack compare-runs requires <first_run.json> <second_run.json>",
+                ));
+            }
+            Ok(GamePackCliCommand::CompareRuns {
+                first: PathBuf::from(&positional[0]),
+                second: PathBuf::from(&positional[1]),
             })
         }
         "check-gates" => {
@@ -1961,6 +1988,239 @@ fn canonicalize_json_keys(val: &Value) -> Value {
     }
 }
 
+/// Maximum actions admitted in one bounded dodge test report (`compare_pack_versions.py`).
+const MAX_DODGE_ACTIONS: usize = 10;
+/// Minimum finite coordinate delta that counts as observed native movement (engine pixels).
+const NATIVE_MOVEMENT_MIN_DELTA: f64 = 4.0;
+
+/// Resolves `name` inside `run_dir`, refusing symlinks and escapes, and returns its bytes.
+fn read_run_evidence(run_dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let file = run_dir.join(name);
+    let meta = fs::symlink_metadata(&file)
+        .map_err(|err| format!("Cannot read '{}': {err}", file.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(String::from("Evidence escapes the run folder"));
+    }
+    let canon_dir = fs::canonicalize(run_dir)
+        .map_err(|err| format!("Cannot resolve '{}': {err}", run_dir.display()))?;
+    let canon_file = fs::canonicalize(&file)
+        .map_err(|err| format!("Cannot resolve '{}': {err}", file.display()))?;
+    if !canon_file.starts_with(&canon_dir) {
+        return Err(String::from("Evidence escapes the run folder"));
+    }
+    read_bounded_bytes(&file, limit)
+}
+
+fn point_pair(value: Option<&Value>) -> Option<(f64, f64)> {
+    let arr = value?.as_array()?;
+    if arr.len() != 2 {
+        return None;
+    }
+    Some((finite_number(arr.first())?, finite_number(arr.get(1))?))
+}
+
+/// Checks a native action outcome against its saved, hashed engine response
+/// (`check_native_action` parity).
+fn check_native_action(run_dir: &Path, action: &Map<String, Value>) -> Result<(), String> {
+    let status = action.get("input_status").and_then(Value::as_str);
+    let outcome = action.get("outcome").and_then(Value::as_str);
+    if status == Some("issued") && outcome == Some("unknown") {
+        return Ok(());
+    }
+    if status != Some("acknowledged") {
+        return Err(String::from("Invalid native action status"));
+    }
+    let relative = action.get("evidence").and_then(Value::as_str);
+    let digest = action.get("evidence_sha256").and_then(Value::as_str);
+    let (Some(relative), Some(digest)) = (relative, digest) else {
+        return Err(String::from("Invalid native action evidence"));
+    };
+    let name_ok = relative
+        .strip_prefix("channel/response-")
+        .and_then(|r| r.strip_suffix(".json"))
+        .is_some_and(|digits| digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()));
+    if !name_ok {
+        return Err(String::from("Invalid native action evidence"));
+    }
+    let channel = run_dir.join("channel");
+    if fs::symlink_metadata(&channel)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(String::from("Native evidence escapes the run folder"));
+    }
+    let raw = read_run_evidence(run_dir, relative, 64 * 1024)?;
+    if !sha256_hex(&raw).eq_ignore_ascii_case(digest) {
+        return Err(String::from("Native evidence hash does not match"));
+    }
+    let response = decode_strict_json(&raw)?;
+    let kind_ok = response.get("kind").and_then(Value::as_str) == Some("action-result");
+    let visible = response.get("visible").and_then(Value::as_bool);
+    let action_name = action.get("action").and_then(Value::as_str);
+    if !kind_ok
+        || response.get("id").is_none()
+        || response.get("id") != action.get("request_id")
+        || response.get("action").and_then(Value::as_str) != action_name
+        || visible.is_none()
+    {
+        return Err(String::from(
+            "Native action response does not match the report",
+        ));
+    }
+    let (Some(before), Some(after)) = (
+        point_pair(response.get("before")),
+        point_pair(response.get("player")),
+    ) else {
+        return Err(String::from("Invalid native movement positions"));
+    };
+    let delta = match action_name {
+        Some("move-left") => before.0 - after.0,
+        Some("move-right") => after.0 - before.0,
+        Some("move-up") => before.1 - after.1,
+        Some("move-down") => after.1 - before.1,
+        _ => return Err(String::from("Invalid native action")),
+    };
+    let expected = if visible == Some(false) {
+        "unknown"
+    } else if delta >= NATIVE_MOVEMENT_MIN_DELTA {
+        "movement-observed"
+    } else {
+        "movement-not-observed"
+    };
+    if outcome != Some(expected)
+        || action.get("visible").and_then(Value::as_bool) != visible
+        || action.get("score") != response.get("score")
+    {
+        return Err(String::from(
+            "Native movement result does not match engine evidence",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates one bounded dodge test report and returns `(report, sha256, outcome counts)`.
+fn load_dodge_run(
+    path: &Path,
+) -> Result<(Map<String, Value>, String, BTreeMap<String, usize>), String> {
+    let raw = read_bounded_bytes(path, MAX_EVENTS_FILE_BYTES)?;
+    let data = decode_strict_json(&raw)?;
+    let Some(obj) = data.as_object() else {
+        return Err(String::from("Choose a Dodge test report"));
+    };
+    let mode = obj.get("mode").and_then(Value::as_str).unwrap_or("");
+    if strict_int(obj.get("schema_version")) != Some(1)
+        || !matches!(mode, "bounded_dodge_test" | "godot-native-test")
+    {
+        return Err(String::from("Choose a Dodge test report"));
+    }
+    let pack_ok = obj.get("pack").and_then(Value::as_object).is_some_and(|p| {
+        ["Id", "Version", "Sha256"].iter().all(|f| {
+            p.get(*f)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        })
+    });
+    if !pack_ok {
+        return Err(String::from("Test report lacks pack identity"));
+    }
+    let actions = obj.get("actions").and_then(Value::as_array);
+    let count_ok = actions.is_some_and(|a| {
+        a.len() <= MAX_DODGE_ACTIONS && strict_int(obj.get("action_count")) == Some(a.len() as i64)
+    });
+    let (true, Some(actions)) = (count_ok, actions) else {
+        return Err(String::from("Invalid test action count"));
+    };
+    let run_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for action in actions {
+        let outcome = action
+            .as_object()
+            .and_then(|a| a.get("outcome"))
+            .and_then(Value::as_str)
+            .filter(|o| {
+                matches!(
+                    *o,
+                    "unknown" | "movement-observed" | "movement-not-observed"
+                )
+            });
+        let (Some(action), Some(outcome)) = (action.as_object(), outcome) else {
+            return Err(String::from("Invalid test outcome"));
+        };
+        if mode == "godot-native-test" {
+            check_native_action(run_dir, action)?;
+        } else if outcome != "unknown" {
+            let times: Vec<Option<f64>> =
+                ["source_capture_ms", "down_ms", "up_ms", "after_capture_ms"]
+                    .iter()
+                    .map(|n| finite_number(action.get(*n)))
+                    .collect();
+            let sorted = times.windows(2).all(|w| w[0] <= w[1]);
+            if action.get("receipt").and_then(Value::as_str) != Some("dispatched")
+                || times.iter().any(Option::is_none)
+                || !sorted
+            {
+                return Err(String::from(
+                    "Movement outcome has invalid timing or receipt",
+                ));
+            }
+            for prefix in ["before", "after"] {
+                let name = action
+                    .get(&format!("{prefix}_file"))
+                    .and_then(Value::as_str);
+                let want = action
+                    .get(&format!("{prefix}_sha256"))
+                    .and_then(Value::as_str);
+                let (Some(name), Some(want)) = (name, want) else {
+                    return Err(String::from("Movement outcome has invalid frame evidence"));
+                };
+                if !is_local_filename(name) {
+                    return Err(String::from("Movement outcome has invalid frame evidence"));
+                }
+                let frame = read_run_evidence(run_dir, name, 16 * 1_048_576)?;
+                if !sha256_hex(&frame).eq_ignore_ascii_case(want) {
+                    return Err(String::from("Frame evidence hash does not match"));
+                }
+            }
+        }
+        *counts.entry(outcome.to_string()).or_insert(0) += 1;
+    }
+    Ok((obj.clone(), sha256_hex(&raw), counts))
+}
+
+/// Summarizes two bounded dodge test reports without scoring game success
+/// (`tools/compare_pack_versions.py::compare_runs` parity).
+pub fn compare_dodge_runs(first_path: &Path, second_path: &Path) -> Result<Value, String> {
+    let (first, first_hash, first_counts) = load_dodge_run(first_path)?;
+    let (second, second_hash, second_counts) = load_dodge_run(second_path)?;
+    let pack_id = |d: &Map<String, Value>| d["pack"]["Id"].clone();
+    if pack_id(&first) != pack_id(&second) {
+        return Err(String::from("Choose test runs of the same pack"));
+    }
+    if first["mode"] != second["mode"] {
+        return Err(String::from(
+            "Compare runs that use the same observation and input mode",
+        ));
+    }
+    let summary = |d: &Map<String, Value>, digest: &str, counts: &BTreeMap<String, usize>| {
+        serde_json::json!({
+            "run_id": d.get("run_id").cloned().unwrap_or(Value::Null),
+            "report_sha256": digest,
+            "mode": d["mode"],
+            "pack": d["pack"],
+            "stop_reason": d.get("stop_reason").cloned().unwrap_or(Value::Null),
+            "action_count": d["action_count"],
+            "outcomes": counts_to_json(counts),
+        })
+    };
+    Ok(canonicalize_json_keys(&serde_json::json!({
+        "report_schema": 1,
+        "mode": "dodge_run_comparison",
+        "first": summary(&first, &first_hash, &first_counts),
+        "second": summary(&second, &second_hash, &second_counts),
+        "note": "Movement observations do not prove survival, causation, or that one pack plays better. Runs may differ in game state and random events.",
+    })))
+}
+
 pub(crate) fn resolve_path_for_collision(path: &Path) -> Result<PathBuf, String> {
     if path.exists() {
         return fs::canonicalize(path)
@@ -2092,6 +2352,66 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn dodge_report(dir: &Path, name: &str, pack_id: &str, hash: &str) -> PathBuf {
+        let frame = dir.join("f.bin");
+        fs::write(&frame, b"frame").unwrap();
+        let sha = if hash.is_empty() {
+            sha256_hex(b"frame")
+        } else {
+            hash.to_string()
+        };
+        let report = serde_json::json!({
+            "schema_version": 1, "mode": "bounded_dodge_test", "run_id": name,
+            "pack": {"Id": pack_id, "Version": "1", "Sha256": "ab"},
+            "action_count": 1,
+            "actions": [{"outcome": "movement-observed", "receipt": "dispatched",
+                "source_capture_ms": 1, "down_ms": 2, "up_ms": 3, "after_capture_ms": 4,
+                "before_file": "f.bin", "before_sha256": sha,
+                "after_file": "f.bin", "after_sha256": sha}]
+        });
+        let path = dir.join(name);
+        fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn compare_dodge_runs_accepts_matching_runs_and_fails_closed() {
+        let tmp = temp_dir("cmp_runs");
+        let a = dodge_report(&tmp, "a.json", "p", "");
+        let b = dodge_report(&tmp, "b.json", "p", "");
+        let rep = compare_dodge_runs(&a, &b).unwrap();
+        assert_eq!(rep["mode"], "dodge_run_comparison");
+        assert_eq!(rep["first"]["outcomes"]["movement-observed"], 1);
+
+        let other = dodge_report(&tmp, "c.json", "q", "");
+        assert!(compare_dodge_runs(&a, &other)
+            .unwrap_err()
+            .contains("same pack"));
+
+        let bad = dodge_report(&tmp, "d.json", "p", &"0".repeat(64));
+        assert!(compare_dodge_runs(&a, &bad)
+            .unwrap_err()
+            .contains("hash does not match"));
+
+        let not_report = tmp.join("e.json");
+        fs::write(&not_report, b"{}").unwrap();
+        assert!(compare_dodge_runs(&a, &not_report).is_err());
+
+        let parsed = parse_game_pack_args(&[
+            "--game-pack".into(),
+            "compare-runs".into(),
+            "x".into(),
+            "y".into(),
+        ])
+        .unwrap();
+        assert!(matches!(parsed, GamePackCliCommand::CompareRuns { .. }));
+        assert!(
+            parse_game_pack_args(&["--game-pack".into(), "compare-runs".into(), "x".into(),])
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
