@@ -44,6 +44,7 @@ pub mod interaction_policy;
 pub mod inventory_manager;
 pub mod ladder_interlock_engine;
 pub mod layout_candidate;
+pub mod macro_pipeline;
 pub mod memory_decoders;
 pub mod minigame_and_fishing_bridge;
 pub mod minigame_domain;
@@ -138,6 +139,11 @@ pub use ladder_interlock_engine::{
     TAG_NAV_ARRIVED, TAG_NAV_HAZARD_COUNT, TAG_SYS_HEALTH_KNOWN, TAG_SYS_HEALTH_PCT,
     TAG_SYS_INTERACT_PROMPT, TAG_SYS_IN_COMBAT, TAG_SYS_IN_DIALOGUE, TAG_SYS_IS_FOCUSED,
     TAG_SYS_IS_LOADING, TAG_SYS_MANA_KNOWN, TAG_SYS_MANA_PCT,
+};
+pub use macro_pipeline::{
+    macro_to_graph, simplify_path_rdp, MacroCompiler, MacroExecutor, MacroGraph, MacroNode,
+    MacroNodePayload, MacroRecorder, MacroTickAction, MacroWaypoint, PairedDemonstrationStep,
+    RawInputEvent, TelemetrySnapshot, TriggerTelemetry, MACRO_GRAPH_SCHEMA,
 };
 pub use maelstrom_core::goap::DeckProfileTag;
 pub use navigation_session_orchestrator::{
