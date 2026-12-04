@@ -551,7 +551,7 @@ pub fn read_session_snapshot(session_path: &Path) -> Result<SessionSnapshot, Str
         .ok_or_else(|| String::from("manifest.events_file must be a local filename"))?
         .to_string();
 
-    let session_dir = session_path.parent().unwrap_or_else(|| Path::new("."));
+    let session_dir = parent_dir(session_path);
     let canonical_dir = fs::canonicalize(session_dir)
         .map_err(|err| format!("Cannot resolve session directory: {err}"))?;
     let events_path = session_dir.join(&events_file);
@@ -1529,7 +1529,7 @@ pub fn write_evaluation_report_checked(
         pack_path.to_path_buf()
     };
     let snapshot = read_session_snapshot(session_path)?;
-    let session_dir = session_path.parent().unwrap_or_else(|| Path::new("."));
+    let session_dir = parent_dir(session_path);
 
     let mut inputs = vec![
         pack_file,
@@ -1540,7 +1540,7 @@ pub fn write_evaluation_report_checked(
         inputs.push(exp.to_path_buf());
     }
 
-    let report_parent = report_path.parent().unwrap_or_else(|| Path::new("."));
+    let report_parent = parent_dir(report_path);
     fs::create_dir_all(report_parent)
         .map_err(|err| format!("Cannot create report directory: {err}"))?;
     let report_canonical = resolve_path_for_collision(report_path)?;
@@ -1668,9 +1668,19 @@ pub fn check_core_pack_contract_gates(
         let mut json_files: Vec<PathBuf> = read_dir
             .flatten()
             .map(|entry| entry.path())
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            })
             .collect();
-        json_files.sort();
+        // Case-insensitive primary order (Python `sorted(key=str.lower)` parity), original name
+        // as deterministic tie-break.
+        json_files.sort_by_key(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = name.unwrap_or_default();
+            (name.to_ascii_lowercase(), name)
+        });
         if let Some(first) = json_files.into_iter().next() {
             session = Some(first);
         }
@@ -1830,6 +1840,14 @@ fn finite_number(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+/// The folder holding `path`. A bare file name has an empty parent, which cannot be resolved.
+pub(crate) fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 fn is_local_filename(name: &str) -> bool {
     !name.is_empty()
         && name != "."
@@ -1943,12 +1961,12 @@ fn canonicalize_json_keys(val: &Value) -> Value {
     }
 }
 
-fn resolve_path_for_collision(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve_path_for_collision(path: &Path) -> Result<PathBuf, String> {
     if path.exists() {
         return fs::canonicalize(path)
             .map_err(|err| format!("Cannot resolve '{}': {err}", path.display()));
     }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(path);
     let canonical_parent = fs::canonicalize(parent)
         .map_err(|err| format!("Cannot resolve '{}': {err}", parent.display()))?;
     let name = path
@@ -1976,7 +1994,7 @@ fn create_unique_staging_dir(parent: &Path, prefix: &str) -> Result<PathBuf, Str
 }
 
 fn write_atomic_bytes(destination: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(destination);
     fs::create_dir_all(parent)
         .map_err(|err| format!("Cannot create '{}': {err}", parent.display()))?;
     let pid = std::process::id();

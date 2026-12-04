@@ -7,7 +7,7 @@
 //!   positional arguments, non-finite or negative `--epsilon`, and `--out` aliasing any input.
 //! - Bounds input JSON files to `16 MiB` and rejects non-finite timestamps before compilation.
 
-use crate::offline_game_pack::read_bounded_bytes;
+use crate::offline_game_pack::{parent_dir, read_bounded_bytes, resolve_path_for_collision};
 use maelstrom_w101::macro_pipeline::{
     macro_to_graph, MacroCompiler, MacroGraph, MacroNodePayload, MacroRecorder, RawInputEvent,
     TelemetrySnapshot, MACRO_GRAPH_SCHEMA,
@@ -188,10 +188,10 @@ pub fn run_macro_compile(
     out_path: &Path,
     epsilon: f64,
 ) -> Result<String, String> {
-    let out_parent = out_path.parent().unwrap_or_else(|| Path::new("."));
+    let out_parent = parent_dir(out_path);
     fs::create_dir_all(out_parent)
         .map_err(|err| format!("Cannot create output directory: {err}"))?;
-    let canonical_out = resolve_for_collision(out_path)?;
+    let canonical_out = resolve_path_for_collision(out_path)?;
     for inp in [inputs_path, telemetry_path] {
         if let Ok(canon_inp) = fs::canonicalize(inp) {
             if canon_inp == canonical_out {
@@ -321,22 +321,8 @@ fn parse_telemetry_json(raw: &str) -> Result<Vec<TelemetrySnapshot>, String> {
     serde_json::from_value(list).map_err(|e| format!("Invalid telemetry snapshot array: {e}"))
 }
 
-fn resolve_for_collision(path: &Path) -> Result<PathBuf, String> {
-    if path.exists() {
-        return fs::canonicalize(path)
-            .map_err(|err| format!("Cannot resolve '{}': {err}", path.display()));
-    }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_parent = fs::canonicalize(parent)
-        .map_err(|err| format!("Cannot resolve '{}': {err}", parent.display()))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| format!("Invalid destination path '{}'", path.display()))?;
-    Ok(canonical_parent.join(name))
-}
-
 fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(destination);
     let pid = std::process::id();
     for attempt in 0u32..1024 {
         let tmp = parent.join(format!(".macro-{pid}-{attempt}.tmp"));
@@ -452,6 +438,16 @@ mod tests {
         ])
         .unwrap_err();
         assert!(err.contains("unexpected argument"));
+    }
+
+    #[test]
+    fn a_bare_output_name_resolves_in_the_working_folder() {
+        // Resolves only; nothing is written.
+        let resolved = resolve_path_for_collision(Path::new("no-such-macro.json")).unwrap();
+        assert_eq!(
+            resolved,
+            fs::canonicalize(".").unwrap().join("no-such-macro.json")
+        );
     }
 
     #[test]

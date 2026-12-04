@@ -607,6 +607,8 @@ pub struct MacroExecutor {
     current_index: usize,
     active_path_index: usize,
     node_started_ms: Option<f64>,
+    /// First tick of the unexpected fight that is holding the active node's clock.
+    paused_ms: Option<f64>,
 }
 
 impl MacroExecutor {
@@ -617,6 +619,7 @@ impl MacroExecutor {
             current_index: 0,
             active_path_index: 0,
             node_started_ms: None,
+            paused_ms: None,
         }
     }
 
@@ -624,6 +627,7 @@ impl MacroExecutor {
         self.current_index += 1;
         self.active_path_index = 0;
         self.node_started_ms = None;
+        self.paused_ms = None;
     }
 
     /// Returns `true` when every node in the routine has completed.
@@ -642,10 +646,25 @@ impl MacroExecutor {
             return MacroTickAction::IdleFinished;
         };
 
+        // Unexpected combat outranks the node's budget and any damage to it, and the fight does not
+        // spend the budget. A combat gate is left to its own budget, which bounds the fight.
+        if telemetry.in_combat && node.kind != "combat_gate" {
+            if self.node_started_ms.is_some() && telemetry.time_ms.is_finite() {
+                self.paused_ms.get_or_insert(telemetry.time_ms);
+            }
+            return MacroTickAction::InterceptCombat {
+                routine: "combat-turn-decision".to_string(),
+            };
+        }
+
         if !telemetry.time_ms.is_finite() || !node.timeout_s.is_finite() || node.timeout_s <= 0.0 {
             return MacroTickAction::Unknown {
                 node_id: node.node_id,
             };
+        }
+        if let (Some(paused), Some(start)) = (self.paused_ms.take(), self.node_started_ms.as_mut())
+        {
+            *start += (telemetry.time_ms - paused).max(0.0);
         }
         let start_ms = *self.node_started_ms.get_or_insert(telemetry.time_ms);
         if telemetry.time_ms < start_ms {
@@ -672,13 +691,6 @@ impl MacroExecutor {
             }
             self.advance_node();
             return MacroTickAction::ResumeMacro;
-        }
-
-        // Unexpected combat interrupts any non-combat node without advancing.
-        if telemetry.in_combat {
-            return MacroTickAction::InterceptCombat {
-                routine: "combat-turn-decision".to_string(),
-            };
         }
 
         // 2. Navigation Node (Waypoint corridor)
@@ -1030,6 +1042,43 @@ mod tests {
             );
             assert!(!exec.is_finished());
         }
+    }
+
+    #[test]
+    fn unexpected_combat_outranks_the_node_budget_and_does_not_spend_it() {
+        let mut exec = MacroExecutor::new(vec![MacroNode {
+            node_id: "nav_1".to_string(),
+            kind: "navigate_path".to_string(),
+            payload: MacroNodePayload::NavigatePath {
+                waypoints: vec![MacroWaypoint {
+                    x: 500.0,
+                    y: 0.0,
+                    z: 0.0,
+                }],
+                tolerance: 10.0,
+            },
+            timeout_s: 2.0,
+        }]);
+        let at = |time_ms: f64, in_combat: bool| {
+            let mut telemetry = TelemetrySnapshot::new(time_ms, 0.0, 0.0, 0.0, 0.0);
+            telemetry.in_combat = in_combat;
+            telemetry
+        };
+        let walks = |action: MacroTickAction| matches!(action, MacroTickAction::SteerWalk { .. });
+        let fights =
+            |action: MacroTickAction| matches!(action, MacroTickAction::InterceptCombat { .. });
+        assert!(walks(exec.tick(&at(0.0, false))));
+        assert!(fights(exec.tick(&at(500.0, true))));
+        assert!(fights(exec.tick(&at(60_000.0, true))));
+        // 500 ms of the 2 s budget are spent, however long the fight lasted.
+        assert!(walks(exec.tick(&at(60_000.0, false))));
+        assert!(walks(exec.tick(&at(61_500.0, false))));
+        assert!(matches!(
+            exec.tick(&at(61_600.0, false)),
+            MacroTickAction::TimedOut { .. }
+        ));
+        // A node that has already expired still reports combat.
+        assert!(fights(exec.tick(&at(62_000.0, true))));
     }
 
     #[test]
