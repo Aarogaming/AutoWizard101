@@ -1849,11 +1849,22 @@ impl RustJobDeckHost {
         let ctx = self.data_server.categorized.context();
         let live = (|| {
             // A replayed or cleared resident context withdraws the projection.
-            if ctx.replay_namespace.is_some() || ctx.observation_identity.is_none() {
+            if ctx.replay_namespace.is_some() {
                 return None;
             }
+            let ctx_id = ctx.observation_identity.as_ref()?;
             let obs = self.bridge_context_observation.as_ref()?;
             let id = &obs.identity;
+            // Never project a previous target's cached bridge facts after the resident context
+            // moved to a different target (e.g. a vitals-only or sensor patch for Target B).
+            if (
+                ctx_id.game_id.as_str(),
+                ctx_id.target_pid,
+                ctx_id.target_hwnd,
+            ) != (id.game_id.as_str(), id.target_pid, id.target_hwnd)
+            {
+                return None;
+            }
             if let Some(clock) = &self.host_wall_ms {
                 clock()
                     .checked_sub(id.captured_ms)
@@ -5777,11 +5788,31 @@ impl RustJobDeckHost {
                     } else {
                         self.data_server.ingest_adapter_snapshot(snap)
                     }?;
+                    let target_changed =
+                        self.bridge_context_observation
+                            .as_ref()
+                            .is_some_and(|prev| {
+                                (
+                                    prev.identity.game_id.as_str(),
+                                    prev.identity.target_pid,
+                                    prev.identity.target_hwnd,
+                                ) != (
+                                    bridge_candidate.identity.game_id.as_str(),
+                                    bridge_candidate.identity.target_pid,
+                                    bridge_candidate.identity.target_hwnd,
+                                )
+                            });
                     if !merge_provider_slot {
-                        self.bridge_context_observation = bridge_candidate
-                            .identity
-                            .provider_present
-                            .then_some(bridge_candidate);
+                        self.bridge_context_observation =
+                            (bridge_candidate.identity.provider_present && snap_has_bridge_facts)
+                                .then_some(bridge_candidate);
+                    } else if target_changed {
+                        // A patch for a different target (including vitals-only or prompt-only
+                        // patches) must always invalidate the prior target's cached bridge facts
+                        // (`MIXED-TARGET-CONTEXT`).
+                        self.bridge_context_observation =
+                            (bridge_candidate.identity.provider_present && snap_has_bridge_facts)
+                                .then_some(bridge_candidate);
                     } else if !bridge_candidate.identity.provider_present {
                         let same_provider =
                             self.bridge_context_observation
@@ -12924,5 +12955,188 @@ mod tests {
         assert_eq!(stale_state.zone_name, None);
         assert_eq!(stale_state.combat_active, None);
         assert_eq!(stale_state.position, None);
+    }
+
+    #[test]
+    fn mixed_target_vitals_only_patch_invalidates_bridge_facts_while_same_target_preserves_them() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base_ms: u64 = 1_796_346_793_000;
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 100)
+            .expect("open host")
+            .with_wall_clock(move || base_ms + 800);
+
+        // 1. Target A publishes zone + combat + position.
+        let ing_a = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "target-a-1",
+                        "game_id": "wizard101",
+                        "provider_id": "probe-a",
+                        "provider_present": true,
+                        "target_pid": 1001,
+                        "target_hwnd": 4096,
+                        "captured_ms": base_ms
+                    },
+                    "zone": "WizardCity/WC_Hub",
+                    "position": [1.0, 2.0, 3.0],
+                    "booleans": { "in_combat": true }
+                }
+            })
+            .to_string(),
+            101,
+        );
+        assert!(ing_a.contains(r#""ok":true"#), "{ing_a}");
+        let expected_utc_a = format_epoch_ms_rfc3339_utc(base_ms).expect("utc");
+
+        // 2. Control 1 (same-target vitals-only merge patch): legitimate Target A facts remain
+        //    projected with Target A's original `observedUtc` and `source` (no timestamp laundering).
+        let same_target_vitals = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "vitals-a-1",
+                        "game_id": "wizard101",
+                        "provider_id": "hud-vitals",
+                        "provider_present": true,
+                        "target_pid": 1001,
+                        "target_hwnd": 4096,
+                        "captured_ms": base_ms + 200
+                    },
+                    "observed_vitals": { "health_ratio": 0.75, "mana_ratio": 0.5 }
+                }
+            })
+            .to_string(),
+            102,
+        );
+        assert!(
+            same_target_vitals.contains(r#""ok":true"#),
+            "{same_target_vitals}"
+        );
+        let snap_same: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 103),
+        )
+        .expect("snap same target");
+        assert_eq!(snap_same["result"]["connected"], true, "{snap_same}");
+        assert_eq!(
+            snap_same["result"]["facts"]["targetId"],
+            "hwnd:4096:pid:1001"
+        );
+        assert_eq!(snap_same["result"]["facts"]["source"], "probe-a");
+        assert_eq!(snap_same["result"]["facts"]["observedUtc"], expected_utc_a);
+        assert_eq!(snap_same["result"]["aliases"].as_array().unwrap().len(), 5);
+
+        // 3. Control 2 (same-target conflicting provider with bridge fact): replaces prior
+        //    provider's aliases cleanly without mixing `probe-a` zone and `probe-b` combat.
+        let same_target_conflict = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "conflict-a-2",
+                        "game_id": "wizard101",
+                        "provider_id": "probe-conflict",
+                        "provider_present": true,
+                        "target_pid": 1001,
+                        "target_hwnd": 4096,
+                        "captured_ms": base_ms + 300
+                    },
+                    "booleans": { "in_combat": false }
+                }
+            })
+            .to_string(),
+            104,
+        );
+        assert!(
+            same_target_conflict.contains(r#""ok":true"#),
+            "{same_target_conflict}"
+        );
+        let snap_conflict: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 105),
+        )
+        .expect("snap conflict");
+        assert_eq!(snap_conflict["result"]["facts"]["source"], "probe-conflict");
+        let conflict_aliases = snap_conflict["result"]["aliases"].as_array().unwrap();
+        assert_eq!(conflict_aliases.len(), 1, "{snap_conflict}");
+        assert_eq!(conflict_aliases[0]["id"], "combat.active");
+        assert_eq!(conflict_aliases[0]["value"], false);
+
+        // 4. MIXED-TARGET-CONTEXT: Target B sends a vitals-only merge patch -> MUST invalidate
+        //    Target A's cached combat alias and identity immediately (`facts: null`, `aliases: []`).
+        let target_b_vitals = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "vitals-b-1",
+                        "game_id": "wizard101",
+                        "provider_id": "hud-vitals",
+                        "provider_present": true,
+                        "target_pid": 2002,
+                        "target_hwnd": 8192,
+                        "captured_ms": base_ms + 400
+                    },
+                    "observed_vitals": { "health_ratio": 0.9, "mana_ratio": 0.8 }
+                }
+            })
+            .to_string(),
+            106,
+        );
+        assert!(
+            target_b_vitals.contains(r#""ok":true"#),
+            "{target_b_vitals}"
+        );
+        let snap_mixed: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 107),
+        )
+        .expect("snap mixed target");
+        assert_eq!(snap_mixed["result"]["connected"], false, "{snap_mixed}");
+        assert!(
+            snap_mixed["result"]["facts"].is_null(),
+            "Target B vitals-only patch must clear Target A facts: {snap_mixed}"
+        );
+        assert_eq!(
+            snap_mixed["result"]["aliases"].as_array().unwrap().len(),
+            0,
+            "Target B vitals-only patch must clear Target A aliases: {snap_mixed}"
+        );
+
+        // 5. Once Target B supplies a zone, Target B's own fact projects cleanly.
+        let target_b_zone = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "zone-b-1",
+                        "game_id": "wizard101",
+                        "provider_id": "probe-b",
+                        "provider_present": true,
+                        "target_pid": 2002,
+                        "target_hwnd": 8192,
+                        "captured_ms": base_ms + 500
+                    },
+                    "zone": "Krokotopia/KT_Hub"
+                }
+            })
+            .to_string(),
+            108,
+        );
+        assert!(target_b_zone.contains(r#""ok":true"#), "{target_b_zone}");
+        let snap_b: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 109),
+        )
+        .expect("snap target b");
+        assert_eq!(snap_b["result"]["connected"], true, "{snap_b}");
+        assert_eq!(snap_b["result"]["facts"]["targetId"], "hwnd:8192:pid:2002");
+        let b_aliases = snap_b["result"]["aliases"].as_array().unwrap();
+        assert_eq!(b_aliases.len(), 1, "{snap_b}");
+        assert_eq!(b_aliases[0]["id"], "zone.name");
+        assert_eq!(b_aliases[0]["value"], "Krokotopia/KT_Hub");
     }
 }
