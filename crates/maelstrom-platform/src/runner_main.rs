@@ -589,6 +589,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 default_games.is_dir().then_some(default_games)
             });
         let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
+        let broadcast_port = parse_optional_broadcast_port(&args)?;
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
         let started = std::time::Instant::now();
         let mut host =
@@ -601,6 +602,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 });
         let _ll_guard = if with_ll_hooks {
             Some(host.attach_ll_hooks()?)
+        } else {
+            None
+        };
+        let _broadcast_guard = if let Some(port) = broadcast_port {
+            let rx = host.subscribe_data_topics(maelstrom_core::data_service::DataTopicMask::ALL);
+            let server =
+                maelstrom_platform::data_server::LoopbackBroadcastServer::bind_topic_stream(
+                    rx,
+                    &format!("127.0.0.1:{port}"),
+                    std::thread::spawn,
+                )
+                .map_err(|e| format!("bind loopback broadcast on 127.0.0.1:{port}: {e}"))?;
+            println!(
+                "loopback_broadcast: read-only server listening on {}",
+                server.local_addr()
+            );
+            Some(server)
         } else {
             None
         };
@@ -649,6 +667,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 d.is_dir().then_some(d)
             });
         let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
+        let broadcast_port = parse_optional_broadcast_port(&args)?;
         let slug = args
             .iter()
             .position(|a| a == "--slug")
@@ -696,6 +715,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         #[cfg(not(windows))]
         let _ = with_ll_hooks;
+        let _broadcast_guard = if let Some(port) = broadcast_port {
+            let rx = host.subscribe_data_topics(maelstrom_core::data_service::DataTopicMask::ALL);
+            let server =
+                maelstrom_platform::data_server::LoopbackBroadcastServer::bind_topic_stream(
+                    rx,
+                    &format!("127.0.0.1:{port}"),
+                    std::thread::spawn,
+                )
+                .map_err(|e| format!("bind loopback broadcast on 127.0.0.1:{port}: {e}"))?;
+            println!(
+                "loopback_broadcast: read-only server listening on {}",
+                server.local_addr()
+            );
+            Some(server)
+        } else {
+            None
+        };
         let f12_guard =
             maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B).ok();
         let rois = std::collections::BTreeMap::new();
@@ -2115,6 +2151,28 @@ fn run_layout_candidate_command(
     Ok((receipt, exit_code))
 }
 
+/// Parses the opt-in `--broadcast-port <PORT>` flag (`0..=65535`, loopback-only `127.0.0.1:<PORT>`).
+/// Returns `Ok(None)` when omitted (disabled by default per `PROP-SEC-01`) and fails closed on
+/// missing, duplicate, or invalid port arguments (`E-017b`).
+fn parse_optional_broadcast_port(args: &[String]) -> Result<Option<u16>, String> {
+    let mut found: Option<u16> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if arg == "--broadcast-port" {
+            if found.is_some() {
+                return Err("duplicate --broadcast-port flag".into());
+            }
+            let raw = args
+                .get(idx + 1)
+                .ok_or_else(|| "missing port value for --broadcast-port".to_string())?;
+            let port = raw
+                .parse::<u16>()
+                .map_err(|_| format!("invalid --broadcast-port '{raw}'; expected 0..=65535"))?;
+            found = Some(port);
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2758,5 +2816,34 @@ mod tests {
             DispatchState::Running
         );
         assert!(r_norm_resume.actuator().is_clean());
+    }
+
+    #[test]
+    fn parse_optional_broadcast_port_defaults_disabled_and_fails_closed() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_optional_broadcast_port(&s(&["--serve-pipe", "root"])).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_optional_broadcast_port(&s(&["--serve-pipe", "root", "--broadcast-port", "0"]))
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            parse_optional_broadcast_port(&s(&["--run-host", "root", "--broadcast-port", "49152"]))
+                .unwrap(),
+            Some(49152)
+        );
+        assert!(parse_optional_broadcast_port(&s(&["--broadcast-port"])).is_err());
+        assert!(parse_optional_broadcast_port(&s(&["--broadcast-port", "abc"])).is_err());
+        assert!(parse_optional_broadcast_port(&s(&["--broadcast-port", "70000"])).is_err());
+        assert!(parse_optional_broadcast_port(&s(&[
+            "--broadcast-port",
+            "0",
+            "--broadcast-port",
+            "1"
+        ]))
+        .is_err());
     }
 }

@@ -6,11 +6,12 @@
 //! to in-process subscribers and optional local loopback consumers.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use maelstrom_core::data_service::{
     ActionsDomainState, AdapterInternalSnapshot, CategorizedDataSnapshot, CategorizedDataStore,
@@ -732,6 +733,149 @@ impl MaelstromDataServer {
 
 /// Optional loopback JSON-line server (`127.0.0.1:<port>`) allowing external hosts
 /// (such as C# `ProjectMaelstrom` or local inspectors) to pull mapped snapshots cleanly.
+/// Maximum bytes read for one single-line loopback broadcast query so a stalled or abusive local
+/// client cannot stall or exhaust memory on the accept loop.
+const MAX_LOOPBACK_QUERY_BYTES: u64 = 256;
+/// Bounded socket read/write timeout (`ms`) for single-line loopback broadcast queries.
+const LOOPBACK_IO_TIMEOUT_MS: u64 = 500;
+
+fn parse_strict_loopback_addr(bind_addr: &str) -> std::io::Result<SocketAddr> {
+    let addr: SocketAddr = bind_addr.parse().map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid loopback bind address '{bind_addr}': {e}"),
+        )
+    })?;
+    if !addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("refusing non-loopback broadcast bind address '{addr}' (PROP-SEC-01)"),
+        ));
+    }
+    Ok(addr)
+}
+
+fn read_bounded_loopback_line(stream: &std::net::TcpStream) -> String {
+    let timeout = Some(Duration::from_millis(LOOPBACK_IO_TIMEOUT_MS));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    let Ok(cloned) = stream.try_clone() else {
+        return String::new();
+    };
+    let mut reader = BufReader::new(cloned.take(MAX_LOOPBACK_QUERY_BYTES));
+    let mut line = String::new();
+    let _ = reader.read_line(&mut line);
+    line
+}
+
+/// Strips unobserved boot-default fields and legacy `health_ratio`/`mana_ratio` from a serialized
+/// `ResourcesDomainState` JSON value (matching `E-020` / `E-017a` so boot defaults are never
+/// presented as live observations over loopback broadcast).
+fn sanitize_broadcast_resources(val: &mut serde_json::Value) {
+    let Some(obj) = val.as_object_mut() else {
+        return;
+    };
+    let Ok(defaults) = serde_json::to_value(ResourcesDomainState::default()) else {
+        return;
+    };
+    obj.retain(|key, value| match key.as_str() {
+        "revision" | "observed_vitals" | "observation_identity" => true,
+        "health_ratio" | "mana_ratio" => false,
+        _ => defaults.get(key) != Some(&*value),
+    });
+}
+
+#[derive(Default)]
+struct BroadcastTopicMirror {
+    sequence: u64,
+    baseline_revisions: [u64; 6],
+    live_domains: [Option<(u64, serde_json::Value)>; 6],
+}
+
+impl BroadcastTopicMirror {
+    const TOPICS: [(DataTopic, &'static str); 6] = [
+        (DataTopic::Context, "context"),
+        (DataTopic::Knowledge, "knowledge"),
+        (DataTopic::Intent, "intent"),
+        (DataTopic::Resources, "resources"),
+        (DataTopic::Actions, "actions"),
+        (DataTopic::Governance, "governance"),
+    ];
+
+    fn seed(&mut self, initial: &CategorizedDataSnapshot) {
+        self.sequence = initial.sequence;
+        let Ok(val) = serde_json::to_value(initial) else {
+            return;
+        };
+        for (idx, (_, name)) in Self::TOPICS.iter().enumerate() {
+            if let Some(rev) = val[*name]["revision"].as_u64() {
+                self.baseline_revisions[idx] = self.baseline_revisions[idx].max(rev);
+            }
+        }
+    }
+
+    fn apply(&mut self, snap: CategorizedDataSnapshot) {
+        self.sequence = self.sequence.max(snap.sequence);
+        let Ok(mut val) = serde_json::to_value(&snap) else {
+            return;
+        };
+        for (idx, (_, name)) in Self::TOPICS.iter().enumerate() {
+            let Some(mut domain_val) = val.get_mut(*name).map(serde_json::Value::take) else {
+                continue;
+            };
+            if !domain_val.is_object() {
+                continue;
+            }
+            if *name == "context" && domain_val["observation_identity"].is_null() {
+                continue;
+            }
+            let Some(rev) = domain_val["revision"].as_u64() else {
+                continue;
+            };
+            let current_rev = self.live_domains[idx]
+                .as_ref()
+                .map_or(self.baseline_revisions[idx], |(r, _)| *r);
+            if rev > current_rev {
+                if *name == "resources" {
+                    sanitize_broadcast_resources(&mut domain_val);
+                }
+                self.live_domains[idx] = Some((rev, domain_val));
+            }
+        }
+    }
+
+    fn render_domains(&self, mask: DataTopicMask) -> String {
+        let mut out = serde_json::Map::new();
+        out.insert("ok".into(), serde_json::json!(true));
+        out.insert("read_only".into(), serde_json::json!(true));
+        out.insert("sequence".into(), serde_json::json!(self.sequence));
+        out.insert("topic_mask".into(), serde_json::json!(mask.0));
+        for (idx, (topic, name)) in Self::TOPICS.iter().enumerate() {
+            if mask.intersects(DataTopicMask::from_topic(*topic)) {
+                if let Some((_, payload)) = &self.live_domains[idx] {
+                    out.insert((*name).to_string(), payload.clone());
+                }
+            }
+        }
+        serde_json::Value::Object(out).to_string()
+    }
+
+    fn render_status(&self) -> String {
+        let observed: Vec<&str> = Self::TOPICS
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (_, name))| self.live_domains[idx].as_ref().map(|_| *name))
+            .collect();
+        serde_json::json!({
+            "ok": true,
+            "read_only": true,
+            "sequence": self.sequence,
+            "observed_topics": observed,
+        })
+        .to_string()
+    }
+}
+
 pub struct LoopbackBroadcastServer {
     local_addr: std::net::SocketAddr,
     stop: Arc<std::sync::atomic::AtomicBool>,
@@ -739,11 +883,14 @@ pub struct LoopbackBroadcastServer {
 }
 
 impl LoopbackBroadcastServer {
+    /// Binds a strictly loopback-only (`127.0.0.1` / `::1`) read-only TCP broadcast server over a
+    /// shared `MaelstromDataServer`. Fails closed on any non-loopback bind address (`PROP-SEC-01`).
     pub fn bind(
         shared_server: Arc<Mutex<MaelstromDataServer>>,
         bind_addr: &str,
     ) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(bind_addr)?;
+        let addr = parse_strict_loopback_addr(bind_addr)?;
+        let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -753,12 +900,7 @@ impl LoopbackBroadcastServer {
             while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let Ok(cloned) = stream.try_clone() else {
-                            continue;
-                        };
-                        let mut reader = BufReader::new(cloned);
-                        let mut line = String::new();
-                        let _ = reader.read_line(&mut line);
+                        let line = read_bounded_loopback_line(&stream);
                         let cmd = line.trim();
                         let reply = if let Ok(guard) = shared_server.lock() {
                             if cmd.eq_ignore_ascii_case("manifest") {
@@ -783,12 +925,92 @@ impl LoopbackBroadcastServer {
                         let _ = writeln!(stream, "{}", reply);
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(15));
+                        thread::sleep(Duration::from_millis(15));
                     }
                     Err(_) => break,
                 }
             }
         });
+
+        Ok(Self {
+            local_addr,
+            stop,
+            handle: Some(handle),
+        })
+    }
+
+    /// Binds a strictly loopback-only (`127.0.0.1` / `::1`) read-only broadcast mirror fed by a
+    /// `CategorizedDataSnapshot` topic subscription (`E-017b`). Uses caller-injected `spawn_worker`
+    /// so library code never spawns ambient threads, seeds past initial boot defaults, and strips
+    /// unobserved `ResourcesDomainState` default fields.
+    pub fn bind_topic_stream(
+        rx: Receiver<CategorizedDataSnapshot>,
+        bind_addr: &str,
+        spawn_worker: impl FnOnce(Box<dyn FnOnce() + Send>) -> thread::JoinHandle<()>,
+    ) -> std::io::Result<Self> {
+        let addr = parse_strict_loopback_addr(bind_addr)?;
+        let listener = TcpListener::bind(addr)?;
+        listener.set_nonblocking(true)?;
+        let local_addr = listener.local_addr()?;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+
+        let mut mirror = BroadcastTopicMirror::default();
+        if let Ok(initial) = rx.try_recv() {
+            mirror.seed(&initial);
+        }
+
+        let handle = spawn_worker(Box::new(move || {
+            while !stop_flag.load(std::sync::atomic::Ordering::Acquire) {
+                for snap in rx.try_iter() {
+                    mirror.apply(snap);
+                }
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        for snap in rx.try_iter() {
+                            mirror.apply(snap);
+                        }
+                        let line = read_bounded_loopback_line(&stream);
+                        let cmd = line.trim();
+                        let reply = if cmd.is_empty() || cmd.eq_ignore_ascii_case("status") {
+                            mirror.render_status()
+                        } else if cmd.eq_ignore_ascii_case("domains") {
+                            mirror.render_domains(DataTopicMask::ALL)
+                        } else if let Some((prefix, rest)) = cmd.split_once(':') {
+                            if prefix.eq_ignore_ascii_case("domains") {
+                                match rest.trim().parse::<u32>() {
+                                    Ok(bits) => {
+                                        mirror.render_domains(DataTopicMask::from_u32(bits))
+                                    }
+                                    Err(_) => serde_json::json!({
+                                        "ok": false,
+                                        "error": "invalid-topic-mask"
+                                    })
+                                    .to_string(),
+                                }
+                            } else {
+                                serde_json::json!({
+                                    "ok": false,
+                                    "error": "unknown-command"
+                                })
+                                .to_string()
+                            }
+                        } else {
+                            serde_json::json!({
+                                "ok": false,
+                                "error": "unknown-command"
+                            })
+                            .to_string()
+                        };
+                        let _ = writeln!(stream, "{reply}");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    Err(_) => break,
+                }
+            }
+        }));
 
         Ok(Self {
             local_addr,
@@ -804,7 +1026,7 @@ impl LoopbackBroadcastServer {
 
 impl Drop for LoopbackBroadcastServer {
     fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -1219,5 +1441,81 @@ mod adapter_snapshot_tests {
             .expect("knowledge payload");
         assert_eq!(delivered.game_id, "dodge");
         assert!(delivered.world_topology_json.is_none());
+    }
+
+    #[test]
+    fn loopback_topic_stream_enforces_loopback_omits_boot_defaults_and_sanitizes_resources() {
+        let mut srv = MaelstromDataServer::new("build-loopback");
+        let rx = srv.subscribe_topics(DataTopicMask::ALL);
+
+        // Non-loopback bind address must fail closed (PROP-SEC-01).
+        let rejected = LoopbackBroadcastServer::bind_topic_stream(
+            srv.subscribe_topics(DataTopicMask::ALL),
+            "0.0.0.0:0",
+            std::thread::spawn,
+        );
+        assert!(matches!(
+            rejected,
+            Err(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+
+        let server =
+            LoopbackBroadcastServer::bind_topic_stream(rx, "127.0.0.1:0", std::thread::spawn)
+                .expect("bind loopback");
+        let addr = server.local_addr();
+        assert!(addr.ip().is_loopback());
+
+        let query = |cmd: &str| -> serde_json::Value {
+            let mut stream = std::net::TcpStream::connect(addr).expect("connect loopback");
+            writeln!(stream, "{cmd}").expect("write cmd");
+            let mut line = String::new();
+            BufReader::new(stream)
+                .read_line(&mut line)
+                .expect("read reply");
+            serde_json::from_str(&line).expect("parse reply json")
+        };
+
+        // 1. Before any live update, boot defaults are withheld.
+        let before = query("domains");
+        assert_eq!(before["ok"], true);
+        assert_eq!(before["read_only"], true);
+        assert!(before.get("resources").is_none(), "{before}");
+        assert!(before.get("context").is_none(), "{before}");
+        assert_eq!(query("status")["observed_topics"], serde_json::json!([]));
+
+        // 2. Live vitals publish appears under `resources` with legacy defaults stripped.
+        srv.publish_observed_vitals_with_identity(
+            Some(ObservationIdentity {
+                observation_id: "obs-lb-1".into(),
+                game_id: "w101".into(),
+                provider_id: "hud".into(),
+                provider_present: true,
+                target_pid: Some(10),
+                target_hwnd: Some(20),
+                captured_ms: 5_000,
+            }),
+            Some(0.65),
+            Some(0.40),
+            None,
+        );
+        let res_only = query(&format!("domains:{}", DataTopic::Resources as u32));
+        assert_eq!(res_only["ok"], true, "{res_only}");
+        assert_eq!(
+            res_only["resources"]["observed_vitals"]["health_ratio"],
+            0.65
+        );
+        assert_eq!(res_only["resources"]["observed_vitals"]["mana_ratio"], 0.40);
+        assert!(
+            res_only["resources"].get("health_ratio").is_none(),
+            "legacy health_ratio must be stripped: {res_only}"
+        );
+        assert!(
+            res_only["resources"].get("wizard_school").is_none(),
+            "default wizard_school must be stripped: {res_only}"
+        );
+
+        // 3. Invalid mask and unknown command fail closed.
+        assert_eq!(query("domains:not-a-number")["ok"], false);
+        assert_eq!(query("mutate")["ok"], false);
     }
 }

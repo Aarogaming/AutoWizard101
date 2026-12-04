@@ -394,3 +394,116 @@ fn resident_observations_endpoint_serves_multi_topic_resources_actions_and_gover
         "expected durable multi-topic history across restart: {restarted_history}"
     );
 }
+
+#[test]
+fn serve_pipe_opt_in_loopback_broadcast_streams_sanitized_domains_and_stops_cleanly() {
+    use std::io::BufRead;
+
+    let root = tempfile::tempdir().unwrap();
+    let stop_file = root.path().join("broadcast.stop");
+    let pipe = pipe_name_for_root(root.path());
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
+        .arg("--serve-pipe")
+        .arg(root.path())
+        .arg("--stop-file")
+        .arg(&stop_file)
+        .arg("--broadcast-port")
+        .arg("0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut addr: Option<std::net::SocketAddr> = None;
+    let mut line = String::new();
+    while reader.read_line(&mut line).unwrap() > 0 {
+        if let Some(rest) = line
+            .trim()
+            .strip_prefix("loopback_broadcast: read-only server listening on ")
+        {
+            addr = Some(rest.parse().expect("parse loopback addr"));
+            break;
+        }
+        line.clear();
+    }
+    let addr = addr.expect("runner did not print loopback broadcast address");
+    assert!(addr.ip().is_loopback());
+
+    let query_tcp = |cmd: &str| -> Value {
+        let mut stream = std::net::TcpStream::connect(addr).expect("connect loopback");
+        writeln!(stream, "{cmd}").expect("write cmd");
+        let mut resp = String::new();
+        std::io::BufReader::new(stream)
+            .read_line(&mut resp)
+            .expect("read loopback reply");
+        serde_json::from_str(&resp).expect("parse loopback json")
+    };
+
+    // 1. Fresh host withholds boot defaults on loopback broadcast.
+    let before = query_tcp("domains");
+    assert_eq!(before["ok"], true, "{before}");
+    assert_eq!(before["read_only"], true);
+    assert!(before.get("resources").is_none(), "{before}");
+    assert!(before.get("context").is_none(), "{before}");
+
+    // 2. Live vitals ingestion and pause publish to loopback broadcast with defaults stripped.
+    let ingest = call(
+        &pipe,
+        json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "game_id": "w101",
+                    "provider_id": "hud-fixture",
+                    "target_pid": 55,
+                    "target_hwnd": 66,
+                    "observation_id": "obs-tcp-1",
+                    "provider_present": true,
+                    "captured_ms": 9_000
+                },
+                "zone": "WizardCity/Commons",
+                "observed_vitals": {
+                    "health_ratio": 0.81,
+                    "mana_ratio": 0.44
+                }
+            }
+        }),
+    );
+    assert_eq!(ingest["ok"], true, "{ingest}");
+    assert_eq!(call(&pipe, json!({"command": "pause"}))["ok"], true);
+
+    let after = query_tcp("domains");
+    assert_eq!(after["ok"], true, "{after}");
+    assert_eq!(after["resources"]["observed_vitals"]["health_ratio"], 0.81);
+    assert!(
+        after["resources"].get("health_ratio").is_none(),
+        "legacy health_ratio must not leak: {after}"
+    );
+    assert_eq!(after["governance"]["dispatch_state"], "Paused");
+    assert_eq!(after["governance"]["may_dispatch"], false);
+
+    // Invalid mask fails closed.
+    assert_eq!(query_tcp("domains:invalid")["ok"], false);
+
+    // 3. Stop-file exits cleanly and shuts down the loopback broadcast listener.
+    std::fs::write(&stop_file, b"stop").unwrap();
+    let t0 = Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if t0.elapsed() >= Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("host with --broadcast-port did not exit cleanly on stop-file");
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    assert!(
+        status.success(),
+        "host exited with non-zero status: {status}"
+    );
+}
