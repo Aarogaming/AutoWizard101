@@ -1674,8 +1674,8 @@ pub fn check_core_pack_contract_gates(
                     .is_some_and(|e| e.eq_ignore_ascii_case("json"))
             })
             .collect();
-        // Case-insensitive primary order (Python `sorted(key=str.lower)` parity), original name
-        // as deterministic tie-break.
+        // The Python tool sorts the paths themselves, which ignores case on Windows. The original
+        // name breaks ties.
         json_files.sort_by_key(|p| {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
             let name = name.unwrap_or_default();
@@ -2115,6 +2115,19 @@ mod tests {
             .unwrap();
         assert_eq!(g3.passed, Some(false), "got: {}", g3.note);
         assert!(g3.note.contains("replay rejected"), "got: {}", g3.note);
+
+        // Byte order would take `B.json` first; the case-blind order takes `a.json`. Only
+        // `B.json` is a non-object, so the rejection reason says which one was read.
+        fs::remove_file(pack_dir.join("sessions").join("A.JSON")).unwrap();
+        fs::write(pack_dir.join("sessions").join("a.json"), b"{}").unwrap();
+        fs::write(pack_dir.join("sessions").join("B.json"), b"[]").unwrap();
+        let report = check_core_pack_contract_gates(&pack_dir, None);
+        let g3 = report
+            .stages
+            .iter()
+            .find(|s| s.name == "G3_recorded_replay")
+            .unwrap();
+        assert!(g3.note.contains("schema_version"), "got: {}", g3.note);
         let _ = fs::remove_dir_all(&tmp);
     }
 
