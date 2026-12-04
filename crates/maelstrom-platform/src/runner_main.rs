@@ -82,6 +82,8 @@ OPTIONS:
                                Read-only audit of scripts/build_desktop.ps1 tools/$name list (exit 0=pass, 1=gaps, 2=error).
     --game-pack <create|replay|evaluate|compare|compare-runs|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
+    --pack-authoring-flow <new|check|guide> ...
+                               Offline pack authoring flow: create a draft, run G1-G3 gates, or print the flow map (counterpart to pack_authoring_flow.py).
     --macro <compile|inspect> ...
                                Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
@@ -1118,6 +1120,56 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             GamePackCliCommand::CheckGates { pack_dir, expect } => {
                 let report = check_core_pack_contract_gates(&pack_dir, expect.as_deref());
                 print!("{}", report.format_table());
+                if !report.passed() {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--pack-authoring-flow") {
+        use maelstrom_platform::offline_game_pack::{
+            authoring_check_footer, check_core_pack_contract_gates, format_authoring_guide,
+            new_pack, parse_pack_authoring_flow_args, save_pack, PackAuthoringFlowCommand,
+        };
+        match parse_pack_authoring_flow_args(&args) {
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+            Ok(PackAuthoringFlowCommand::Guide) => {
+                print!("{}", format_authoring_guide());
+                return Ok(());
+            }
+            Ok(PackAuthoringFlowCommand::New {
+                pack_id,
+                title,
+                game_id,
+                library,
+            }) => match new_pack(&pack_id, &title, &game_id)
+                .and_then(|pack| save_pack(&pack, &library, None))
+            {
+                Ok(path) => {
+                    println!("Draft saved: {}", path.display());
+                    println!(
+                        "Next: add actions/skills in the Workshop (data only), attach a recorded session,"
+                    );
+                    println!(
+                        "then run: maelstrom-runner --pack-authoring-flow check \"{}\"",
+                        path.display()
+                    );
+                    return Ok(());
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    std::process::exit(2);
+                }
+            },
+            Ok(PackAuthoringFlowCommand::Check { pack_dir, expect }) => {
+                let report = check_core_pack_contract_gates(&pack_dir, expect.as_deref());
+                print!("{}", report.format_table());
+                print!("{}", authoring_check_footer(report.passed()));
                 if !report.passed() {
                     std::process::exit(1);
                 }
