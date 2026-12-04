@@ -396,3 +396,14 @@ newline-less query became an empty command and received the full latest snapshot
 
 Limit: clients are served one at a time, so several stalled ones still add up. Whether `resources` and
 `actions` are withdrawn on disconnect was not checked.
+
+## E-028 — Two new offline commands ignored arguments they did not understand
+
+Gemini's `dedd5042` (knowledge query) and `954bf4b9` (fixture manifest check) add Rust runner
+commands. The query dropped a misspelled or valueless filter, so a search meant for one uncertainty
+level returned unfiltered claims; the fixture check ignored extra arguments, so a pass could cover
+only the first of two manifests. Both now refuse. The fixture test's traversal and self-reference
+cases would also have failed with those guards removed, because the files did not exist or had the
+wrong size; the cases now use real files and assert the reason, and add a junction escape and a
+duplicate target. The offline observer pack's manifest hashes CRLF bytes that nothing pinned;
+`.gitattributes` pins them now. Offline only.

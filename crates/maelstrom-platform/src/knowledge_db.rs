@@ -333,7 +333,8 @@ pub struct KnowledgeQueryRequest {
     pub kind: Option<String>,
     /// Optional claim uncertainty filter (used by `"claims"` / `"search"`).
     pub uncertainty: Option<String>,
-    /// Optional case-insensitive substring filter.
+    /// Optional SQLite `LIKE` containment filter: ASCII case-insensitive, and `%` or `_` in the
+    /// text act as wildcards.
     pub text: Option<String>,
     /// Optional exact `entity_id` filter.
     pub entity_id: Option<String>,
@@ -352,6 +353,46 @@ impl Default for KnowledgeQueryRequest {
             limit: 50,
         }
     }
+}
+
+/// Reads the words after `--query-knowledge-db`: `<BUNDLE> <COMMAND> [--flag <value>]...`.
+///
+/// An unknown word or a flag without a value is refused, because dropping a misspelled filter would
+/// return unfiltered claims. A repeated flag keeps its last value, as in the Python tool.
+pub fn parse_knowledge_query_args(
+    words: &[String],
+) -> Result<(PathBuf, KnowledgeQueryRequest), String> {
+    let [bundle, command, flags @ ..] = words else {
+        return Err(String::from(
+            "--query-knowledge-db requires <BUNDLE> <entities|claims|search>",
+        ));
+    };
+    let mut request = KnowledgeQueryRequest {
+        command: command.clone(),
+        ..Default::default()
+    };
+    let mut rest = flags.iter();
+    while let Some(flag) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .filter(|value| !value.starts_with("--"))
+                .cloned()
+                .ok_or_else(|| format!("{flag} requires a value"))
+        };
+        match flag.as_str() {
+            "--kind" => request.kind = Some(value()?),
+            "--uncertainty" => request.uncertainty = Some(value()?),
+            "--entity-id" => request.entity_id = Some(value()?),
+            "--text" => request.text = Some(value()?),
+            "--limit" => {
+                request.limit = value()?
+                    .parse()
+                    .map_err(|_| String::from("--limit must be a non-negative integer"))?;
+            }
+            other => return Err(format!("unknown query argument: {other}")),
+        }
+    }
+    Ok((PathBuf::from(bundle), request))
 }
 
 /// Entity row returned by [`query_knowledge_db`] for `"entities"`.
@@ -662,6 +703,35 @@ mod tests {
             leftovers_after.is_empty(),
             "leftover tmp files after rebuild: {leftovers_after:?}"
         );
+    }
+
+    #[test]
+    fn query_arguments_are_never_silently_dropped() {
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let (bundle, request) = parse_knowledge_query_args(&words(
+            "k.db claims --uncertainty disputed --limit 3 --limit 7",
+        ))
+        .expect("parse");
+        assert_eq!(bundle, PathBuf::from("k.db"));
+        assert_eq!(
+            (
+                request.command.as_str(),
+                request.uncertainty.as_deref(),
+                request.limit
+            ),
+            ("claims", Some("disputed"), 7)
+        );
+        for bad in [
+            "k.db",
+            "k.db claims --uncertanty disputed",
+            "k.db claims --uncertainty",
+            "k.db claims --text --limit 3",
+            "k.db claims --kind=spell",
+            "k.db claims disputed",
+            "k.db claims --limit -1",
+        ] {
+            assert!(parse_knowledge_query_args(&words(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

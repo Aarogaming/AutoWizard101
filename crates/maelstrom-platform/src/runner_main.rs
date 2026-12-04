@@ -914,43 +914,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(position) = args.iter().position(|a| a == "--query-knowledge-db") {
-        let get_flag = |flag: &str| -> Option<String> {
-            args.iter()
-                .position(|a| a == flag)
-                .and_then(|i| args.get(i + 1))
-                .cloned()
+        use maelstrom_platform::knowledge_db::{parse_knowledge_query_args, query_knowledge_db};
+        // Words before the command would be silently ignored, so there may be none.
+        let parsed = if position == 0 {
+            parse_knowledge_query_args(&args[1..])
+        } else {
+            Err(String::from(
+                "--query-knowledge-db must be the first argument",
+            ))
         };
-        let Some(bundle_arg) = args.get(position + 1) else {
-            eprintln!("ERROR: --query-knowledge-db requires <BUNDLE> <entities|claims|search>");
-            std::process::exit(2);
-        };
-        let Some(cmd_arg) = args.get(position + 2) else {
-            eprintln!("ERROR: --query-knowledge-db requires <BUNDLE> <entities|claims|search>");
-            std::process::exit(2);
-        };
-        let limit: usize = match get_flag("--limit") {
-            Some(raw) => match raw.parse::<usize>() {
-                Ok(n) => n,
-                Err(_) => {
-                    eprintln!("ERROR: --limit must be a non-negative integer");
-                    std::process::exit(2);
-                }
-            },
-            None => 50,
-        };
-        let req = maelstrom_platform::knowledge_db::KnowledgeQueryRequest {
-            command: cmd_arg.clone(),
-            kind: get_flag("--kind"),
-            uncertainty: get_flag("--uncertainty"),
-            text: get_flag("--text"),
-            entity_id: get_flag("--entity-id"),
-            limit,
-        };
-        match maelstrom_platform::knowledge_db::query_knowledge_db(Path::new(bundle_arg), &req) {
+        match parsed.and_then(|(bundle, request)| query_knowledge_db(&bundle, &request)) {
             Ok(resp) => {
-                let encoded =
-                    serde_json::to_string_pretty(&resp).unwrap_or_else(|_| "{}".to_string());
-                println!("{encoded}");
+                println!("{}", serde_json::to_string_pretty(&resp)?);
                 return Ok(());
             }
             Err(err) => {
@@ -960,21 +935,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    if let Some(position) = args.iter().position(|a| a == "--verify-fixture-manifest") {
-        let Some(manifest_arg) = args.get(position + 1) else {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "passed": false,
-                    "errors": ["Missing manifest path for --verify-fixture-manifest"]
-                }))
-                .unwrap_or_else(|_| r#"{"passed":false,"errors":["missing manifest"]}"#.to_string())
-            );
-            std::process::exit(1);
+    if args.iter().any(|a| a == "--verify-fixture-manifest") {
+        use maelstrom_platform::fixture_integrity::{
+            sole_manifest_argument, verify_fixture_manifest,
         };
-        match maelstrom_platform::fixture_integrity::verify_fixture_manifest(Path::new(
-            manifest_arg,
-        )) {
+        match sole_manifest_argument(&args).and_then(verify_fixture_manifest) {
             Ok(report) => {
                 let encoded =
                     serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());

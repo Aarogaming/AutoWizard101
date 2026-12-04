@@ -239,6 +239,17 @@ fn verify_one_entry(
     Ok(())
 }
 
+/// The manifest path from a command line that is exactly `--verify-fixture-manifest <MANIFEST>`.
+/// Anything extra is refused: a pass must not look as if it covered an ignored second manifest.
+pub fn sole_manifest_argument(args: &[String]) -> Result<&Path, String> {
+    match args {
+        [flag, manifest] if flag == "--verify-fixture-manifest" => Ok(Path::new(manifest)),
+        _ => Err(String::from(
+            "usage: --verify-fixture-manifest <MANIFEST>, with nothing else",
+        )),
+    }
+}
+
 /// Verifies every file entry in an `autowizard101-offline-observer-fixtures` v1 manifest.
 ///
 /// Returns `Err(reason)` for manifest-level structural/I/O failures (unreadable, oversized,
@@ -350,20 +361,27 @@ mod tests {
         assert_eq!(tampered.errors.len(), 1);
         assert!(tampered.errors[0].contains("size or digest mismatch"));
 
-        // 3. Path traversal and self-reference are rejected per-file.
+        // 3. Path traversal and self-reference are rejected for the stated reason (the second
+        // test covers escapes through links with a real file behind them).
         write_manifest(&format!(
             r#"{{
                 "fixtureSetVersion": 1,
                 "kind": "autowizard101-offline-observer-fixtures",
                 "files": {{
-                    "../escape.bin": {{ "bytes": 1, "sha256": "{sha}" }},
+                    "frames/../frames/sample.bin": {{ "bytes": {}, "sha256": "{sha}" }},
                     "manifest.json": {{ "bytes": 1, "sha256": "{sha}" }}
                 }}
-            }}"#
+            }}"#,
+            payload.len()
         ));
         let traversal = verify_fixture_manifest(&manifest_path).expect("traversal report");
-        assert!(!traversal.passed);
-        assert_eq!(traversal.errors.len(), 2);
+        assert_eq!(
+            traversal.errors,
+            [
+                "frames/../frames/sample.bin: invalid relative path",
+                "manifest.json: not a contained fixture file",
+            ]
+        );
 
         // 4. Duplicate JSON keys fail closed at manifest parse time.
         write_manifest(&format!(
@@ -393,5 +411,92 @@ mod tests {
             payload.len()
         ));
         assert!(verify_fixture_manifest(&manifest_path).is_err());
+    }
+
+    #[test]
+    fn real_files_outside_the_pack_or_listed_twice_are_rejected() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let payload = b"frame";
+        let sha = maelstrom_core::virtual_patch::sha256_hex(payload);
+        let (pack, outside) = (tmp.path().join("pack"), tmp.path().join("outside"));
+        for dir in [&pack, &outside] {
+            fs::create_dir_all(dir).expect("mkdir");
+            fs::write(dir.join("frame.bin"), payload).expect("write fixture");
+        }
+        let away = pack.join("away");
+        #[cfg(windows)]
+        {
+            // A junction needs no privilege, unlike a symbolic link.
+            let done = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&away)
+                .arg(&outside)
+                .output()
+                .expect("run mklink");
+            assert!(done.status.success(), "mklink failed");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &away).expect("symlink");
+
+        let errors = |entries: &[(&str, usize, &str)]| {
+            let files: Vec<String> = entries
+                .iter()
+                .map(|(name, bytes, digest)| {
+                    format!(r#""{name}": {{ "bytes": {bytes}, "sha256": "{digest}" }}"#)
+                })
+                .collect();
+            let manifest = pack.join("manifest.json");
+            let body = format!(
+                r#"{{"fixtureSetVersion": 1, "kind": "autowizard101-offline-observer-fixtures",
+                    "files": {{ {} }} }}"#,
+                files.join(",")
+            );
+            fs::write(&manifest, body).expect("write manifest");
+            verify_fixture_manifest(&manifest).expect("report").errors
+        };
+        assert_eq!(
+            errors(&[("away/frame.bin", 5, &sha)]),
+            ["away/frame.bin: not a contained fixture file"]
+        );
+        assert_eq!(
+            errors(&[("frame.bin", 4, &sha)]),
+            ["frame.bin: size mismatch"]
+        );
+        assert_eq!(
+            errors(&[("frame.bin", 6, &sha)]),
+            ["frame.bin: size or digest mismatch"]
+        );
+        assert_eq!(
+            errors(&[("frame.bin", 5, "bad")]),
+            ["frame.bin: invalid size or SHA-256"]
+        );
+        assert!(errors(&[("gone.bin", 5, &sha)])[0].starts_with("gone.bin: "));
+        // Windows file names ignore case, so two spellings are one file.
+        #[cfg(windows)]
+        assert_eq!(
+            errors(&[("FRAME.bin", 5, &sha), ("frame.bin", 5, &sha)]),
+            ["frame.bin: duplicate resolved fixture path"]
+        );
+        let _ = fs::remove_dir(&away);
+
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let sole = words("--verify-fixture-manifest m.json");
+        assert_eq!(sole_manifest_argument(&sole), Ok(Path::new("m.json")));
+        for bad in [
+            "--verify-fixture-manifest",
+            "--verify-fixture-manifest m.json other.json",
+            "m.json --verify-fixture-manifest",
+        ] {
+            assert!(sole_manifest_argument(&words(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_checked_in_observer_pack_verifies() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/fixtures/diego_observer/v1/manifest.json");
+        let report = verify_fixture_manifest(&manifest).expect("report");
+        assert!(report.passed, "{:?}", report.errors);
+        assert_eq!((report.checked, report.expected), (23, 23));
     }
 }
