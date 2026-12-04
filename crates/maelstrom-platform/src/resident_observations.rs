@@ -116,7 +116,9 @@ impl Store {
         Ok(json!({"ok":true,"id":id,"completed_seq":done}))
     }
     pub fn publish(&mut self, mut body: Value) -> Result<(), String> {
-        omit_unobserved_resources(&mut body)?;
+        if let Some(resources) = body.get_mut("resources") {
+            crate::data_server::omit_unobserved_resource_fields(resources)?;
+        }
         let c = &body["context"];
         let i = &c["observation_identity"];
         let has_context_id = !i.is_null();
@@ -184,23 +186,6 @@ impl Store {
         }
         Ok(())
     }
-}
-/// A resources change republishes the whole domain, boot defaults included (audit E-017a), and
-/// nothing records which fields a provider set. Fields still at their default are omitted, and the
-/// legacy vital ratios always are: `observed_vitals` is the only measured reading.
-fn omit_unobserved_resources(body: &mut Value) -> Result<(), String> {
-    let Some(resources) = body.get_mut("resources").and_then(Value::as_object_mut) else {
-        return Ok(());
-    };
-    let defaults =
-        serde_json::to_value(maelstrom_core::data_service::ResourcesDomainState::default())
-            .map_err(|e| e.to_string())?;
-    resources.retain(|key, value| match key.as_str() {
-        "revision" | "observed_vitals" | "observation_identity" => true,
-        "health_ratio" | "mana_ratio" => false,
-        _ => defaults.get(key) != Some(&*value),
-    });
-    Ok(())
 }
 fn save_mark(tx: &rusqlite::Transaction<'_>, id: &Value) -> Result<(), String> {
     let stamp = id["captured_ms"]

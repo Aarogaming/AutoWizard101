@@ -768,21 +768,22 @@ fn read_bounded_loopback_line(stream: &std::net::TcpStream) -> String {
     line
 }
 
-/// Strips unobserved boot-default fields and legacy `health_ratio`/`mana_ratio` from a serialized
-/// `ResourcesDomainState` JSON value (matching `E-020` / `E-017a` so boot defaults are never
-/// presented as live observations over loopback broadcast).
-fn sanitize_broadcast_resources(val: &mut serde_json::Value) {
+/// A resources change republishes the whole domain, boot defaults included (audit E-017a), and
+/// nothing records which fields a provider set. For the read-only endpoints, fields still at their
+/// default are omitted, and the legacy vital ratios always are: `observed_vitals` is the measured
+/// reading.
+pub(crate) fn omit_unobserved_resource_fields(val: &mut serde_json::Value) -> Result<(), String> {
     let Some(obj) = val.as_object_mut() else {
-        return;
+        return Ok(());
     };
-    let Ok(defaults) = serde_json::to_value(ResourcesDomainState::default()) else {
-        return;
-    };
+    let defaults =
+        serde_json::to_value(ResourcesDomainState::default()).map_err(|e| e.to_string())?;
     obj.retain(|key, value| match key.as_str() {
         "revision" | "observed_vitals" | "observation_identity" => true,
         "health_ratio" | "mana_ratio" => false,
         _ => defaults.get(key) != Some(&*value),
     });
+    Ok(())
 }
 
 #[derive(Default)]
@@ -826,21 +827,26 @@ impl BroadcastTopicMirror {
             if !domain_val.is_object() {
                 continue;
             }
-            if *name == "context" && domain_val["observation_identity"].is_null() {
-                continue;
-            }
             let Some(rev) = domain_val["revision"].as_u64() else {
                 continue;
             };
             let current_rev = self.live_domains[idx]
                 .as_ref()
                 .map_or(self.baseline_revisions[idx], |(r, _)| *r);
-            if rev > current_rev {
-                if *name == "resources" {
-                    sanitize_broadcast_resources(&mut domain_val);
-                }
-                self.live_domains[idx] = Some((rev, domain_val));
+            if rev <= current_rev {
+                continue;
             }
+            // A context without an identity (a replayed recording, or a cleared one) is not an
+            // observation, and it withdraws the live one it replaced.
+            if *name == "context" && domain_val["observation_identity"].is_null() {
+                self.live_domains[idx] = None;
+                self.baseline_revisions[idx] = rev;
+                continue;
+            }
+            if *name == "resources" && omit_unobserved_resource_fields(&mut domain_val).is_err() {
+                continue;
+            }
+            self.live_domains[idx] = Some((rev, domain_val));
         }
     }
 
@@ -1441,6 +1447,33 @@ mod adapter_snapshot_tests {
             .expect("knowledge payload");
         assert_eq!(delivered.game_id, "dodge");
         assert!(delivered.world_topology_json.is_none());
+    }
+
+    #[test]
+    fn a_context_without_identity_withdraws_the_broadcast_observation() {
+        let context =
+            |revision: u64, identity: Option<ObservationIdentity>| CategorizedDataSnapshot {
+                context: Some(maelstrom_core::data_service::ContextDomainState {
+                    revision,
+                    observation_identity: identity,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+        let live = ObservationIdentity {
+            observation_id: "obs-1".into(),
+            game_id: "w101".into(),
+            provider_id: "hud".into(),
+            provider_present: true,
+            target_pid: Some(10),
+            target_hwnd: Some(20),
+            captured_ms: 5_000,
+        };
+        let mut mirror = BroadcastTopicMirror::default();
+        mirror.apply(context(1, Some(live)));
+        assert!(mirror.render_domains(DataTopicMask::ALL).contains("obs-1"));
+        mirror.apply(context(2, None));
+        assert!(!mirror.render_domains(DataTopicMask::ALL).contains("obs-1"));
     }
 
     #[test]

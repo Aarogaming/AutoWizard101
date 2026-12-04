@@ -340,3 +340,13 @@ the next operation number from directories. After a crash in between, the next r
 operation ID, and the first request would then read that journal as its own success. Fixed: the operation
 directory is created before the binding. Covered by an offline test; platform tests passed (212 library).
 
+## E-023 — The loopback broadcast kept a live context after it was cleared
+
+Gemini's `aedd9ab2` wires E-017b: an opt-in `--broadcast-port`, refused for non-loopback addresses, with
+resource boot defaults withheld. Those read as claimed. But a newer context without an observation identity
+(replayed or cleared) was skipped, so consumers kept receiving the earlier live observation. Fixed: the
+mirror withdraws it. The two copies of the resource-default filter are now one. Platform tests and the
+GlassBox check passed; offline only.
+
+Limit: the resident observations topic store may still hold an old context after it is cleared. A slow
+broadcast client can delay the worker by the per-read 500 ms timeout.
