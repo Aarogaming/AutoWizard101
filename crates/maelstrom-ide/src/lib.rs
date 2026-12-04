@@ -1677,6 +1677,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_retry_of_an_unconfirmed_step_keeps_its_key() {
+        let refuse = |_: &str| Ok(r#"{"ok":false,"error":"host-paused-or-stopped"}"#.to_string());
+        let mut shell = studio_shell::StudioShellState::default();
+        shell
+            .step_with_stable_key(1, |_| Err("lost".into()))
+            .expect("unconfirmed");
+        let key = shell.pending_step_request_id.clone().expect("key");
+        shell.step_with_stable_key(1, refuse).expect("refused");
+        assert_eq!(shell.pending_step_request_id, Some(key));
+        assert!(shell.pending_step_reconciliation_hold.is_some());
+
+        // A first send that is refused outright leaves nothing to reconcile.
+        shell.acknowledge_step_reconciliation().expect("acknowledge");
+        shell.step_with_stable_key(1, refuse).expect("refused");
+        assert!(shell.pending_step_request_id.is_none());
+        assert!(shell.pending_step_reconciliation_hold.is_none());
+    }
+
+    #[test]
     fn studio_persists_pending_step_key_across_restart_and_enforces_reconciliation_acknowledgement()
     {
         use maelstrom_platform::deck_pipe_server::{KeyedStepOutcome, RustJobDeckHost};

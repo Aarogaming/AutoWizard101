@@ -652,10 +652,16 @@ impl StudioShellState {
             }
             fresh
         };
+        let mut send = send;
+        let mut lost_reply = false;
         let outcome = maelstrom_platform::deck_pipe_server::execute_keyed_step_with_retry(
             &key,
             max_attempts,
-            send,
+            |payload| {
+                let reply = send(payload);
+                lost_reply |= reply.is_err();
+                reply
+            },
         )?;
         match &outcome {
             maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Completed {
@@ -670,6 +676,16 @@ impl StudioShellState {
                 self.last_pipe_response = Some(format!(
                     "step completed: op={operation_id} replayed={replayed} key={key}"
                 ));
+            }
+            // A refusal of a retry (the host is paused, say) says nothing about whether the
+            // earlier send ran, so the key is kept until the operator resolves it.
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Rejected { error, .. }
+                if !allocated_fresh || lost_reply =>
+            {
+                let hold = format!("key={key} earlier send unconfirmed, retry refused: {error}");
+                self.pending_step_reconciliation_hold = Some(hold.clone());
+                self.persist_pending_step_journal()?;
+                self.last_pipe_response = Some(format!("reconciliation-required: {hold}"));
             }
             maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Rejected { error, .. } => {
                 self.pending_step_request_id = None;

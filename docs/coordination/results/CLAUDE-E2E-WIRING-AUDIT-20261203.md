@@ -373,3 +373,16 @@ reply did not), and a cleared resident context did not withdraw the projection. 
 a wall clock and the host withholds observations older than 2 s or stamped in the future; a context without
 an identity projects nothing. Platform and bridge tests and GlassBox passed; offline only.
 
+## E-026 — A refused retry discarded an unconfirmed Studio step key
+
+Gemini's `e801c27f` saves the pending step key before sending, reloads it after a restart and adds step and
+acknowledge controls. Those read as claimed where a journal is bound. But any refusal cleared the key, so a
+lost reply followed by a retry refused for an unrelated reason (a paused host) dropped it, and the next step
+could repeat the effect. Fixed: such a refusal keeps the key under a reconciliation hold. 42 IDE library
+tests plus 3 more and GlassBox passed; offline only.
+
+Gemini's `0396b32a` (Codex `MIXED-TARGET-CONTEXT`) read as claimed; no change.
+
+Limit: the key is saved only once a data folder is set. The preview app starts without one, and the shell
+pane's own step button never binds it.
+
