@@ -2130,7 +2130,7 @@ fn load_dodge_run(
     let (true, Some(actions)) = (count_ok, actions) else {
         return Err(String::from("Invalid test action count"));
     };
-    let run_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let run_dir = parent_dir(path);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for action in actions {
         let outcome = action
@@ -2219,6 +2219,151 @@ pub fn compare_dodge_runs(first_path: &Path, second_path: &Path) -> Result<Value
         "second": summary(&second, &second_hash, &second_counts),
         "note": "Movement observations do not prove survival, causation, or that one pack plays better. Runs may differ in game state and random events.",
     })))
+}
+
+/// Default pack library for `--pack-authoring-flow new` (`pack_authoring_flow.py --library` default).
+pub const DEFAULT_AUTHORING_LIBRARY: &str = ".local/game-packs";
+
+/// The eight authoring steps `(step, what, surface)` printed by `guide`
+/// (`tools/pack_authoring_flow.py::FLOW_STEPS`). Live steps (2, 3, 8) need the owner's scope.
+pub const FLOW_STEPS: [(&str, &str, &str); 8] = [
+    (
+        "1. Game library",
+        "list/open packs",
+        "Maelstrom.exe -> Game Pack Workshop, or tools/create_game_pack.py",
+    ),
+    (
+        "2. Attach/observe",
+        "verify target identity (live, owner scope)",
+        "native W101Adapter.Attach / Wizwalker observe",
+    ),
+    (
+        "3. Record",
+        "bounded session capture (live, owner scope)",
+        "native recording; saved session.json + events.jsonl",
+    ),
+    (
+        "4. Review/label",
+        "teach states from saved evidence",
+        "Workshop review, tools/replay_session.py",
+    ),
+    (
+        "5. Draft pack",
+        "author actions/skills as data",
+        "Workshop rule editor, tools/create_game_pack.py",
+    ),
+    (
+        "6. Test on a separate session",
+        "offline acceptance gates G1-G3",
+        "tools/pack_authoring_flow.py check <pack_dir>",
+    ),
+    (
+        "7. Inspect results",
+        "replay evidence + gate report",
+        "Workshop report view, tools/evaluate_game_pack.py",
+    ),
+    (
+        "8. Live qualification",
+        "gate G4 (live, owner scope)",
+        "coordinator-gated bounded run; never automatic",
+    ),
+];
+
+/// Formats the authoring flow map (`print_guide` parity). Performs no I/O.
+pub fn format_authoring_guide() -> String {
+    let mut out = String::from(
+        "Maelstrom authoring flow (data-only packs; live steps need the owner's bounded scope):\n",
+    );
+    for (step, what, surface) in FLOW_STEPS {
+        out.push_str(&format!("  {step:<32} {what:<48} {surface}\n"));
+    }
+    out.push_str("Next after a passing offline check: package the draft (PACKAGING.md) or request a live G4 run.\n");
+    out
+}
+
+/// Footer printed after `check`; never implies a live step (`cmd_check` parity).
+pub fn authoring_check_footer(passed: bool) -> &'static str {
+    if passed {
+        "Offline gates passed. Next: inspect the replay evidence, then request a live G4\nqualification run (owner scope) or package the draft per PACKAGING.md.\n"
+    } else {
+        "Offline gates failed. Fix the FAIL stages above (pack schema, expected proposals\nor session evidence) and re-run this check; no live step is implied.\n"
+    }
+}
+
+/// Parsed `maelstrom-runner --pack-authoring-flow ...` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackAuthoringFlowCommand {
+    /// Create a draft pack (`new <pack_id> <title> <game_id> [--library DIR]`).
+    New {
+        /// Lowercase pack ID.
+        pack_id: String,
+        /// Pack title.
+        title: String,
+        /// Lowercase game ID.
+        game_id: String,
+        /// Target library root.
+        library: PathBuf,
+    },
+    /// Run offline gates (`check <pack_dir> [--expect expected.json]`).
+    Check {
+        /// Pack directory.
+        pack_dir: PathBuf,
+        /// Optional expected proposals JSON.
+        expect: Option<PathBuf>,
+    },
+    /// Print the flow map (`guide`).
+    Guide,
+}
+
+/// Strictly parses `--pack-authoring-flow <new|check|guide> ...` by delegating to
+/// [`parse_game_pack_args`], so unknown, duplicate and valueless flags and extra arguments are refused.
+pub fn parse_pack_authoring_flow_args(args: &[String]) -> Result<PackAuthoringFlowCommand, String> {
+    if args.first().map(String::as_str) != Some("--pack-authoring-flow") {
+        return Err(String::from(
+            "--pack-authoring-flow must be the first argument",
+        ));
+    }
+    let rest = &args[2.min(args.len())..];
+    match args.get(1).map(String::as_str) {
+        Some("guide") => {
+            if rest.is_empty() {
+                Ok(PackAuthoringFlowCommand::Guide)
+            } else {
+                Err(String::from(
+                    "--pack-authoring-flow guide takes no arguments",
+                ))
+            }
+        }
+        Some(sub @ ("new" | "check")) => {
+            let mapped = if sub == "new" {
+                "create"
+            } else {
+                "check-gates"
+            };
+            let mut delegated = vec![String::from("--game-pack"), String::from(mapped)];
+            delegated.extend(rest.iter().cloned());
+            match parse_game_pack_args(&delegated)? {
+                GamePackCliCommand::CheckGates { pack_dir, expect } => {
+                    Ok(PackAuthoringFlowCommand::Check { pack_dir, expect })
+                }
+                GamePackCliCommand::Create {
+                    pack_id,
+                    title,
+                    game_id,
+                    library,
+                } => Ok(PackAuthoringFlowCommand::New {
+                    pack_id,
+                    title,
+                    game_id,
+                    library,
+                }),
+                _ => Err(String::from("unreachable authoring subcommand")),
+            }
+        }
+        _ => Err(String::from(
+            "--pack-authoring-flow requires: new | check | guide",
+        )),
+    }
 }
 
 pub(crate) fn resolve_path_for_collision(path: &Path) -> Result<PathBuf, String> {
@@ -2377,6 +2522,50 @@ mod tests {
     }
 
     #[test]
+    fn native_runs_must_match_the_saved_engine_response() {
+        let tmp = temp_dir("cmp_native");
+        fs::create_dir_all(tmp.join("channel")).unwrap();
+        // Writes one response and a one-action report that claims `outcome` for it.
+        let run = |moved_to: f64, visible: bool, outcome: &str, score: i64| {
+            let response = serde_json::json!({
+                "kind": "action-result", "id": "r1", "action": "move-right",
+                "visible": visible, "before": [10, 10], "player": [moved_to, 10], "score": 3
+            });
+            let raw = serde_json::to_vec(&response).unwrap();
+            fs::write(tmp.join("channel/response-0001.json"), &raw).unwrap();
+            let report = serde_json::json!({
+                "schema_version": 1, "mode": "godot-native-test", "run_id": "n",
+                "pack": {"Id": "p", "Version": "1", "Sha256": "ab"},
+                "action_count": 1,
+                "actions": [{"outcome": outcome, "input_status": "acknowledged",
+                    "evidence": "channel/response-0001.json", "evidence_sha256": sha256_hex(&raw),
+                    "request_id": "r1", "action": "move-right", "visible": visible, "score": score}]
+            });
+            let path = tmp.join("run.json");
+            fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+            compare_dodge_runs(&path, &path)
+        };
+        for (moved_to, visible, outcome) in [
+            (14.0, true, "movement-observed"),
+            (13.9, true, "movement-not-observed"),
+            (40.0, false, "unknown"),
+        ] {
+            let report = run(moved_to, visible, outcome, 3).unwrap();
+            assert_eq!(report["first"]["outcomes"][outcome], 1);
+        }
+        for claimed in [
+            run(13.9, true, "movement-observed", 3),
+            run(40.0, false, "movement-observed", 3),
+            run(14.0, true, "movement-observed", 4),
+        ] {
+            assert!(claimed
+                .unwrap_err()
+                .contains("does not match engine evidence"));
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn compare_dodge_runs_accepts_matching_runs_and_fails_closed() {
         let tmp = temp_dir("cmp_runs");
         let a = dodge_report(&tmp, "a.json", "p", "");
@@ -2412,6 +2601,63 @@ mod tests {
                 .is_err()
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn pack_authoring_flow_guide_footers_and_strict_args() {
+        let guide = format_authoring_guide();
+        assert_eq!(guide.lines().count(), 10);
+        assert!(guide.contains("8. Live qualification"));
+        assert!(guide.contains("never automatic"));
+        assert!(authoring_check_footer(true).contains("Offline gates passed"));
+        assert!(authoring_check_footer(false).contains("no live step is implied"));
+
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_pack_authoring_flow_args(&s(&["--pack-authoring-flow", "guide"])).unwrap(),
+            PackAuthoringFlowCommand::Guide
+        );
+        assert!(
+            parse_pack_authoring_flow_args(&s(&["--pack-authoring-flow", "guide", "x"])).is_err()
+        );
+        assert!(parse_pack_authoring_flow_args(&s(&["--pack-authoring-flow"])).is_err());
+        assert!(parse_pack_authoring_flow_args(&s(&["--pack-authoring-flow", "bogus"])).is_err());
+        assert!(
+            parse_pack_authoring_flow_args(&s(&["x", "--pack-authoring-flow", "guide"])).is_err()
+        );
+        let new =
+            parse_pack_authoring_flow_args(&s(&["--pack-authoring-flow", "new", "p", "T", "g"]))
+                .unwrap();
+        assert_eq!(
+            new,
+            PackAuthoringFlowCommand::New {
+                pack_id: "p".into(),
+                title: "T".into(),
+                game_id: "g".into(),
+                library: PathBuf::from(DEFAULT_AUTHORING_LIBRARY),
+            }
+        );
+        assert!(parse_pack_authoring_flow_args(&s(&[
+            "--pack-authoring-flow",
+            "check",
+            "d",
+            "--bogus"
+        ]))
+        .is_err());
+        assert!(matches!(
+            parse_pack_authoring_flow_args(&s(&[
+                "--pack-authoring-flow",
+                "check",
+                "d",
+                "--expect",
+                "e.json"
+            ]))
+            .unwrap(),
+            PackAuthoringFlowCommand::Check {
+                expect: Some(_),
+                ..
+            }
+        ));
     }
 
     #[test]
