@@ -11,11 +11,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
-use crate::text_checks::tracked_files;
+use crate::text_checks::{isolated, tracked_files};
 
 const RESULTS: &str = "docs/coordination/results";
 const CLAIMS: &str = "docs/coordination/claims.json";
@@ -256,9 +255,8 @@ fn has_evidence_marker(note: &str) -> bool {
 
 /// Paths git reports as modified or untracked.
 fn dirty_paths(root: &Path) -> Result<BTreeSet<String>, String> {
-    let done = Command::new("git")
+    let done = isolated("git", root)
         .args(["status", "--porcelain", "-z"])
-        .current_dir(root)
         .output()
         .map_err(|e| format!("run git status: {e}"))?;
     if !done.status.success() {

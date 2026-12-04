@@ -21,10 +21,13 @@
 //!   layout.
 //! - `cargo xtask check`: Runs all nine checks, the board and claim gates as strictly as the local
 //!   gate does, except that uncommitted owned paths are listed instead of failed.
+//! - `cargo xtask gate [options]`: The local commit gate, see [`gate`]. The git hooks do not call it
+//!   yet.
 
 mod board_checks;
 mod claim_checks;
 mod doc_ratchet;
+mod gate;
 mod glassbox;
 mod text_checks;
 
@@ -442,8 +445,14 @@ fn main() {
             .and_then(|(root, [quiet])| run_encoding(&root, quiet)),
         "verify-response" => options(&root, &args[2..], ["--strict"])
             .and_then(|(root, [strict])| run_response(&root, strict)),
+        // ALLOWED_AMBIENT: the system temporary folder is chosen here, at the entry point.
+        "gate" => match gate::run(&root, &std::env::temp_dir(), &args[2..]) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(String::from("gate failed")),
+            Err(why) => Err(why),
+        },
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
         )),
     });
     if let Err(err) = res {

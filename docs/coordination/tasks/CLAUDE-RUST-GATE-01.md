@@ -35,13 +35,27 @@ stricter, list the difference here.
 | Response format | `cargo xtask verify-response [--strict]` | still called by `tools/local_gate.py` and CI |
 | Claim evidence | `cargo xtask verify-claims [--strict]` | still called by `tools/local_gate.py` and CI |
 | Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` (replaces the partial xtask check) | still called by `tools/local_gate.py` and CI |
-| Local gate | not ported | in use |
+| Local gate | `cargo xtask gate` (same options) | still what the hooks run |
 
-These four keep their Python callers until the local gate itself is Rust: building `xtask` inside
-the gate's throwaway checkout would add a compile to commits that touch only documents.
-`cargo xtask check` already runs the Rust versions.
+Callers have not moved. `cargo xtask check` and `cargo xtask gate` run the Rust checks; the git
+hooks and CI still run the Python ones.
 
-Stricter than Python:
+Before the hooks can call the Rust gate: `cargo xtask` builds from the shared working tree, and
+`xtask` depends on `maelstrom-core`, so another agent's half-finished edit there would block every
+commit. The hook needs the gate built from a clean checkout, or a gate crate without that
+dependency. The `commit-msg` stamp has the same constraint.
+
+Gate differences from Python:
+
+- The board, claim, response and encoding checks run inside the gate against the checkout, so a
+  document-only commit compiles nothing once `xtask` is built.
+- `--only` that leaves no check to run fails (Python passed it and wrote an empty pass marker).
+- `--only` keeps the standard check order.
+- Changed paths are read with `-z`; path dependencies declared for one target count.
+- `RUSTUP_TOOLCHAIN`, which `cargo xtask` exports, is dropped from build steps so the checkout's
+  `rust-toolchain.toml` decides.
+
+Checks stricter than Python:
 
 - Encoding: reads `git ls-files -z` (Python skipped quoted non-ASCII paths), refuses an empty or
   failed file list instead of walking the directory, and reports a file it cannot read.

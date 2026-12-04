@@ -60,11 +60,28 @@ pub struct EncodingReport {
     pub inspected: usize,
 }
 
+/// A command run in `cwd` without any inherited `GIT_*` variable. A git hook exports its own index
+/// and work tree, which would otherwise redirect a command aimed at another checkout.
+pub fn isolated(program: &str, cwd: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.current_dir(cwd);
+    // ALLOWED_AMBIENT: only to take those variables away from the child.
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 /// Tracked paths of the repository at `root`.
 pub fn tracked_files(root: &Path) -> Result<Vec<String>, String> {
-    let done = Command::new("git")
+    let done = isolated("git", root)
         .args(["ls-files", "-z"])
-        .current_dir(root)
         .output()
         .map_err(|e| format!("run git ls-files: {e}"))?;
     if !done.status.success() {
