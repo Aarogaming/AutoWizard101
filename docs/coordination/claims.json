@@ -8401,7 +8401,8 @@
       "task_id": "CORE-HIGH-ROI-AUDIT-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "Audit committed at d5b8fe48 with gate passed (board, claims, response, encoding). cargo xtask verify-board exit 0; cargo xtask verify-response --strict 2 marked/0 warnings; cargo xtask gate --audit 0 unstamped commits; 16 backticked cited paths verified to exist. No build, dependency, live, capture, input, install or game action. Ranked result: docs/coordination/results/MAELSTROM-HIGH-PRIORITY-ROI-AUDIT-01.md.",
       "owned_paths": [
         "docs/coordination/results/MAELSTROM-HIGH-PRIORITY-ROI-AUDIT-01.md"
       ],
