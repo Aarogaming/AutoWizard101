@@ -2003,8 +2003,12 @@ impl MaelstromMcpServer {
                         .to_string();
                 }
             };
+            // The refill search takes no limit, so a longer slide than the caller allows is withheld.
             let refill_move = if allow_wrapping {
-                board.find_refill_move(None)
+                board.find_refill_move(None).filter(|m| {
+                    args.max_displacement
+                        .is_none_or(|limit| m.displacement.unsigned_abs() as usize <= limit)
+                })
             } else {
                 None
             };
@@ -2970,39 +2974,37 @@ mod tests {
             });
             assert!(combat_res.contains("\"ok\":true"));
 
-            let potion_res: serde_json::Value = serde_json::from_str(
-                &server.solve_potion_motion_grid_sync(&SolvePotionMotionGridArgs {
-                    board: vec![
-                        vec!["red".into(), "blue".into(), "green".into(), "red".into()],
-                        vec![
-                            "purple".into(),
-                            "red".into(),
-                            "yellow".into(),
-                            "blue".into(),
-                        ],
-                        vec![
-                            "green".into(),
-                            "blue".into(),
-                            "yellow".into(),
-                            "purple".into(),
-                        ],
-                        vec![
-                            "yellow".into(),
-                            "green".into(),
-                            "purple".into(),
-                            "blue".into(),
-                        ],
-                    ],
-                    allow_wrapping: Some(true),
-                    limit: Some(5),
-                    max_displacement: None,
-                }),
-            )
-            .unwrap();
+            let potion = |max_displacement: Option<usize>| -> serde_json::Value {
+                let board = [
+                    "red blue green red",
+                    "purple red yellow blue",
+                    "green blue yellow purple",
+                    "yellow green purple blue",
+                ]
+                .map(|row| row.split(' ').map(String::from).collect::<Vec<_>>());
+                serde_json::from_str(&server.solve_potion_motion_grid_sync(
+                    &SolvePotionMotionGridArgs {
+                        board: board.to_vec(),
+                        allow_wrapping: Some(true),
+                        limit: Some(5),
+                        max_displacement,
+                    },
+                ))
+                .unwrap()
+            };
+            let potion_res = potion(None);
             assert_eq!(potion_res["ok"], true, "{potion_res}");
             assert_eq!(potion_res["allow_wrapping"], true);
             assert!(potion_res["total_candidates"].as_u64().unwrap() > 0);
             assert!(potion_res["best_move"].is_object());
+            assert!(potion_res["refill_move"].is_object());
+            // No slide fits a limit of zero, the refill suggestion included.
+            let held = potion(Some(0));
+            assert_eq!(held["ok"], true, "{held}");
+            assert!(
+                held["best_move"].is_null() && held["refill_move"].is_null(),
+                "{held}"
+            );
 
             let ragged_potion: serde_json::Value = serde_json::from_str(
                 &server.solve_potion_motion_grid_sync(&SolvePotionMotionGridArgs {
