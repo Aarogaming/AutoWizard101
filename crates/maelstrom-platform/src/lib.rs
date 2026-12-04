@@ -36,6 +36,7 @@ pub mod keybind_import;
 pub mod knowledge_db;
 pub mod leaf_executor;
 pub mod ll_input_hooks;
+pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]
 pub mod macro_cli;
 pub mod mcp_host;

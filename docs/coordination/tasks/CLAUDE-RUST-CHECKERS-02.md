@@ -21,6 +21,9 @@ another agent has uncommitted changes in.
 - `crates/xtask/src/integration_map_checks.rs`
 - `tools/check_w101_integration_map.py`, `tools/tests/test_w101_integration_map.py`
 - `docs/W101_CAPABILITY_INTEGRATION_MAP.md` (the instruction naming the checker only)
+- `crates/maelstrom-platform/src/loop_timing.rs`, and its registration in `lib.rs` and
+  `runner_main.rs`
+- `tools/loop_timing_report.py`, `tools/tests/test_loop_timing_report.py`
 - `crates/maelstrom-platform/src/fixture_integrity.rs`,
   `crates/maelstrom-platform/src/desktop_package_audit.rs` (comments and tests only)
 - `docs/INDEX.md`, `docs/REPOSITORY_REUSE_REVIEW.md`
@@ -41,3 +44,4 @@ failures, then delete the Python entry point and record it in `retired_paths.txt
 | Fixture integrity | `maelstrom-runner --verify-fixture-manifest` | repository pack and seven failures: same exit codes and verdicts | JSON key order; wording of file and parse errors |
 | Desktop package audit | `maelstrom-runner --check-desktop-package` | repository script and four broken ones: same exit codes and report apart from the script path | root comes from `--root` or the working folder |
 | W101 integration map | `cargo xtask verify-integration-map`, in `cargo xtask check` | a mirror of the referenced files, unchanged and with 29 injected defects: identical output and exit codes | no `--plan` argument; Rust also refuses duplicate keys, files over 1 MiB and a `schema_version` of `true` or `1.0` |
+| Loop timing report | `maelstrom-runner --loop-timing` | six synthetic play reports, an empty folder and the default folder: identical table output | JSON stage keys are sorted; a missing named folder is an error; reports over 32 MiB are skipped; a missing percentile shows `-`. No saved report on this PC carried timing yet |

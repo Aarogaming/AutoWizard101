@@ -82,6 +82,9 @@ OPTIONS:
                                Read-only audit of scripts/build_desktop.ps1 tools/$name list (exit 0=pass, 1=gaps, 2=error).
     --game-pack <create|replay|evaluate|compare|compare-runs|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
+    --loop-timing [DIR] [--limit N] [--json]
+                               Offline: per-stage latency from saved play reports, newest first
+                               (default DIR: %LOCALAPPDATA%/Maelstrom/operations).
     --pack-authoring-flow <new|check|guide> ...
                                Offline pack authoring flow: create a draft, run G1-G3 gates, or print the flow map (counterpart to pack_authoring_flow.py).
     --macro <compile|inspect> ...
@@ -994,6 +997,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(2);
             }
         }
+    }
+
+    if args.iter().any(|a| a == "--loop-timing") {
+        use maelstrom_platform::loop_timing::{
+            collect_timing, format_timing_table, operations_root, parse_loop_timing_args,
+        };
+        // ALLOWED_AMBIENT: the per-user data folder is chosen here, at the entry point.
+        let default_root =
+            operations_root(env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from));
+        match parse_loop_timing_args(&args, &default_root)
+            .and_then(|cfg| Ok((collect_timing(&cfg)?, cfg.json)))
+        {
+            Ok((rows, true)) => println!("{}", serde_json::to_string_pretty(&rows)?),
+            Ok((rows, false)) => print!("{}", format_timing_table(&rows)),
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
     }
 
     if args.iter().any(|a| a == "--game-pack") {
