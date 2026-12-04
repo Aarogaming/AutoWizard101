@@ -30,8 +30,8 @@ const DEFAULT_WAYPOINT_TOLERANCE: f64 = 45.0;
 /// Maximum heading error tolerance (radians) before emitting an `A` or `D` steering key.
 const STEER_DEADBAND_RAD: f64 = 0.15;
 
-/// Discrete key interaction set recognized by [`MacroCompiler::compile`].
-const INTERACTION_KEYS: &[&str] = &["X", "Space", "M", "N", "R"];
+/// Discrete key interaction set recognized by [`MacroCompiler::compile`] and [`MacroExecutor::tick`].
+pub const INTERACTION_KEYS: &[&str] = &["X", "Space", "M", "N", "R"];
 
 /// Movement key set recognized by [`MacroCompiler::compile`].
 const MOVEMENT_KEYS: &[&str] = &["W", "A", "S", "D"];
@@ -582,6 +582,16 @@ pub enum MacroTickAction {
         /// Optional expected active UI window name.
         ui_window: Option<String>,
     },
+    /// Active node exceeded its configured `timeout_s` budget without completing.
+    #[serde(rename = "TIMED_OUT")]
+    TimedOut {
+        /// Node ID whose timeout elapsed.
+        node_id: String,
+        /// Elapsed milliseconds since the node became active.
+        elapsed_ms: f64,
+        /// Configured timeout budget in seconds.
+        timeout_s: f64,
+    },
     /// Node kind/payload combination is unrecognized or telemetry is non-finite (fail closed).
     #[serde(rename = "UNKNOWN")]
     Unknown {
@@ -596,6 +606,7 @@ pub struct MacroExecutor {
     nodes: Vec<MacroNode>,
     current_index: usize,
     active_path_index: usize,
+    node_started_ms: Option<f64>,
 }
 
 impl MacroExecutor {
@@ -605,7 +616,14 @@ impl MacroExecutor {
             nodes,
             current_index: 0,
             active_path_index: 0,
+            node_started_ms: None,
         }
+    }
+
+    fn advance_node(&mut self) {
+        self.current_index += 1;
+        self.active_path_index = 0;
+        self.node_started_ms = None;
     }
 
     /// Returns `true` when every node in the routine has completed.
@@ -624,6 +642,26 @@ impl MacroExecutor {
             return MacroTickAction::IdleFinished;
         };
 
+        if !telemetry.time_ms.is_finite() || !node.timeout_s.is_finite() || node.timeout_s <= 0.0 {
+            return MacroTickAction::Unknown {
+                node_id: node.node_id,
+            };
+        }
+        let start_ms = *self.node_started_ms.get_or_insert(telemetry.time_ms);
+        if telemetry.time_ms < start_ms {
+            return MacroTickAction::Unknown {
+                node_id: node.node_id,
+            };
+        }
+        let elapsed_ms = telemetry.time_ms - start_ms;
+        if elapsed_ms > node.timeout_s * 1000.0 {
+            return MacroTickAction::TimedOut {
+                node_id: node.node_id,
+                elapsed_ms: round_n(elapsed_ms, 1),
+                timeout_s: node.timeout_s,
+            };
+        }
+
         // 1. Combat Gate Intercept
         if node.kind == "combat_gate" {
             if telemetry.in_combat {
@@ -632,7 +670,7 @@ impl MacroExecutor {
                     node_id: node.node_id,
                 };
             }
-            self.current_index += 1;
+            self.advance_node();
             return MacroTickAction::ResumeMacro;
         }
 
@@ -666,8 +704,7 @@ impl MacroExecutor {
             }
 
             if self.active_path_index >= waypoints.len() {
-                self.active_path_index = 0;
-                self.current_index += 1;
+                self.advance_node();
                 return MacroTickAction::PathComplete;
             }
 
@@ -682,8 +719,7 @@ impl MacroExecutor {
             if dist <= *tolerance {
                 self.active_path_index += 1;
                 if self.active_path_index >= waypoints.len() {
-                    self.active_path_index = 0;
-                    self.current_index += 1;
+                    self.advance_node();
                     return MacroTickAction::PathComplete;
                 }
                 target = waypoints[self.active_path_index];
@@ -715,11 +751,13 @@ impl MacroExecutor {
         }
 
         // 3 and 4. Interact key and click. A damaged payload deserializes as `ClickUi` (every field
-        // optional), so each kind acts only on its own complete payload: never a substitute key,
-        // never a click at (0, 0).
+        // optional), so each kind acts only on its own complete payload and interact keys must belong
+        // to `INTERACTION_KEYS`: never a substitute key, never an unlisted key, never a click at (0, 0).
         match (node.kind.as_str(), node.payload) {
-            ("interact_key", MacroNodePayload::InteractKey { key, .. }) => {
-                self.current_index += 1;
+            ("interact_key", MacroNodePayload::InteractKey { key, .. })
+                if INTERACTION_KEYS.contains(&key.as_str()) =>
+            {
+                self.advance_node();
                 MacroTickAction::SendKey {
                     node_id: node.node_id,
                     key,
@@ -734,7 +772,7 @@ impl MacroExecutor {
                     ui_window,
                 },
             ) => {
-                self.current_index += 1;
+                self.advance_node();
                 MacroTickAction::SendClick {
                     node_id: node.node_id,
                     x,
@@ -992,6 +1030,87 @@ mod tests {
             );
             assert!(!exec.is_finished());
         }
+    }
+
+    #[test]
+    fn timeout_is_enforced_reset_across_nodes_and_unlisted_keys_are_refused() {
+        let nodes = vec![
+            MacroNode {
+                node_id: "nav_1".to_string(),
+                kind: "navigate_path".to_string(),
+                payload: MacroNodePayload::NavigatePath {
+                    waypoints: vec![MacroWaypoint {
+                        x: 500.0,
+                        y: 0.0,
+                        z: 0.0,
+                    }],
+                    tolerance: 10.0,
+                },
+                timeout_s: 2.0,
+            },
+            MacroNode {
+                node_id: "interact_1".to_string(),
+                kind: "interact_key".to_string(),
+                payload: MacroNodePayload::InteractKey {
+                    key: "X".to_string(),
+                    trigger_telemetry: None,
+                },
+                timeout_s: 1.0,
+            },
+        ];
+
+        // Expiry emits TimedOut without advancing.
+        let mut timeout_exec = MacroExecutor::new(nodes.clone());
+        assert!(matches!(
+            timeout_exec.tick(&TelemetrySnapshot::new(1000.0, 0.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::SteerWalk { .. }
+        ));
+        assert_eq!(
+            timeout_exec.tick(&TelemetrySnapshot::new(3500.0, 0.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::TimedOut {
+                node_id: "nav_1".to_string(),
+                elapsed_ms: 2500.0,
+                timeout_s: 2.0,
+            }
+        );
+        assert_eq!(
+            timeout_exec.current_node().map(|n| n.node_id.as_str()),
+            Some("nav_1")
+        );
+
+        // Completing nav_1 resets node_started_ms so interact_1 gets a fresh 1s window.
+        let mut reset_exec = MacroExecutor::new(nodes);
+        assert_eq!(
+            reset_exec.tick(&TelemetrySnapshot::new(1000.0, 500.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::PathComplete
+        );
+        assert_eq!(
+            reset_exec.tick(&TelemetrySnapshot::new(5000.0, 500.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::SendKey {
+                node_id: "interact_1".to_string(),
+                key: "X".to_string(),
+                duration_ms: 100,
+            }
+        );
+
+        // Unlisted interact_key returns Unknown without advancing.
+        let bad_key = MacroNode {
+            node_id: "bad_key".to_string(),
+            kind: "interact_key".to_string(),
+            payload: MacroNodePayload::InteractKey {
+                key: "ALT_F4".to_string(),
+                trigger_telemetry: None,
+            },
+            timeout_s: 5.0,
+        };
+        let mut key_exec = MacroExecutor::new(vec![bad_key]);
+        assert_eq!(
+            key_exec.tick(&TelemetrySnapshot::new(0.0, 0.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::Unknown {
+                node_id: "bad_key".to_string(),
+            }
+        );
+        assert!(!key_exec.is_finished());
     }
 
     #[test]

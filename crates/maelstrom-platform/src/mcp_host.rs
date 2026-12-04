@@ -52,6 +52,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "solve_potion_motion_grid"
+        | "compile_macro_demonstration"
         | "evaluate_combat_turn"
         | "leaf_dry_run"
         | "leaf_execute_sequence_dry_run"
@@ -102,6 +103,19 @@ pub struct PlanGardenCircleArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PlanDailyCircuitArgs {
     pub request_json: String,
+}
+
+/// Arguments for the `compile_macro_demonstration` MCP tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CompileMacroDemonstrationArgs {
+    /// JSON payload containing recorded input events (`{"Events": [...]}` or array).
+    pub inputs_json: String,
+    /// JSON payload containing synchronized telemetry snapshots (`{"snapshots": [...]}` or array).
+    pub telemetry_json: String,
+    /// Optional title for the compiled macro graph.
+    pub title: Option<String>,
+    /// Optional 2D RDP simplification epsilon (world units, default 35.0).
+    pub epsilon: Option<f64>,
 }
 
 /// Arguments for the `solve_potion_motion_grid` MCP tool.
@@ -637,6 +651,16 @@ impl MaelstromMcpServer {
             "wasapi_process_loopback_wired": caps.wasapi_process_loopback_wired,
         })
         .to_string()
+    }
+
+    #[tool(
+        description = "Compile synchronized input and telemetry JSON into a maelstrom.macro-graph.v1 routine"
+    )]
+    async fn compile_macro_demonstration(
+        &self,
+        Parameters(args): Parameters<CompileMacroDemonstrationArgs>,
+    ) -> String {
+        self.compile_macro_demonstration_sync(&args)
     }
 
     #[tool(
@@ -1921,6 +1945,36 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn compile_macro_demonstration_sync(&self, args: &CompileMacroDemonstrationArgs) -> String {
+        if let Err(denied) = self.authorize_tool("compile_macro_demonstration") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            use crate::macro_cli::{compile_macro_from_json_strings, DEFAULT_MACRO_CLI_EPSILON};
+            let title = args.title.as_deref().unwrap_or("compiled-macro");
+            let epsilon = args.epsilon.unwrap_or(DEFAULT_MACRO_CLI_EPSILON);
+            match compile_macro_from_json_strings(
+                &args.inputs_json,
+                &args.telemetry_json,
+                title,
+                epsilon,
+            ) {
+                Ok(graph) => serde_json::json!({
+                    "ok": true,
+                    "graph": graph,
+                })
+                .to_string(),
+                Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+            }
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
     pub fn solve_potion_motion_grid_sync(&self, args: &SolvePotionMotionGridArgs) -> String {
         if let Err(denied) = self.authorize_tool("solve_potion_motion_grid") {
             return denied;
@@ -2842,7 +2896,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 62);
+        assert_eq!(server.tool_router.list_all().len(), 63);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -2974,6 +3028,36 @@ mod tests {
                 max_displacement: None,
             });
             assert!(denied.contains("privilege_denied"));
+
+            let macro_res: serde_json::Value = serde_json::from_str(
+                &server.compile_macro_demonstration_sync(&CompileMacroDemonstrationArgs {
+                    inputs_json: r#"{"Events":[{"TimeMs":10,"Type":"key_down","Control":"W"},{"TimeMs":100,"Type":"key_down","Control":"W"},{"TimeMs":200,"Type":"key_down","Control":"X"}]}"#.into(),
+                    telemetry_json: r#"{"snapshots":[{"TimeMs":10,"X":0,"Y":0,"Z":0,"Yaw":0},{"TimeMs":100,"X":50,"Y":0,"Z":0,"Yaw":0},{"TimeMs":200,"X":50,"Y":0,"Z":0,"Yaw":0,"DialogOpen":true}]}"#.into(),
+                    title: Some("mcp-demo".into()),
+                    epsilon: Some(15.0),
+                }),
+            )
+            .unwrap();
+            assert_eq!(macro_res["ok"], true, "{macro_res}");
+            assert_eq!(macro_res["graph"]["node_count"], 2);
+            let bad_macro: serde_json::Value = serde_json::from_str(
+                &server.compile_macro_demonstration_sync(&CompileMacroDemonstrationArgs {
+                    inputs_json: "[]".into(),
+                    telemetry_json: "[]".into(),
+                    title: None,
+                    epsilon: Some(-5.0),
+                }),
+            )
+            .unwrap();
+            assert_eq!(bad_macro["ok"], false);
+            assert!(obs
+                .compile_macro_demonstration_sync(&CompileMacroDemonstrationArgs {
+                    inputs_json: "[]".into(),
+                    telemetry_json: "[]".into(),
+                    title: None,
+                    epsilon: None,
+                })
+                .contains("privilege_denied"));
         }
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server
@@ -3031,7 +3115,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 62);
+        assert_eq!(catalog.len(), 63);
         assert_eq!(
             catalog
                 .iter()
@@ -3044,7 +3128,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            24
+            25
         );
         assert_eq!(
             catalog

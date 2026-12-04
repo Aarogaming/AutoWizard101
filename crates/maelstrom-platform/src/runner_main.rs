@@ -82,6 +82,8 @@ OPTIONS:
                                Read-only audit of scripts/build_desktop.ps1 tools/$name list (Rust counterpart to tools/check_desktop_package.py; exit 0=pass, 1=gaps, 2=error).
     --game-pack <create|replay|evaluate|compare|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
+    --macro <compile|inspect> ...
+                               Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -1109,6 +1111,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return Ok(());
             }
+        }
+    }
+
+    if args.iter().any(|a| a == "--macro") {
+        #[cfg(feature = "w101-builtin")]
+        {
+            use maelstrom_platform::macro_cli::{
+                parse_macro_cli_args, run_macro_compile, run_macro_inspect, MacroCliCommand,
+            };
+            let result = parse_macro_cli_args(&args).and_then(|cmd| match cmd {
+                MacroCliCommand::Compile {
+                    inputs,
+                    telemetry,
+                    out,
+                    epsilon,
+                } => run_macro_compile(&inputs, &telemetry, &out, epsilon),
+                MacroCliCommand::Inspect { macro_path } => run_macro_inspect(&macro_path),
+            });
+            match result {
+                Ok(output) => {
+                    print!("{output}");
+                    return Ok(());
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            eprintln!("ERROR: --macro requires the w101-builtin feature");
+            std::process::exit(2);
         }
     }
 

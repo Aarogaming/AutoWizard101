@@ -36,6 +36,8 @@ pub mod keybind_import;
 pub mod knowledge_db;
 pub mod leaf_executor;
 pub mod ll_input_hooks;
+#[cfg(feature = "w101-builtin")]
+pub mod macro_cli;
 pub mod mcp_host;
 pub mod mpck_tools;
 pub mod offline_game_pack;
