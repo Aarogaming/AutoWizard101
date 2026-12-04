@@ -5,6 +5,10 @@
 //! so launching against an existing resident host binds `<DIR>/studio-pending-step.toml` on
 //! startup and recovers any unresolved keyed step or reconciliation hold (`P-25`).
 
+//! Open the Operations tab with `MAELSTROM_OPERATIONS_ROOTS` set to a platform-separated
+//! list of checkout paths and `MAELSTROM_OPERATIONS_REPORT` set to a retained Devtools
+//! workspace-cards v1 JSON file. Reading a card requires no host or game attachment.
+
 use std::path::PathBuf;
 
 /// Extracts an optional host data-root path from CLI arguments (excluding argv[0]).
@@ -26,17 +30,35 @@ fn parse_preview_data_root(args: &[String]) -> Option<PathBuf> {
     None
 }
 
+// OS worker creation belongs to the application bootstrap, never the pane library.
+fn start_operations_read(job: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("operations-read".into())
+        .spawn(job)
+        .map(|_| ())
+        .map_err(|_| "Cannot start Operations reader".into())
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let data_root = parse_preview_data_root(&args);
+    let operations_roots = std::env::var_os("MAELSTROM_OPERATIONS_ROOTS")
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_default();
+    let operations_report = std::env::var_os("MAELSTROM_OPERATIONS_REPORT").map(PathBuf::from);
+    let mut options = eframe::NativeOptions::default();
+    if let Some(icon) = maelstrom_ide::application_icon() {
+        options.viewport = options.viewport.with_icon(icon);
+    }
     eframe::run_native(
         "Maelstrom · Rust preview (read-only host observer)",
-        eframe::NativeOptions::default(),
+        options,
         Box::new(move |_| {
-            let app = match data_root.as_deref() {
+            let mut app = match data_root.as_deref() {
                 Some(root) => maelstrom_ide::MaelstromIdeApp::with_data_root(root),
                 None => maelstrom_ide::MaelstromIdeApp::new(),
             };
+            app.configure_operations(operations_roots, operations_report, start_operations_read);
             Ok(Box::new(app))
         }),
     )

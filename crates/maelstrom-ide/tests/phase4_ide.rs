@@ -14,33 +14,34 @@ fn test_phase4_ide_initialization() {
 #[test]
 fn test_phase4_ide_app_structure() {
     let app = MaelstromIdeApp::new();
-    let leaf_count = app
-        .tree
-        .tiles
-        .iter()
-        .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(_)))
-        .count();
-    assert_eq!(leaf_count, 6);
-
-    let panes = [
+    let expected = [
         IdePane::GameSwitcher,
+        IdePane::StudioWorkbench,
+        IdePane::Operations,
         IdePane::DuelCircle,
         IdePane::SpellbookLibrary,
         IdePane::EnchantmentInspector,
         IdePane::ArbiterTelemetry,
-        IdePane::StudioWorkbench,
     ];
-    for pane in &panes {
-        let mut found = false;
-        for (_, tile) in app.tree.tiles.iter() {
-            if let egui_tiles::Tile::Pane(p) = tile {
-                if p == pane {
-                    found = true;
-                    break;
-                }
+    let actual: Vec<_> = app
+        .tree
+        .tiles
+        .iter()
+        .filter_map(|(_, tile)| {
+            if let egui_tiles::Tile::Pane(pane) = tile {
+                Some(pane)
+            } else {
+                None
             }
-        }
-        assert!(found, "pane {:?} missing", pane);
+        })
+        .collect();
+    assert_eq!(actual.len(), expected.len());
+    for pane in &expected {
+        assert_eq!(
+            actual.iter().filter(|actual| **actual == pane).count(),
+            1,
+            "pane {pane:?} must appear exactly once"
+        );
     }
 }
 

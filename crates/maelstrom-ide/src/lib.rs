@@ -11,7 +11,10 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 mod native_poll;
+mod operations;
 use native_poll::NativePoll;
+/// Bootstrap executor for the offline Operations pane.
+pub use operations::Execute as OperationsExecutor;
 
 pub mod combat_queue_sequencer;
 pub mod duel_circle_painter;
@@ -54,6 +57,7 @@ impl Default for IdeWorkspaceConfig {
 pub enum IdePane {
     GameSwitcher,
     StudioWorkbench,
+    Operations,
     DuelCircle,
     SpellbookLibrary,
     EnchantmentInspector,
@@ -63,6 +67,7 @@ pub enum IdePane {
 impl std::fmt::Display for IdePane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
+            IdePane::Operations => "Operations",
             IdePane::GameSwitcher => "Activity Bar & Client Switcher",
             IdePane::StudioWorkbench => "Maelstrom Studio (4-Zone)",
             IdePane::DuelCircle => "Duel Circle (Execution Queue)",
@@ -111,6 +116,7 @@ impl SpiralTheme {
 
 /// In-memory state of the Spellbook IDE.
 pub struct IdeState {
+    operations: operations::View,
     pub active_deck: Deck,
     pub card_library: Vec<MacroCard>,
     pub selected_card_id: Option<Uuid>,
@@ -224,6 +230,7 @@ impl Default for IdeState {
             ],
             native_host_state: NativeHostState::default(),
             last_poll_time: None,
+            operations: operations::View::default(),
             native_data_root: String::new(),
             telemetry_visible: false,
             is_polling: false,
@@ -546,6 +553,7 @@ pub struct IdeBehavior<'a> {
 impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
     fn pane_ui(&mut self, ui: &mut egui::Ui, _tile_id: TileId, pane: &mut IdePane) -> UiResponse {
         match pane {
+            IdePane::Operations => self.state.operations.render(ui),
             IdePane::GameSwitcher => {
                 ui.heading("Activity & Client Workspace");
                 ui.label(format!(
@@ -1209,12 +1217,28 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
     }
 }
 
+/// Decodes the 128 px PNG rendition from the shared Maelstrom application icon.
+pub fn application_icon() -> Option<egui::IconData> {
+    let ico = include_bytes!("../../../ProjectMaelstrom/ProjectMaelstrom/Resources/AppIcon.ico");
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    for entry in ico.get(6..6 + count * 16)?.chunks_exact(16) {
+        if entry[0] == 128 && entry[1] == 128 {
+            let size = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
+            let start = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
+            return eframe::icon_data::from_png_bytes(ico.get(start..start.checked_add(size)?)?)
+                .ok();
+        }
+    }
+    None
+}
+
 /// The main application structure implementing eframe::App.
 pub struct MaelstromIdeApp {
     pub config: IdeWorkspaceConfig,
     pub state: IdeState,
     pub tree: Tree<IdePane>,
     native_poll: NativePoll,
+    brand_texture: Option<egui::TextureHandle>,
 }
 
 impl MaelstromIdeApp {
@@ -1237,6 +1261,7 @@ impl MaelstromIdeApp {
         let panes = vec![
             IdePane::GameSwitcher,
             IdePane::StudioWorkbench,
+            IdePane::Operations,
             IdePane::DuelCircle,
             IdePane::SpellbookLibrary,
             IdePane::EnchantmentInspector,
@@ -1248,7 +1273,18 @@ impl MaelstromIdeApp {
             state,
             tree,
             native_poll: NativePoll::default(),
+            brand_texture: None,
         }
+    }
+
+    /// Configure offline Operations inputs selected by the application bootstrap.
+    pub fn configure_operations(
+        &mut self,
+        roots: Vec<std::path::PathBuf>,
+        report_file: Option<std::path::PathBuf>,
+        executor: OperationsExecutor,
+    ) {
+        self.state.operations = operations::View::new(roots, report_file, Some(executor));
     }
 
     /// Create a new instance bound to `data_root`, loading any persisted pending step key
@@ -1338,10 +1374,21 @@ impl App for MaelstromIdeApp {
         Self::apply_theme(ctx);
         TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "[Maelstrom Arcane IDE] Profile: {}",
-                    self.config.profile
-                ));
+                if self.brand_texture.is_none() {
+                    if let Some(icon) = application_icon() {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [icon.width as usize, icon.height as usize],
+                            &icon.rgba,
+                        );
+                        self.brand_texture =
+                            Some(ctx.load_texture("maelstrom-brand", image, Default::default()));
+                    }
+                }
+                if let Some(texture) = &self.brand_texture {
+                    ui.image((texture.id(), egui::vec2(30.0, 30.0)));
+                }
+                ui.strong("Maelstrom Studio");
+                ui.label(&self.config.profile);
                 ui.separator();
                 ui.label(format!("Active Deck: {}", self.state.active_deck.name));
             });
@@ -1380,18 +1427,35 @@ mod tests {
     #[test]
     fn test_ide_app_construction() {
         let app = MaelstromIdeApp::new();
-        let leaf_count = app
+        let expected = [
+            IdePane::GameSwitcher,
+            IdePane::StudioWorkbench,
+            IdePane::Operations,
+            IdePane::DuelCircle,
+            IdePane::SpellbookLibrary,
+            IdePane::EnchantmentInspector,
+            IdePane::ArbiterTelemetry,
+        ];
+        let actual: Vec<_> = app
             .tree
             .tiles
             .iter()
-            .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(_)))
-            .count();
-        assert_eq!(leaf_count, 6);
-        assert!(app
-            .tree
-            .tiles
-            .iter()
-            .any(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(IdePane::StudioWorkbench))));
+            .filter_map(|(_, tile)| {
+                if let egui_tiles::Tile::Pane(pane) = tile {
+                    Some(pane)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(actual.len(), expected.len());
+        for pane in &expected {
+            assert_eq!(
+                actual.iter().filter(|actual| **actual == pane).count(),
+                1,
+                "pane {pane:?} must appear exactly once"
+            );
+        }
         assert_eq!(app.config.theme, "spiral_spellbook");
         assert_eq!(app.state.active_deck.name, "Halfang Farming Deck");
         assert_eq!(app.state.active_deck.cards.len(), 5);
