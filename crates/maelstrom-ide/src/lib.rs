@@ -339,11 +339,44 @@ impl IdeState {
         Ok(summary)
     }
 
+    /// Configures `native_data_root`, `studio_shell.pipe_name`, and the durable Studio pending-step
+    /// journal at `<data_root>/studio-pending-step.toml` (`STUDIO-KEYED-PIPE`).
+    pub fn configure_host_data_root(&mut self, data_root: &Path) -> Result<Option<String>, String> {
+        self.native_data_root = data_root.display().to_string();
+        self.studio_shell.pipe_name =
+            maelstrom_platform::deck_pipe_server::pipe_name_for_root(data_root);
+        let res = self
+            .studio_shell
+            .bind_pending_step_journal(data_root.join("studio-pending-step.toml"));
+        match &res {
+            Ok(Some(key)) => self.client_state_log.push(format!(
+                "[HostPipe] Recovered unresolved pending step key '{key}' from {}",
+                data_root.display()
+            )),
+            Ok(None) => {}
+            Err(err) => self
+                .client_state_log
+                .push(format!("[HostPipe] Reconciliation hold on startup: {err}")),
+        }
+        res
+    }
+
     /// Sends one keyed `"step"` over `studio_shell.pipe_name`, retaining the caller `request_id`
     /// across transient transport retries and unconfirmed/reconciliation-required outcomes (`P-21`).
+    ///
+    /// When `native_data_root` is populated and no durable pending-step journal is bound yet,
+    /// binds `<native_data_root>/studio-pending-step.toml` first so any unresolved key from a
+    /// prior Studio exit is recovered before sending.
     pub fn step_host_pipe_once(
         &mut self,
     ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String> {
+        if self.studio_shell.pending_step_journal_path.is_none()
+            && !self.native_data_root.trim().is_empty()
+        {
+            let journal_path =
+                Path::new(self.native_data_root.trim()).join("studio-pending-step.toml");
+            self.studio_shell.bind_pending_step_journal(journal_path)?;
+        }
         let pipe = self.studio_shell.pipe_name.clone();
         let outcome = self.studio_shell.step_with_stable_key(3, |payload| {
             studio_shell::StudioShellState::send_pipe_command(&pipe, payload)
@@ -352,6 +385,17 @@ impl IdeState {
             .push(format!("[HostPipe] keyed step -> {outcome:?}"));
         let _ = self.refresh_arbiter_from_pipe();
         Ok(outcome)
+    }
+
+    /// Explicit operator acknowledgement clearing an active reconciliation hold or pending step
+    /// key and its durable on-disk journal (`P-23`).
+    pub fn acknowledge_step_reconciliation_hold(&mut self) -> Result<Option<String>, String> {
+        let cleared = self.studio_shell.acknowledge_step_reconciliation()?;
+        self.client_state_log.push(format!(
+            "[HostPipe] Operator acknowledged step reconciliation (cleared={:?})",
+            cleared
+        ));
+        Ok(cleared)
     }
 
     /// Queries `RustJobDeckHost` `"ll-hook-status"` over `studio_shell.pipe_name` and updates
@@ -919,6 +963,49 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                                 .push(format!("[HostPipe] status error: {err}")),
                         }
                     }
+                    let can_step = !self.state.studio_shell.pipe_name.trim().is_empty()
+                        && !(self.state.studio_shell.pending_step_request_id.is_none()
+                            && self
+                                .state
+                                .studio_shell
+                                .pending_step_reconciliation_hold
+                                .is_some());
+                    let step_btn_label = if self
+                        .state
+                        .studio_shell
+                        .pending_step_reconciliation_hold
+                        .is_some()
+                    {
+                        "Re-check Held Step"
+                    } else if self.state.studio_shell.pending_step_request_id.is_some() {
+                        "Retry Pending Step"
+                    } else {
+                        "Step Host (Keyed)"
+                    };
+                    if ui
+                        .add_enabled(can_step, egui::Button::new(step_btn_label))
+                        .clicked()
+                    {
+                        if let Err(err) = self.state.step_host_pipe_once() {
+                            self.state
+                                .client_state_log
+                                .push(format!("[HostPipe] keyed step error: {err}"));
+                        }
+                    }
+                    if self
+                        .state
+                        .studio_shell
+                        .pending_step_reconciliation_hold
+                        .is_some()
+                    {
+                        if ui.button("Acknowledge Reconciliation").clicked() {
+                            if let Err(err) = self.state.acknowledge_step_reconciliation_hold() {
+                                self.state.client_state_log.push(format!(
+                                    "[HostPipe] reconciliation acknowledge error: {err}"
+                                ));
+                            }
+                        }
+                    }
                     if ui.button("PANIC STOP / RELEASE LEASE (F12)").clicked() {
                         self.state.trigger_panic_stop_f12();
                     }
@@ -938,6 +1025,14 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                         let _ = self.state.reset_ll_hook_latches_from_pipe();
                     }
                 });
+                if let Some(ref hold) = self.state.studio_shell.pending_step_reconciliation_hold {
+                    ui.colored_label(Color32::YELLOW, format!("Step Reconciliation Hold: {hold}"));
+                } else if let Some(ref key) = self.state.studio_shell.pending_step_request_id {
+                    ui.colored_label(
+                        Color32::from_rgb(0x00, 0xE5, 0xFF),
+                        format!("Pending Keyed Step: {key}"),
+                    );
+                }
                 if let Some(ll) = self.state.host_ll_hook_status {
                     let ll_color = if !ll.hooks_attached {
                         Color32::GRAY
@@ -1118,6 +1213,14 @@ impl MaelstromIdeApp {
             tree,
             native_poll: NativePoll::default(),
         }
+    }
+
+    /// Create a new instance bound to `data_root`, loading any persisted pending step key
+    /// or reconciliation hold from `<data_root>/studio-pending-step.toml`.
+    pub fn with_data_root(data_root: &Path) -> Self {
+        let mut app = Self::new();
+        let _ = app.state.configure_host_data_root(data_root);
+        app
     }
 
     /// Runs only the read-only host observer. Hiding the pane cancels its request.
@@ -1560,9 +1663,177 @@ mod tests {
             .step_with_stable_key(1, |payload| Ok(host.handle_command(payload, 103)))
             .expect("fresh step");
         assert!(
-            matches!(fresh, KeyedStepOutcome::Completed { replayed: false, .. }),
+            matches!(
+                fresh,
+                KeyedStepOutcome::Completed {
+                    replayed: false,
+                    ..
+                }
+            ),
             "{fresh:?}"
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_persists_pending_step_key_across_restart_and_enforces_reconciliation_acknowledgement()
+    {
+        use maelstrom_platform::deck_pipe_server::{KeyedStepOutcome, RustJobDeckHost};
+
+        let tmp = std::env::temp_dir().join(format!(
+            "maelstrom_ide_durable_step_key_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        let journal = tmp.join("studio-pending-step.toml");
+        let mut host = RustJobDeckHost::open(&tmp, None, None, 100).expect("open host");
+
+        // 1. First Studio session sends step, host executes `step-1`, transport drops reply,
+        //    and Studio exits (drops) without ever receiving confirmation.
+        let lost_key = {
+            let mut shell1 = studio_shell::StudioShellState::default();
+            shell1.pipe_name = maelstrom_platform::deck_pipe_server::pipe_name_for_root(&tmp);
+            assert_eq!(shell1.bind_pending_step_journal(&journal).unwrap(), None);
+
+            let out = shell1
+                .step_with_stable_key(1, |payload| {
+                    // Journal MUST already exist on disk BEFORE send completes.
+                    assert!(journal.is_file(), "pending key must persist before send");
+                    let _ = host.handle_command(payload, 101);
+                    Err("simulated-studio-crash-after-send".into())
+                })
+                .expect("unconfirmed outcome");
+            assert!(matches!(
+                out,
+                KeyedStepOutcome::TransportUnconfirmed { attempts: 1, .. }
+            ));
+            shell1.pending_step_request_id.clone().expect("pending key")
+        };
+        assert!(
+            journal.is_file(),
+            "pending key must remain on disk across exit"
+        );
+
+        // 2. Restarted Studio bound to the same data root reloads the EXACT pending key,
+        //    recovers `step-1` with `replayed: true` (no duplicate `step-2`), and removes journal.
+        {
+            let mut shell2 = studio_shell::StudioShellState::default();
+            shell2.pipe_name = maelstrom_platform::deck_pipe_server::pipe_name_for_root(&tmp);
+            assert_eq!(
+                shell2.bind_pending_step_journal(&journal).unwrap(),
+                Some(lost_key.clone())
+            );
+            // Editing pipe_name mid-flight must fail closed instead of sending host A's pending key to host B.
+            let orig_pipe = shell2.pipe_name.clone();
+            shell2.pipe_name = r"\\.\pipe\maelstrom-deck-other".to_string();
+            assert!(shell2
+                .step_with_stable_key(1, |_| panic!("must not send to mismatched pipe"))
+                .is_err());
+            shell2.pipe_name = orig_pipe;
+            let recovered = shell2
+                .step_with_stable_key(2, |payload| Ok(host.handle_command(payload, 102)))
+                .expect("recovered outcome");
+            assert_eq!(
+                recovered,
+                KeyedStepOutcome::Completed {
+                    operation_id: "step-1".into(),
+                    request_id: lost_key.clone(),
+                    state: "succeeded".into(),
+                    replayed: true,
+                }
+            );
+            assert!(shell2.pending_step_request_id.is_none());
+            assert!(
+                !journal.exists(),
+                "completed step must remove durable pending key journal"
+            );
+            assert!(
+                !tmp.join("operations/step-2/journal.jsonl").exists(),
+                "restarted recovery must not execute step-2"
+            );
+        }
+
+        // 3. ReconciliationRequired hold persists across Studio restart; re-checking keeps the
+        //    same key without allocating a fresh one until operator explicitly acknowledges.
+        let held_key = {
+            let mut shell3 = studio_shell::StudioShellState::default();
+            shell3.pipe_name = maelstrom_platform::deck_pipe_server::pipe_name_for_root(&tmp);
+            shell3.bind_pending_step_journal(&journal).unwrap();
+            let recon = shell3
+                .step_with_stable_key(1, |_| {
+                    Ok(r#"{"ok":false,"reconciliation_required":true,"operation_id":"step-2","state":"interrupted","error":"reconciliation-required: verify effect"}"#.into())
+                })
+                .expect("recon outcome");
+            assert!(matches!(
+                recon,
+                KeyedStepOutcome::ReconciliationRequired { .. }
+            ));
+            assert!(shell3.pending_step_reconciliation_hold.is_some());
+            shell3.pending_step_request_id.clone().expect("held key")
+        };
+
+        {
+            let mut app = MaelstromIdeApp::with_data_root(&tmp);
+            assert_eq!(
+                app.state.studio_shell.pending_step_request_id.as_deref(),
+                Some(held_key.as_str())
+            );
+            assert!(app
+                .state
+                .studio_shell
+                .pending_step_reconciliation_hold
+                .is_some());
+
+            // Explicit operator acknowledgement clears hold and removes durable journal.
+            let cleared = app
+                .state
+                .acknowledge_step_reconciliation_hold()
+                .expect("acknowledge ok");
+            assert_eq!(cleared.as_deref(), Some(held_key.as_str()));
+            assert!(app.state.studio_shell.pending_step_request_id.is_none());
+            assert!(app
+                .state
+                .studio_shell
+                .pending_step_reconciliation_hold
+                .is_none());
+            assert!(!journal.exists());
+
+            // After acknowledgement, next step mints a fresh key (`step-2`, `replayed: false`).
+            let fresh = app
+                .state
+                .studio_shell
+                .step_with_stable_key(1, |payload| Ok(host.handle_command(payload, 103)))
+                .expect("fresh step after ack");
+            assert!(
+                matches!(
+                    fresh,
+                    KeyedStepOutcome::Completed {
+                        ref operation_id,
+                        replayed: false,
+                        ..
+                    } if operation_id == "step-2"
+                ),
+                "{fresh:?}"
+            );
+        }
+
+        // 4. Corrupt durable journal fails closed into reconciliation hold and blocks new steps
+        //    until acknowledged.
+        std::fs::write(&journal, "{corrupt-json").expect("write corrupt");
+        {
+            let mut shell4 = studio_shell::StudioShellState::default();
+            shell4.pipe_name = maelstrom_platform::deck_pipe_server::pipe_name_for_root(&tmp);
+            assert!(shell4.bind_pending_step_journal(&journal).is_err());
+            assert!(shell4.pending_step_reconciliation_hold.is_some());
+            let blocked = shell4.step_with_stable_key(1, |_| {
+                panic!("must not send step while corrupt-journal hold is active")
+            });
+            assert!(blocked.is_err());
+            assert_eq!(shell4.acknowledge_step_reconciliation().unwrap(), None);
+            assert!(!journal.exists());
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

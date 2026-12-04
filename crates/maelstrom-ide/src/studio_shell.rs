@@ -198,6 +198,25 @@ impl Default for RuntimeHealthTelemetry {
     }
 }
 
+/// Durable on-disk record of an in-flight or reconciliation-held Studio `"step"` caller key
+/// (`P-21`, `STUDIO-KEYED-PIPE`). Persisted before the pipe send so a Studio crash or exit
+/// recovers the exact same `request_id` on restart instead of minting a fresh key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedPendingStepKey {
+    pub schema_version: u32,
+    pub pipe_name: String,
+    pub request_id: String,
+    #[serde(default)]
+    pub reconciliation_hold: Option<String>,
+}
+
+/// Companion temporary path used for crash-safe durable writes of [`PersistedPendingStepKey`].
+fn pending_step_tmp_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".tmp");
+    std::path::PathBuf::from(os)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioShellState {
     pub active_workspace: Option<String>,
@@ -220,6 +239,19 @@ pub struct StudioShellState {
     /// holds so Studio retries never allocate a fresh key for an unconfirmed step (`P-21`).
     #[serde(default)]
     pub pending_step_request_id: Option<String>,
+    /// Host pipe name bound to `pending_step_request_id` when it was allocated or reloaded,
+    /// preventing a mid-flight pipe edit from sending host A's pending key to host B.
+    #[serde(default)]
+    pub pending_step_pipe_name: Option<String>,
+    /// Explicit reconciliation-hold message set when the host reports `ReconciliationRequired`
+    /// or when a persisted pending-step journal is corrupt. Blocks minting a fresh step key
+    /// until the operator explicitly acknowledges reconciliation (`P-23`).
+    #[serde(default)]
+    pub pending_step_reconciliation_hold: Option<String>,
+    /// Optional caller-injected path (e.g. `<data_root>/studio-pending-step.toml`) used to
+    /// persist `pending_step_request_id` durably across Studio exits (`STUDIO-KEYED-PIPE`).
+    #[serde(default)]
+    pub pending_step_journal_path: Option<std::path::PathBuf>,
     #[serde(default)]
     pub step_request_seq: u64,
     pub install_dir_input: String,
@@ -379,6 +411,9 @@ impl Default for StudioShellState {
             pipe_name: String::new(),
             last_pipe_response: None,
             pending_step_request_id: None,
+            pending_step_pipe_name: None,
+            pending_step_reconciliation_hold: None,
+            pending_step_journal_path: None,
             step_request_seq: 0,
             install_dir_input: "dist/maelstrom-user".to_string(),
             mpck_path_input: "dist/minecraft.mpck".to_string(),
@@ -393,9 +428,183 @@ impl Default for StudioShellState {
 }
 
 impl StudioShellState {
+    /// Binds a durable pending-step journal path (e.g. `<data_root>/studio-pending-step.toml`)
+    /// and reloads any unresolved caller key or reconciliation hold persisted by a prior Studio
+    /// process (`STUDIO-KEYED-PIPE`).
+    ///
+    /// Fails closed on corrupt, truncated, or unsupported-version journal files by entering an
+    /// explicit `pending_step_reconciliation_hold` so Studio never silently discards an
+    /// unconfirmed step and mints a fresh key.
+    pub fn bind_pending_step_journal(
+        &mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<Option<String>, String> {
+        let path = path.into();
+        let tmp = pending_step_tmp_path(&path);
+        self.pending_step_journal_path = Some(path.clone());
+
+        let source = if path.exists() {
+            Some((path.clone(), false))
+        } else if tmp.exists() {
+            Some((tmp.clone(), true))
+        } else {
+            None
+        };
+
+        let Some((read_path, from_tmp)) = source else {
+            return Ok(self.pending_step_request_id.clone());
+        };
+
+        let parsed = std::fs::read_to_string(&read_path)
+            .map_err(|e| format!("read {}: {e}", read_path.display()))
+            .and_then(|raw| {
+                toml::from_str::<PersistedPendingStepKey>(&raw)
+                    .map_err(|e| format!("parse {}: {e}", read_path.display()))
+            })
+            .and_then(|rec| {
+                if rec.schema_version != 1 {
+                    return Err(format!(
+                        "unsupported pending step journal schema_version {}",
+                        rec.schema_version
+                    ));
+                }
+                if rec.request_id.trim().is_empty() {
+                    return Err("pending step journal has empty request_id".to_string());
+                }
+                if !self.pipe_name.trim().is_empty()
+                    && !rec.pipe_name.trim().is_empty()
+                    && self.pipe_name != rec.pipe_name
+                {
+                    return Err(format!(
+                        "pending step key '{}' belongs to pipe '{}', not '{}'",
+                        rec.request_id, rec.pipe_name, self.pipe_name
+                    ));
+                }
+                Ok(rec)
+            });
+
+        match parsed {
+            Ok(rec) => {
+                if from_tmp {
+                    let _ = std::fs::rename(&tmp, &path);
+                } else if tmp.exists() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                self.pending_step_request_id = Some(rec.request_id.clone());
+                self.pending_step_pipe_name =
+                    (!rec.pipe_name.trim().is_empty()).then(|| rec.pipe_name.clone());
+                self.pending_step_reconciliation_hold = rec.reconciliation_hold;
+                if self.pipe_name.trim().is_empty() && !rec.pipe_name.trim().is_empty() {
+                    self.pipe_name = rec.pipe_name;
+                }
+                Ok(Some(rec.request_id))
+            }
+            Err(err) => {
+                let hold = format!(
+                    "corrupt pending step journal ({err}); verify host operations and acknowledge reconciliation"
+                );
+                self.pending_step_request_id = None;
+                self.pending_step_pipe_name = None;
+                self.pending_step_reconciliation_hold = Some(hold.clone());
+                self.last_pipe_response = Some(format!("reconciliation-hold: {hold}"));
+                Err(hold)
+            }
+        }
+    }
+
+    /// Persists or removes the durable pending-step journal at `pending_step_journal_path`.
+    fn persist_pending_step_journal(&self) -> Result<(), String> {
+        let Some(ref path) = self.pending_step_journal_path else {
+            return Ok(());
+        };
+        let tmp = pending_step_tmp_path(path);
+        match &self.pending_step_request_id {
+            Some(request_id) => {
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent).map_err(|e| {
+                            format!("create pending step dir {}: {e}", parent.display())
+                        })?;
+                    }
+                }
+                let rec = PersistedPendingStepKey {
+                    schema_version: 1,
+                    pipe_name: self.pipe_name.clone(),
+                    request_id: request_id.clone(),
+                    reconciliation_hold: self.pending_step_reconciliation_hold.clone(),
+                };
+                let encoded = toml::to_string_pretty(&rec)
+                    .map_err(|e| format!("encode pending step journal: {e}"))?;
+                {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(true)
+                        .open(&tmp)
+                        .map_err(|e| format!("open {}: {e}", tmp.display()))?;
+                    f.write_all(encoded.as_bytes())
+                        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+                    f.sync_all()
+                        .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+                }
+                if let Err(first_err) = std::fs::rename(&tmp, path) {
+                    if path.exists() {
+                        std::fs::remove_file(path)
+                            .map_err(|e| format!("replace {}: {e}", path.display()))?;
+                        std::fs::rename(&tmp, path).map_err(|e| {
+                            format!("rename {} -> {}: {e}", tmp.display(), path.display())
+                        })?;
+                    } else {
+                        return Err(format!(
+                            "rename {} -> {}: {first_err}",
+                            tmp.display(),
+                            path.display()
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            None => {
+                for target in [path, &tmp] {
+                    match std::fs::remove_file(target) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(format!("remove {}: {e}", target.display())),
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Explicitly acknowledges an active reconciliation hold (or pending unconfirmed step) after
+    /// the operator verifies the host's operation journal, clearing the retained key and its
+    /// durable on-disk journal so a subsequent step may mint a fresh key (`P-23`).
+    pub fn acknowledge_step_reconciliation(&mut self) -> Result<Option<String>, String> {
+        if self.pending_step_reconciliation_hold.is_none() && self.pending_step_request_id.is_none()
+        {
+            return Err("no pending step or reconciliation hold to acknowledge".to_string());
+        }
+        let cleared = self.pending_step_request_id.take();
+        self.pending_step_pipe_name = None;
+        self.pending_step_reconciliation_hold = None;
+        self.persist_pending_step_journal()?;
+        let msg = format!(
+            "reconciliation acknowledged (cleared_key={})",
+            cleared.as_deref().unwrap_or("none")
+        );
+        self.last_pipe_response = Some(msg);
+        Ok(cleared)
+    }
+
     /// Executes one keyed `"step"` over `send`, retaining a stable caller `request_id` across
     /// transport retries and across subsequent manual retries after `TransportUnconfirmed` or
-    /// `ReconciliationRequired` (`P-21`). Clears the pending key only on confirmed `Completed` or
+    /// `ReconciliationRequired` (`P-21`).
+    ///
+    /// When `pending_step_journal_path` is bound, the allocated key is durably written and synced
+    /// BEFORE `send` runs so a Studio crash or exit recovers the exact same key on restart.
+    /// Clears the pending key and removes the durable journal only on confirmed `Completed` or
     /// `Rejected` replies.
     pub fn step_with_stable_key<F>(
         &mut self,
@@ -405,19 +614,42 @@ impl StudioShellState {
     where
         F: FnMut(&str) -> Result<String, String>,
     {
+        if self.pending_step_request_id.is_none() && self.pending_step_reconciliation_hold.is_some()
+        {
+            return Err(
+                "reconciliation hold active: acknowledge reconciliation before sending a new step"
+                    .to_string(),
+            );
+        }
+        if let Some(ref bound_pipe) = self.pending_step_pipe_name {
+            if !self.pipe_name.trim().is_empty() && self.pipe_name != *bound_pipe {
+                return Err(format!(
+                    "pending step key belongs to pipe '{bound_pipe}', not '{}'; switch back or acknowledge reconciliation",
+                    self.pipe_name
+                ));
+            }
+        }
+        let allocated_fresh = self.pending_step_request_id.is_none();
         let key = if let Some(existing) = self.pending_step_request_id.clone() {
             existing
         } else {
             self.step_request_seq = self.step_request_seq.saturating_add(1);
-            // This state is not persisted, so a counter alone restarts at 1 and the host would
-            // answer the old key with an earlier session's result. std's randomly seeded hasher
-            // supplies a per-key nonce.
+            // When unpersisted, a counter alone restarts at 1 and the host would answer the old
+            // key with an earlier session's result. std's randomly seeded hasher supplies a
+            // per-key nonce.
             let nonce = std::hash::BuildHasher::hash_one(
                 &std::collections::hash_map::RandomState::new(),
                 self.step_request_seq,
             );
             let fresh = format!("studio-step-{nonce:016x}-{}", self.step_request_seq);
             self.pending_step_request_id = Some(fresh.clone());
+            self.pending_step_pipe_name =
+                (!self.pipe_name.trim().is_empty()).then(|| self.pipe_name.clone());
+            if let Err(err) = self.persist_pending_step_journal() {
+                self.pending_step_request_id = None;
+                self.pending_step_pipe_name = None;
+                return Err(format!("persist pending step key before send: {err}"));
+            }
             fresh
         };
         let outcome = maelstrom_platform::deck_pipe_server::execute_keyed_step_with_retry(
@@ -426,18 +658,63 @@ impl StudioShellState {
             send,
         )?;
         match &outcome {
-            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Completed { .. }
-            | maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Rejected { .. } => {
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Completed {
+                operation_id,
+                replayed,
+                ..
+            } => {
                 self.pending_step_request_id = None;
+                self.pending_step_pipe_name = None;
+                self.pending_step_reconciliation_hold = None;
+                self.persist_pending_step_journal()?;
+                self.last_pipe_response = Some(format!(
+                    "step completed: op={operation_id} replayed={replayed} key={key}"
+                ));
+            }
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::Rejected { error, .. } => {
+                self.pending_step_request_id = None;
+                self.pending_step_pipe_name = None;
+                self.pending_step_reconciliation_hold = None;
+                self.persist_pending_step_journal()?;
+                self.last_pipe_response = Some(format!("step rejected: {error} (key={key})"));
             }
             maelstrom_platform::deck_pipe_server::KeyedStepOutcome::ReconciliationRequired {
+                operation_id,
+                state,
+                error,
                 ..
+            } => {
+                let hold = format!(
+                    "key={key} op={} state={}: {error}",
+                    operation_id.as_deref().unwrap_or("unknown"),
+                    state.as_deref().unwrap_or("unknown")
+                );
+                self.pending_step_reconciliation_hold = Some(hold.clone());
+                self.persist_pending_step_journal()?;
+                self.last_pipe_response = Some(format!("reconciliation-required: {hold}"));
             }
-            | maelstrom_platform::deck_pipe_server::KeyedStepOutcome::TransportUnconfirmed {
+            maelstrom_platform::deck_pipe_server::KeyedStepOutcome::TransportUnconfirmed {
+                attempts,
+                last_error,
                 ..
-            } => {}
+            } => {
+                if !allocated_fresh {
+                    let _ = self.persist_pending_step_journal();
+                }
+                self.last_pipe_response = Some(format!(
+                    "step unconfirmed after {attempts} attempt(s) (key={key}): {last_error}"
+                ));
+            }
         }
         Ok(outcome)
+    }
+
+    /// Executes one keyed `"step"` against `self.pipe_name` for interactive Studio UI controls.
+    pub fn step_host_pipe_for_ui(
+        &mut self,
+    ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String> {
+        let pipe = self.pipe_name.clone();
+        self.step_with_stable_key(3, |payload| Self::send_pipe_command(&pipe, payload))
     }
 
     /// Parses a `RustJobDeckHost` `"hardware-profile"` JSON response into `health_telemetry`.
@@ -1271,6 +1548,31 @@ impl StudioShellState {
             if ui.button("Host Tick").clicked() {
                 self.dispatch_pipe_action(r#"{"command":"host-tick"}"#);
             }
+            let step_label = if self.pending_step_reconciliation_hold.is_some() {
+                "Re-check Held Step"
+            } else if self.pending_step_request_id.is_some() {
+                "Retry Pending Step"
+            } else {
+                "Step Host (Keyed)"
+            };
+            let step_enabled = !self.pipe_name.trim().is_empty()
+                && !(self.pending_step_request_id.is_none()
+                    && self.pending_step_reconciliation_hold.is_some());
+            if ui
+                .add_enabled(step_enabled, egui::Button::new(step_label))
+                .clicked()
+            {
+                if let Err(err) = self.step_host_pipe_for_ui() {
+                    self.last_pipe_response = Some(format!("step error: {err}"));
+                }
+            }
+            if self.pending_step_reconciliation_hold.is_some() {
+                if ui.button("Acknowledge Reconciliation").clicked() {
+                    if let Err(err) = self.acknowledge_step_reconciliation() {
+                        self.last_pipe_response = Some(format!("acknowledge error: {err}"));
+                    }
+                }
+            }
             if ui.button("Leaf Dry-Run").clicked() {
                 let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
                 self.dispatch_pipe_action(&format!(
@@ -1283,6 +1585,17 @@ impl StudioShellState {
             if ui.button("W101 Fishing Step").clicked() {
                 self.dispatch_pipe_action(
                     r#"{"command":"w101-fishing-step","current_energy":50,"max_energy":100,"verified":true}"#,
+                );
+            }
+            if let Some(ref hold) = self.pending_step_reconciliation_hold {
+                ui.colored_label(
+                    egui::Color32::from_rgb(0xF3, 0x9C, 0x12),
+                    format!("Reconciliation Hold: {hold}"),
+                );
+            } else if let Some(ref key) = self.pending_step_request_id {
+                ui.colored_label(
+                    StudioTheme::ACCENT_CYAN,
+                    format!("Pending Step Key: {key}"),
                 );
             }
             if let Some(ref resp) = self.last_pipe_response {
