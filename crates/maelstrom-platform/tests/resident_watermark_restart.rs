@@ -377,6 +377,32 @@ fn resident_observations_endpoint_serves_multi_topic_resources_actions_and_gover
     assert_eq!(gov_recs[0]["payload"]["dispatch_state"], "Paused");
     assert_eq!(gov_recs[1]["payload"]["dispatch_state"], "Observe");
 
+    // 3b. Clearing context (`disconnect`) withdraws `context` from `topics-latest` (`null`) and
+    //     appends a withdrawal record (`payload: null`) to `topics-since` (`P-22`).
+    assert_eq!(call(&p, json!({"command": "disconnect"}))["ok"], true);
+    let ctx_after_clear = call(&r, json!({"command": "topics-latest", "topic": "context"}));
+    assert_eq!(ctx_after_clear["ok"], true, "{ctx_after_clear}");
+    assert!(
+        ctx_after_clear["latest"].is_null(),
+        "cleared context must be withdrawn from topics-latest: {ctx_after_clear}"
+    );
+    let all_after_clear = call(&r, json!({"command": "topics-latest"}));
+    assert!(
+        all_after_clear["topics"]["context"].is_null(),
+        "cleared context must be null in all-topics topics-latest: {all_after_clear}"
+    );
+    let ctx_history = call(
+        &r,
+        json!({"command": "topics-since", "after": 0, "topic": "context"}),
+    );
+    let ctx_recs = ctx_history["records"].as_array().unwrap();
+    assert_eq!(ctx_recs.len(), 2, "{ctx_history}");
+    assert_eq!(ctx_recs[0]["payload"]["zone"], "WizardCity/Commons");
+    assert!(
+        ctx_recs[1]["payload"].is_null(),
+        "withdrawal event must carry null payload: {ctx_history}"
+    );
+
     // 4. After restart, current-epoch `topics-latest` starts clean (`null` for all 4 topics)
     //    while `topics-since` retains durable history across epochs.
     drop(h);

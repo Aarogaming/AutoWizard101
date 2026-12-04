@@ -6,7 +6,9 @@
 //! to in-process subscribers and optional local loopback consumers.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(test)]
+use std::io::{BufRead, BufReader};
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -736,8 +738,13 @@ impl MaelstromDataServer {
 /// Maximum bytes read for one single-line loopback broadcast query so a stalled or abusive local
 /// client cannot stall or exhaust memory on the accept loop.
 const MAX_LOOPBACK_QUERY_BYTES: u64 = 256;
-/// Bounded socket read/write timeout (`ms`) for single-line loopback broadcast queries.
-const LOOPBACK_IO_TIMEOUT_MS: u64 = 500;
+/// Bounded socket write timeout (`ms`) for single-line loopback broadcast replies.
+const LOOPBACK_IO_TIMEOUT_MS: u64 = 50;
+/// Non-blocking poll interval (`ms`) while reading a single loopback query line.
+const LOOPBACK_READ_POLL_STEP_MS: u64 = 5;
+/// Maximum poll iterations (`10 * 5 ms = 50 ms`) before dropping a stalled local client so a
+/// slow caller cannot block topic ingestion or starve other loopback readers (`P-22`).
+const LOOPBACK_READ_MAX_POLL_STEPS: usize = 10;
 
 fn parse_strict_loopback_addr(bind_addr: &str) -> std::io::Result<SocketAddr> {
     let addr: SocketAddr = bind_addr.parse().map_err(|e| {
@@ -755,17 +762,54 @@ fn parse_strict_loopback_addr(bind_addr: &str) -> std::io::Result<SocketAddr> {
     Ok(addr)
 }
 
-fn read_bounded_loopback_line(stream: &std::net::TcpStream) -> String {
-    let timeout = Some(Duration::from_millis(LOOPBACK_IO_TIMEOUT_MS));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-    let Ok(cloned) = stream.try_clone() else {
-        return String::new();
-    };
-    let mut reader = BufReader::new(cloned.take(MAX_LOOPBACK_QUERY_BYTES));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    line
+/// Reads at most [`MAX_LOOPBACK_QUERY_BYTES`] of a single query line from `stream` in non-blocking
+/// mode, invoking `on_wait` on each `WouldBlock` poll step so the broadcast worker continues
+/// draining topic updates without stalling (`P-22`). Returns `Err("query-timeout")` if a slow
+/// client sends no newline/EOF within the bounded 50 ms budget.
+fn read_bounded_loopback_line_nonblocking<F: FnMut()>(
+    stream: &mut std::net::TcpStream,
+    mut on_wait: F,
+) -> Result<String, &'static str> {
+    let _ = stream.set_nonblocking(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(LOOPBACK_IO_TIMEOUT_MS)));
+
+    let max_bytes = MAX_LOOPBACK_QUERY_BYTES as usize;
+    let mut buf = Vec::with_capacity(64);
+    let mut chunk = [0u8; 64];
+    let mut waits = 0usize;
+
+    loop {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let read_len = remaining.min(chunk.len());
+        match stream.read(&mut chunk[..read_len]) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                on_wait();
+                if waits >= LOOPBACK_READ_MAX_POLL_STEPS {
+                    return Err("query-timeout");
+                }
+                waits += 1;
+                thread::sleep(Duration::from_millis(LOOPBACK_READ_POLL_STEP_MS));
+            }
+            Err(_) => return Err("query-read-error"),
+        }
+    }
+
+    let _ = stream.set_nonblocking(false);
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn read_bounded_loopback_line(stream: &mut std::net::TcpStream) -> String {
+    read_bounded_loopback_line_nonblocking(stream, || {}).unwrap_or_default()
 }
 
 /// A resources change republishes the whole domain, boot defaults included (audit E-017a), and
@@ -906,7 +950,7 @@ impl LoopbackBroadcastServer {
             while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let line = read_bounded_loopback_line(&stream);
+                        let line = read_bounded_loopback_line(&mut stream);
                         let cmd = line.trim();
                         let reply = if let Ok(guard) = shared_server.lock() {
                             if cmd.eq_ignore_ascii_case("manifest") {
@@ -976,38 +1020,51 @@ impl LoopbackBroadcastServer {
                         for snap in rx.try_iter() {
                             mirror.apply(snap);
                         }
-                        let line = read_bounded_loopback_line(&stream);
-                        let cmd = line.trim();
-                        let reply = if cmd.is_empty() || cmd.eq_ignore_ascii_case("status") {
-                            mirror.render_status()
-                        } else if cmd.eq_ignore_ascii_case("domains") {
-                            mirror.render_domains(DataTopicMask::ALL)
-                        } else if let Some((prefix, rest)) = cmd.split_once(':') {
-                            if prefix.eq_ignore_ascii_case("domains") {
-                                match rest.trim().parse::<u32>() {
-                                    Ok(bits) => {
-                                        mirror.render_domains(DataTopicMask::from_u32(bits))
-                                    }
-                                    Err(_) => serde_json::json!({
-                                        "ok": false,
-                                        "error": "invalid-topic-mask"
-                                    })
-                                    .to_string(),
+                        let reply =
+                            match read_bounded_loopback_line_nonblocking(&mut stream, || {
+                                for snap in rx.try_iter() {
+                                    mirror.apply(snap);
                                 }
-                            } else {
-                                serde_json::json!({
+                            }) {
+                                Err(err_code) => serde_json::json!({
                                     "ok": false,
-                                    "error": "unknown-command"
+                                    "error": err_code
                                 })
-                                .to_string()
-                            }
-                        } else {
-                            serde_json::json!({
-                                "ok": false,
-                                "error": "unknown-command"
-                            })
-                            .to_string()
-                        };
+                                .to_string(),
+                                Ok(line) => {
+                                    let cmd = line.trim();
+                                    if cmd.is_empty() || cmd.eq_ignore_ascii_case("status") {
+                                        mirror.render_status()
+                                    } else if cmd.eq_ignore_ascii_case("domains") {
+                                        mirror.render_domains(DataTopicMask::ALL)
+                                    } else if let Some((prefix, rest)) = cmd.split_once(':') {
+                                        if prefix.eq_ignore_ascii_case("domains") {
+                                            match rest.trim().parse::<u32>() {
+                                                Ok(bits) => mirror
+                                                    .render_domains(DataTopicMask::from_u32(bits)),
+                                                Err(_) => serde_json::json!({
+                                                    "ok": false,
+                                                    "error": "invalid-topic-mask"
+                                                })
+                                                .to_string(),
+                                            }
+                                        } else {
+                                            serde_json::json!({
+                                                "ok": false,
+                                                "error": "unknown-command"
+                                            })
+                                            .to_string()
+                                        }
+                                    } else {
+                                        serde_json::json!({
+                                            "ok": false,
+                                            "error": "unknown-command"
+                                        })
+                                        .to_string()
+                                    }
+                                }
+                            };
+                        let _ = stream.set_nonblocking(false);
                         let _ = writeln!(stream, "{reply}");
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1550,5 +1607,28 @@ mod adapter_snapshot_tests {
         // 3. Invalid mask and unknown command fail closed.
         assert_eq!(query("domains:not-a-number")["ok"], false);
         assert_eq!(query("mutate")["ok"], false);
+
+        // 4. A stalled slow client times out within the tight 50 ms budget (`query-timeout`)
+        //    without stalling subsequent normal loopback queries (`P-22`).
+        let mut slow_client = std::net::TcpStream::connect(addr).expect("connect slow client");
+        slow_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("read timeout");
+        let t0 = std::time::Instant::now();
+        let mut slow_reply = String::new();
+        BufReader::new(&mut slow_client)
+            .read_line(&mut slow_reply)
+            .expect("read slow timeout reply");
+        let elapsed = t0.elapsed();
+        let slow_json: serde_json::Value =
+            serde_json::from_str(&slow_reply).expect("parse slow timeout json");
+        assert_eq!(slow_json["ok"], false, "{slow_json}");
+        assert_eq!(slow_json["error"], "query-timeout", "{slow_json}");
+        assert!(
+            elapsed < Duration::from_millis(350),
+            "slow client stalled worker for {elapsed:?} (expected <= ~50 ms budget)"
+        );
+        drop(slow_client);
+        assert_eq!(query("status")["ok"], true);
     }
 }

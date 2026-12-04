@@ -20,6 +20,14 @@ pub(super) struct Store {
     /// domain changes (never initial boot defaults or unchanged companion domains) are appended to
     /// `topic_events`.
     last_revisions: [u64; 4],
+    /// Whether the current epoch has an active live (identified, non-replay) `context` in
+    /// `topic_events`. When `true` and a cleared or replayed context arrives, a withdrawal event
+    /// (`payload = null`) is appended so `topics-latest` stops serving the superseded context.
+    context_live_in_epoch: bool,
+}
+
+fn context_is_live(context: &Value) -> bool {
+    !context["observation_identity"].is_null() && context["replay_namespace"].is_null()
 }
 
 impl Store {
@@ -54,6 +62,7 @@ impl Store {
             conn,
             epoch,
             last_revisions: [0; 4],
+            context_live_in_epoch: false,
         })
     }
 
@@ -121,8 +130,8 @@ impl Store {
         }
         let c = &body["context"];
         let i = &c["observation_identity"];
-        let has_context_id = !i.is_null();
-        let frame_key = if has_context_id {
+        let live_context = context_is_live(c);
+        let frame_key = if live_context {
             let scope_str = scope(i)?;
             let oid = i["observation_id"]
                 .as_str()
@@ -135,19 +144,32 @@ impl Store {
 
         let store_seq = body["sequence"].as_u64().unwrap_or(0) as i64;
         let mut pending_topics: Vec<(usize, &str, u64, String)> = Vec::new();
+        let mut next_context_live = self.context_live_in_epoch;
         for (idx, &topic) in OBSERVED_TOPICS.iter().enumerate() {
             let payload = &body[topic];
             if !payload.is_object() {
                 continue;
             }
-            if topic == "context" && !has_context_id {
+            let Some(rev) = payload["revision"].as_u64() else {
+                continue;
+            };
+            if rev <= self.last_revisions[idx] {
                 continue;
             }
-            if let Some(rev) = payload["revision"].as_u64() {
-                if rev > self.last_revisions[idx] {
+            if topic == "context" {
+                if live_context {
                     pending_topics.push((idx, topic, rev, payload.to_string()));
+                    next_context_live = true;
+                } else if self.context_live_in_epoch {
+                    // A cleared or replayed context withdraws the live context it replaced (`P-22`).
+                    pending_topics.push((idx, topic, rev, "null".to_string()));
+                    next_context_live = false;
+                } else {
+                    self.last_revisions[idx] = rev;
                 }
+                continue;
             }
+            pending_topics.push((idx, topic, rev, payload.to_string()));
         }
 
         if frame_key.is_none() && pending_topics.is_empty() {
@@ -184,6 +206,7 @@ impl Store {
         for (idx, _, rev, _) in pending_topics {
             self.last_revisions[idx] = rev;
         }
+        self.context_live_in_epoch = next_context_live;
         Ok(())
     }
 }
@@ -252,7 +275,8 @@ pub(super) fn read(db: &Connection, req: &Value) -> Result<Value, String> {
                         decode_topic_event,
                     )
                     .optional()
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| e.to_string())?
+                    .filter(|ev| !ev["payload"].is_null());
                 return Ok(json!({"ok":true,"topic":topic,"latest":row}));
             }
             if req.get("topic").is_some_and(|v| !v.is_null()) {
@@ -267,7 +291,8 @@ pub(super) fn read(db: &Connection, req: &Value) -> Result<Value, String> {
                         decode_topic_event,
                     )
                     .optional()
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| e.to_string())?
+                    .filter(|ev| !ev["payload"].is_null());
                 map.insert(topic.to_string(), row.unwrap_or(Value::Null));
             }
             Ok(json!({"ok":true,"topics":map}))
