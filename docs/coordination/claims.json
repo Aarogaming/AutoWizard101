@@ -8390,7 +8390,8 @@
       "task_id": "CORE-DEVOPS-QUEUE-PROP-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "Proposal committed at 905c5c06 with Local-Gate passed (board, claims, response, encoding). python tools/check_project_board.py --allow-missing-local --strict-claims exit 0; check_response_format.py --strict 2 marked/0 warnings; check_text_encoding.py --quiet 0 violations; all 42 backticked draft paths verified to exist. No build, dependency, devtools execution, external call, live, capture, input, install or game action. Full text: docs/coordination/drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md; short register entry appended to docs/coordination/PROPOSED_CHANGES.md as a shared record.",
       "owned_paths": [
         "docs/coordination/drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md"
       ],
