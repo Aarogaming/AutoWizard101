@@ -23,6 +23,7 @@ pub mod combat_fusion;
 pub mod data_server;
 pub mod deck_pipe_server;
 pub mod deckbook_overlay;
+pub mod desktop_package_audit;
 pub mod desktop_uia;
 pub mod dodge_world;
 pub mod fixture_integrity;

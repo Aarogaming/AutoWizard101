@@ -78,6 +78,8 @@ OPTIONS:
                                Read-only KnowledgeDb query (Rust counterpart to tools/game_knowledge_query.py; exit 2 on error).
     --verify-fixture-manifest <MANIFEST>
                                Read-only offline fixture manifest integrity check (Rust counterpart to tools/check_fixture_integrity.py; exit 0=pass, 1=fail).
+    --check-desktop-package [--script <PATH>] [--root <PATH>]
+                               Read-only audit of scripts/build_desktop.ps1 tools/$name list (Rust counterpart to tools/check_desktop_package.py; exit 0=pass, 1=gaps, 2=error).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -961,6 +963,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     })
                 );
                 std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--check-desktop-package") {
+        use maelstrom_platform::desktop_package_audit::{
+            audit_desktop_package, parse_desktop_package_audit_args,
+        };
+        let default_root =
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let parsed = parse_desktop_package_audit_args(&args, &default_root);
+        match parsed.and_then(|cfg| audit_desktop_package(&cfg.repo_root, &cfg.script_path)) {
+            Ok(report) => {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.passed() {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
             }
         }
     }
