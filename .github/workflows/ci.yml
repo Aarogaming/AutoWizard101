@@ -48,18 +48,6 @@ jobs:
 
       # Bare runner Python: optional vision/audio stacks (NumPy, Pillow, OpenCV)
       # are absent, so the guarded suites skip instead of erroring.
-      - name: Project board gate
-        run: python tools/check_project_board.py --allow-missing-local --strict-claims
-
-      - name: Claim evidence gate
-        run: python tools/check_claim_evidence.py --strict
-
-      - name: Response format gate
-        run: python tools/check_response_format.py --strict
-
-      - name: Text encoding gate
-        run: python tools/check_text_encoding.py --quiet
-
       - name: FFI ABI parity gate
         run: python tools/check_ffi_abi.py
 
@@ -92,7 +80,8 @@ jobs:
       - name: Rust tests (game-neutral default)
         run: cargo test --workspace --locked
 
-      - name: Pure-Rust xtask governance (GlassBox, docs, packs, ABI, scorecard)
+      # The only CI run of the project-board, claim-evidence, response-format and text-encoding gates.
+      - name: Pure-Rust xtask governance (board, claims, response, encoding, GlassBox, docs, packs, ABI, scorecard)
         run: cargo xtask check
 
       - name: Rust optional legacy W101 feature tests (--features w101-builtin)

@@ -18,6 +18,7 @@ any file another agent has uncommitted changes in.
 - `tools/check_glassbox.py`, `tools/tests/test_check_glassbox.py` (retirement)
 - the GlassBox lines of `tools/local_gate.py`, `tools/tests/test_local_gate.py`,
   `.github/workflows/ci.yml`, `AGENTS.md`, `native-policy.toml`
+- the four document-gate steps of `.github/workflows/ci.yml` (not the FFI or scorecard steps)
 - this brief
 
 ## Rule for each slice
@@ -31,14 +32,14 @@ stricter, list the difference here.
 | Slice | Rust | Python |
 | --- | --- | --- |
 | GlassBox | `cargo xtask verify-glassbox` | retired (`6928847e`) |
-| Text encoding | `cargo xtask verify-encoding [--quiet]` | still called by `tools/local_gate.py` and CI |
-| Response format | `cargo xtask verify-response [--strict]` | still called by `tools/local_gate.py` and CI |
-| Claim evidence | `cargo xtask verify-claims [--strict]` | still called by `tools/local_gate.py` and CI |
-| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` (replaces the partial xtask check) | still called by `tools/local_gate.py` and CI |
-| Local gate | `cargo xtask gate` (same options) | still what the hooks run |
+| Text encoding | `cargo xtask verify-encoding [--quiet]` | called by `tools/local_gate.py` only |
+| Response format | `cargo xtask verify-response [--strict]` | called by `tools/local_gate.py` only |
+| Claim evidence | `cargo xtask verify-claims [--strict]` | called by `tools/local_gate.py` only |
+| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` (replaces the partial xtask check) | called by `tools/local_gate.py` only |
+| Local gate | `cargo xtask gate` (same options) | still what the hooks and the CI stamp audit run |
 
-Callers have not moved. `cargo xtask check` and `cargo xtask gate` run the Rust checks; the git
-hooks and CI still run the Python ones.
+CI runs those four gates only through `cargo xtask check` in `rust-tests`, which fails on an empty
+file list. The git hooks still run the Python ones.
 
 Before the hooks can call the Rust gate: `cargo xtask` builds from the shared working tree, and
 `xtask` depends on `maelstrom-core`, so another agent's half-finished edit there would block every
