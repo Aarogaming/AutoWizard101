@@ -8385,6 +8385,16 @@
         "docs/coordination/drafts/PROP-MODEL-HANDOFF-GATES-01.md"
       ],
       "notes": "Proposal-only lane: prepare PROP-MODEL-HANDOFF-GATES-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, external call, build, live, capture, input, install or allowlist work."
+    },
+    {
+      "task_id": "CORE-DEVOPS-QUEUE-PROP-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md"
+      ],
+      "notes": "Proposal-only lane: prepare PROP-DEVOPS-ADVISORY-QUEUE-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, devtools execution, external call, build, live, capture, input, install or allowlist work."
     }
   ]
 }
