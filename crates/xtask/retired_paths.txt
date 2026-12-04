@@ -17,3 +17,5 @@ tools/check_fixture_integrity.py => crates/maelstrom-platform/src/fixture_integr
 tools/tests/test_fixture_integrity.py => crates/maelstrom-platform/src/fixture_integrity.rs
 tools/check_desktop_package.py => crates/maelstrom-platform/src/desktop_package_audit.rs
 tools/tests/test_check_desktop_package.py => crates/maelstrom-platform/src/desktop_package_audit.rs
+tools/check_w101_integration_map.py => crates/xtask/src/integration_map_checks.rs
+tools/tests/test_w101_integration_map.py => crates/xtask/src/integration_map_checks.rs

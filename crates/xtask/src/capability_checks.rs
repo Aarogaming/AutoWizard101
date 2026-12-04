@@ -47,13 +47,18 @@ impl Default for ReadBudget {
 
 /// Reads a bounded inventory, refusing duplicate keys.
 pub fn load_inventory(path: &Path) -> Result<Value, String> {
+    load_bounded_json(path, MAX_INVENTORY_BYTES, "Inventory")
+}
+
+/// Reads JSON of at most `maximum` bytes, refusing duplicate keys. `label` names an oversize file.
+pub(crate) fn load_bounded_json(path: &Path, maximum: u64, label: &str) -> Result<Value, String> {
     let file = fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let mut raw = Vec::new();
-    file.take(MAX_INVENTORY_BYTES + 1)
+    file.take(maximum + 1)
         .read_to_end(&mut raw)
         .map_err(|e| format!("read {}: {e}", path.display()))?;
-    if raw.len() as u64 > MAX_INVENTORY_BYTES {
-        return Err(String::from("Inventory exceeds 256 KiB."));
+    if raw.len() as u64 > maximum {
+        return Err(format!("{label} exceeds {} KiB.", maximum / 1024));
     }
     let text = std::str::from_utf8(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
     let value = serde_json::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;

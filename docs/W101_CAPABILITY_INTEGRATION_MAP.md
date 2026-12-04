@@ -316,11 +316,12 @@ for a measured gap. No production dependency is required by this map.
 
 ## Keeping the map honest
 
-Run `python tools/check_w101_integration_map.py` from the repository root. It
-checks catalog coverage, references, dependency ordering, live-operation gates
-and the plan-only boundary. It does not run any legacy code, attach to the game,
-schedule tasks or claim runtime qualification. Update the structured map and
-this document together when evidence or scope changes.
+Run `cargo xtask verify-integration-map` from the repository root (it is also part
+of `cargo xtask check`). It checks catalog coverage, references, dependency
+ordering, live-operation gates and the plan-only boundary. It does not run any
+legacy code, attach to the game, schedule tasks or claim runtime qualification.
+Update the structured map and this document together when evidence or scope
+changes.
 
 This review adds planning and consistency checks only. The installed Pet Dance
 build and user schedules are unchanged.
