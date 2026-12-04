@@ -714,45 +714,37 @@ impl MacroExecutor {
             };
         }
 
-        // 3. Interact Key
-        if node.kind == "interact_key" {
-            let key = match &node.payload {
-                MacroNodePayload::InteractKey { key, .. } => key.clone(),
-                _ => "X".to_string(),
-            };
-            self.current_index += 1;
-            return MacroTickAction::SendKey {
-                node_id: node.node_id,
-                key,
-                duration_ms: 100,
-            };
-        }
-
-        // 4. Click UI
-        if node.kind == "click_ui" {
-            let (cx, cy, ui_window) = match &node.payload {
+        // 3 and 4. Interact key and click. A damaged payload deserializes as `ClickUi` (every field
+        // optional), so each kind acts only on its own complete payload: never a substitute key,
+        // never a click at (0, 0).
+        match (node.kind.as_str(), node.payload) {
+            ("interact_key", MacroNodePayload::InteractKey { key, .. }) => {
+                self.current_index += 1;
+                MacroTickAction::SendKey {
+                    node_id: node.node_id,
+                    key,
+                    duration_ms: 100,
+                }
+            }
+            (
+                "click_ui",
                 MacroNodePayload::ClickUi {
-                    client_x,
-                    client_y,
+                    client_x: Some(x),
+                    client_y: Some(y),
                     ui_window,
-                } => (
-                    client_x.unwrap_or(0),
-                    client_y.unwrap_or(0),
-                    ui_window.clone(),
-                ),
-                _ => (0, 0, None),
-            };
-            self.current_index += 1;
-            return MacroTickAction::SendClick {
+                },
+            ) => {
+                self.current_index += 1;
+                MacroTickAction::SendClick {
+                    node_id: node.node_id,
+                    x,
+                    y,
+                    ui_window,
+                }
+            }
+            _ => MacroTickAction::Unknown {
                 node_id: node.node_id,
-                x: cx,
-                y: cy,
-                ui_window,
-            };
-        }
-
-        MacroTickAction::Unknown {
-            node_id: node.node_id,
+            },
         }
     }
 }
@@ -981,6 +973,25 @@ mod tests {
             combat_exec.tick(&TelemetrySnapshot::new(1.0, 0.0, 0.0, 0.0, f64::NAN)),
             MacroTickAction::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn damaged_or_incomplete_payloads_never_become_input() {
+        // The first lacks `dialog_open`, so its payload parses as an empty `ClickUi`.
+        for text in [
+            r#"{"node_id":"a","kind":"interact_key","payload":{"key":"M","trigger_telemetry":{"x":0,"y":0,"z":0}}}"#,
+            r#"{"node_id":"b","kind":"click_ui","payload":{"client_x":5}}"#,
+            r#"{"node_id":"c","kind":"click_ui","payload":{}}"#,
+        ] {
+            let node: MacroNode = serde_json::from_str(text).unwrap();
+            let mut exec = MacroExecutor::new(vec![node]);
+            let action = exec.tick(&TelemetrySnapshot::new(0.0, 0.0, 0.0, 0.0, 0.0));
+            assert!(
+                matches!(action, MacroTickAction::Unknown { .. }),
+                "{text} gave {action:?}"
+            );
+            assert!(!exec.is_finished());
+        }
     }
 
     #[test]
