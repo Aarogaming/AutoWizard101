@@ -19,12 +19,15 @@
 //!   mojibake.
 //! - `cargo xtask verify-response [--root <dir>] [--strict]`: Marked Markdown follows the 5W1H+BDA
 //!   layout.
-//! - `cargo xtask check`: Runs all nine checks, the board and claim gates as strictly as the local
+//! - `cargo xtask verify-capabilities [--root <dir>]`: The capability audit's source references,
+//!   see [`capability_checks`].
+//! - `cargo xtask check`: Runs all ten checks, the board and claim gates as strictly as the local
 //!   gate does, except that uncommitted owned paths are listed instead of failed.
 //! - `cargo xtask gate [options]`: The local commit gate, see [`gate`]. The git hooks run it from a
 //!   build of the committed `HEAD`.
 
 mod board_checks;
+mod capability_checks;
 mod claim_checks;
 mod doc_ratchet;
 mod gate;
@@ -142,8 +145,9 @@ fn run_all(root: &Path) -> Result<(), String> {
     let docs = doc_ratchet::verify(root)?;
     run_encoding(root, true)?;
     run_response(root, true)?;
+    let capabilities = capability_checks::verify(root)?;
     println!(
-        "xtask check: PASS (undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
+        "xtask check: PASS (capabilities={capabilities}, undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
         docs[0],
         docs[1],
         gb.crate_count,
@@ -348,6 +352,11 @@ fn main() {
         "verify-ffi-abi" => {
             verify_ffi_abi(&root).map(|n| println!("verify-ffi-abi: PASS ({n} imports)"))
         }
+        "verify-capabilities" => options(&root, &args[2..], []).and_then(|(root, [])| {
+            capability_checks::verify(&root).map(|n| {
+                println!("verify-capabilities: PASS ({n} records; source references only)")
+            })
+        }),
         "verify-docs" => doc_ratchet::verify(&root).map(|n| {
             println!("verify-docs: PASS (undocumented_pub_types={}, missing_module_header={})", n[0], n[1])
         }),
@@ -369,7 +378,7 @@ fn main() {
             Err(why) => Err(why),
         },
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | verify-capabilities | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
         )),
     });
     if let Err(err) = res {
@@ -378,11 +387,10 @@ fn main() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runtime-checks"))]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "runtime-checks")]
     #[test]
     fn xtask_all_offline_governance_checks_pass_on_repo() {
         let root = repo_root().expect("repo root");
@@ -397,7 +405,6 @@ mod tests {
         assert!(gb.total_ambient_authority <= 10);
     }
 
-    #[cfg(feature = "runtime-checks")]
     #[test]
     fn xtask_ffi_and_packs_fail_closed_on_injected_defects() {
         let base = std::env::temp_dir().join(format!("xtask-neg-{}", std::process::id()));

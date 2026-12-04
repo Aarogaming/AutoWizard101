@@ -53,7 +53,7 @@ impl BoardReport {
 }
 
 /// The first object key that appears twice in one object of an already valid JSON text.
-fn duplicate_key(json: &str) -> Option<String> {
+pub(crate) fn duplicate_key(json: &str) -> Option<String> {
     let bytes = json.as_bytes();
     let mut objects: Vec<BTreeSet<String>> = Vec::new();
     let mut at = 0;

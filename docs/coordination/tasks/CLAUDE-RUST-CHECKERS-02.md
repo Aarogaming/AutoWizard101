@@ -1,0 +1,29 @@
+# CLAUDE-RUST-CHECKERS-02 — offline repository checkers in Rust
+
+Owner: Claude. Assigned directly by the repository owner on 2026-12-03 ("continue porting the
+remaining python and C# to rust"). The coordinator may register this in `claims.json`; this brief
+does not edit that file.
+
+## Lane
+
+Offline, read-only repository checkers whose Python entry points have no caller besides their own
+tests. Not in this lane: the game-pack engine and `runner_main.rs` (Gemini, P-28), the Studio
+(`crates/maelstrom-ide`, Codex), runtime, capture, input, packaging or installer code, and any file
+another agent has uncommitted changes in.
+
+## Owned paths
+
+- `crates/xtask/src/capability_checks.rs`, `crates/xtask/src/main.rs`,
+  `crates/xtask/retired_paths.txt`
+- `tools/check_capability_inventory.py`, `tools/tests/test_check_capability_inventory.py`
+- `tools/check_fixture_integrity.py`, `tools/tests/test_fixture_integrity.py`
+- `tools/check_desktop_package.py`, `tools/tests/test_check_desktop_package.py`
+- `crates/maelstrom-platform/src/fixture_integrity.rs`,
+  `crates/maelstrom-platform/src/desktop_package_audit.rs` (comments and tests only)
+- `docs/INDEX.md`, `docs/REPOSITORY_REUSE_REVIEW.md`
+- this brief
+
+## Rule for each slice
+
+Port or confirm the Rust check, show it agrees with the Python one on the repository and on injected
+failures, then delete the Python entry point and record it in `retired_paths.txt`.
