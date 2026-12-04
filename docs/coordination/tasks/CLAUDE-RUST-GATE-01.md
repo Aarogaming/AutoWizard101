@@ -6,8 +6,8 @@ this in `claims.json`; this brief does not edit that file.
 
 ## Lane
 
-Repository maintenance gates only: GlassBox first, then the board, claim-evidence, response-format
-and encoding checks, then the local commit gate and its git hooks.
+Repository maintenance gates only: GlassBox first, then the board, claim-evidence, response-format,
+encoding and bridge-export checks, and the local commit gate and its git hooks.
 
 Not in this lane: runtime, capture, input, pet-dance, navigation, packaging or installer code, and
 any file another agent has uncommitted changes in.
@@ -16,7 +16,7 @@ any file another agent has uncommitted changes in.
 
 - `crates/xtask/**`
 - `.githooks/**`, `.gitattributes`
-- the gate commands and gate steps in `.github/workflows/ci.yml` (not the FFI or scorecard steps),
+- the gate commands and gate steps in `.github/workflows/ci.yml` (not the scorecard step),
   `AGENTS.md`, `WORKER_MANUAL.md`, `README.md`, `MaelstromNavigation/README.md`, `docs/OPERATIONS_GUIDE.md`,
   `docs/PROJECT_ORGANIZATION.md`, `docs/ROADMAP.md`, `docs/coordination/EXTERNAL_AGENT_GUIDE.md`,
   `native-policy.toml`
@@ -37,6 +37,7 @@ stricter, list the difference here.
 | Response format | `cargo xtask verify-response [--strict]` | retired |
 | Claim evidence | `cargo xtask verify-claims [--strict]` | retired |
 | Local gate and hooks | `cargo xtask gate`, `.githooks/` | retired |
+| Bridge export parity | `cargo xtask verify-ffi-abi`, gate check `abi` | retired |
 | Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` | no gate calls it; `tools/check_project_board.py` is still copied into the desktop package |
 
 CI runs the four document gates only through `cargo xtask check` in `rust-tests`, which fails on an
@@ -65,6 +66,8 @@ desktop package does not read the list and would warn on those claims.
 Gate differences from the retired Python:
 
 - The board, claim, response and encoding checks run inside the gate against the checkout.
+- Bridge export parity runs at commit time for a change to the bridge or `maelstrom-ffi`; the
+  retired checker ran only in CI and the Python suite.
 - `--only` that leaves no check to run fails (Python passed it and wrote an empty pass marker).
 - `--only` keeps the standard check order.
 - Changed paths are read with `-z`; path dependencies declared for one target count.
@@ -78,6 +81,7 @@ Checks stricter than the retired Python:
   failed file list instead of walking the directory, and reports a file it cannot read.
 - Claim evidence: a failed `git` command is an error (Python walked the directory, or silently
   skipped the uncommitted-path check); a claim that is not an object is reported instead of crashing.
+- Bridge exports: only a `pub` function counts, and a bridge with no imports fails.
 - Board: a failed file list is an error, a dangling link cannot be used as a path, and `NaN` is not
   JSON.
 

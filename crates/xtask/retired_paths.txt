@@ -9,3 +9,5 @@ tools/check_response_format.py => crates/xtask/src/text_checks.rs
 tools/tests/test_check_response_format.py => crates/xtask/src/text_checks.rs
 tools/check_text_encoding.py => crates/xtask/src/text_checks.rs
 tools/tests/test_text_encoding.py => crates/xtask/src/text_checks.rs
+tools/check_ffi_abi.py => crates/xtask/src/main.rs
+tools/tests/test_check_ffi_abi.py => crates/xtask/src/main.rs

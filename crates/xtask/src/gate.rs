@@ -7,8 +7,9 @@
 //! cannot be run is a failure. Nothing here touches the game, installs anything or writes to the
 //! repository, apart from the pass marker inside the git directory.
 //!
-//! The board, claim-evidence, response and encoding checks run inside this process against the
-//! checkout, so they apply the rules of the gate that is running, not of the commit under test.
+//! The bridge-export, board, claim-evidence, response and encoding checks run inside this process
+//! against the checkout, so they apply the rules of the gate that is running, not of the commit
+//! under test.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -21,9 +22,11 @@ use serde_json::{json, Value};
 use crate::text_checks::isolated;
 use crate::{board_checks, claim_checks, text_checks};
 
-pub const CHECKS: [&str; 7] = [
-    "rust", "dotnet", "python", "board", "claims", "response", "encoding",
+pub const CHECKS: [&str; 8] = [
+    "rust", "dotnet", "python", "abi", "board", "claims", "response", "encoding",
 ];
+/// The C# side of the bridge whose imports the `abi` check reads.
+const BRIDGE_SOURCE: &str = "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromRustBridge.cs";
 /// Checks that share a build folder between runs and so take a lock.
 const SHARED_BUILD_CHECKS: [&str; 2] = ["rust", "dotnet"];
 const TEST_PROJECT: &str = "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj";
@@ -266,6 +269,9 @@ pub fn area_checks(changed: &[String]) -> Vec<&'static str> {
     }
     if any(&|p| p.starts_with("tools/") || p.ends_with(".py")) {
         checks.push("python");
+    }
+    if any(&|p| p == BRIDGE_SOURCE || p.starts_with("crates/maelstrom-ffi/")) {
+        checks.push("abi");
     }
     if any(&|p| {
         p == "docs/coordination/claims.json"
@@ -650,9 +656,10 @@ fn run_steps(steps: &[Step], env: &Environment, cwd: &Path) -> (bool, String) {
     (true, tail)
 }
 
-/// The document checks, run in this process against `root`.
+/// The checks run in this process against `root`.
 fn inspect(check: &str, root: &Path) -> Result<Vec<String>, String> {
     match check {
+        "abi" => crate::verify_ffi_abi(root).map(|_| Vec::new()),
         "board" => {
             let board = root.join(board_checks::DEFAULT_BOARD);
             let report = board_checks::check_board(root, &board, true)?;
@@ -1129,8 +1136,9 @@ mod tests {
             (&["crates/maelstrom-core/src/a.rs"], &["rust", "encoding"]),
             (
                 &["crates/maelstrom-ffi/src/lib.rs"],
-                &["rust", "dotnet", "encoding"],
+                &["rust", "dotnet", "abi", "encoding"],
             ),
+            (&[BRIDGE_SOURCE], &["dotnet", "abi", "encoding"]),
             (&["games/w101/manifest.json"], &["dotnet", "encoding"]),
             (&["tools/x.py"], &["python", "encoding"]),
             (

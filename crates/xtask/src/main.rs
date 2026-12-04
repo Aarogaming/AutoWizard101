@@ -81,9 +81,10 @@ pub fn verify_ffi_abi(root: &Path) -> Result<usize, String> {
         fs::read_to_string(&ffi_path).map_err(|e| format!("read {}: {e}", ffi_path.display()))?;
 
     let mut exports = BTreeSet::new();
+    // Only a `pub` item is part of the library's surface; this also skips commented-out lines.
     for line in ffi_raw
         .lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
+        .filter(|l| l.trim_start().starts_with("pub "))
     {
         if let Some(idx) = line.find("extern \"C\" fn ") {
             let rest = &line[idx + "extern \"C\" fn ".len()..];
@@ -437,6 +438,12 @@ mod tests {
         fs::write(
             base.join("crates/maelstrom-ffi/src/lib.rs"),
             "// pub extern \"C\" fn maelstrom_ok() {}\n",
+        )
+        .expect("write ffi");
+        assert!(verify_ffi_abi(&base).is_err());
+        fs::write(
+            base.join("crates/maelstrom-ffi/src/lib.rs"),
+            "extern \"C\" fn maelstrom_ok() {}\n",
         )
         .expect("write ffi");
         assert!(verify_ffi_abi(&base).is_err());
