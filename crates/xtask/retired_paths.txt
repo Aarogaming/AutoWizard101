@@ -21,3 +21,5 @@ tools/check_w101_integration_map.py => crates/xtask/src/integration_map_checks.r
 tools/tests/test_w101_integration_map.py => crates/xtask/src/integration_map_checks.rs
 tools/loop_timing_report.py => crates/maelstrom-platform/src/loop_timing.rs
 tools/tests/test_loop_timing_report.py => crates/maelstrom-platform/src/loop_timing.rs
+tools/audit_combat_turn_receipts.py => crates/maelstrom-fallback/src/combat_receipt_audit.rs
+tools/tests/test_audit_combat_turn_receipts.py => crates/maelstrom-fallback/src/combat_receipt_audit.rs

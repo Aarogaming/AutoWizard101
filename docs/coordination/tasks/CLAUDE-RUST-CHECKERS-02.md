@@ -29,6 +29,10 @@ another agent has uncommitted changes in.
 - `docs/INDEX.md`, `docs/REPOSITORY_REUSE_REVIEW.md`
 - this brief
 
+Also owned: `crates/maelstrom-fallback/src/combat_receipt_audit.rs`,
+`crates/maelstrom-fallback/src/bin/maelstrom-combat-audit.rs`, its line in that crate's `lib.rs`,
+`tools/audit_combat_turn_receipts.py` and `tools/tests/test_audit_combat_turn_receipts.py`.
+
 Packaging, with the owner's approval of 2026-12-04: `scripts/build_desktop.ps1` and
 `desktop_package_audit.rs` stop listing `tools/check_project_board.py`. The package carries no
 `docs/coordination/` board for it to check and nothing packaged calls it. The other copied tools stay:
@@ -50,3 +54,4 @@ failures, then delete the Python entry point and record it in `retired_paths.txt
 | Desktop package audit | `maelstrom-runner --check-desktop-package` | repository script and four broken ones: same exit codes and report apart from the script path | root comes from `--root` or the working folder |
 | W101 integration map | `cargo xtask verify-integration-map`, in `cargo xtask check` | a mirror of the referenced files, unchanged and with 29 injected defects: identical output and exit codes | no `--plan` argument; Rust also refuses duplicate keys, files over 1 MiB and a `schema_version` of `true` or `1.0` |
 | Loop timing report | `maelstrom-runner --loop-timing` | six synthetic play reports, an empty folder and the default folder: identical table output | JSON stage keys are sorted; a missing named folder is an error; reports over 32 MiB are skipped; a missing percentile shows `-`. No saved report on this PC carried timing yet |
+| Combat turn receipt audit | `cargo run -p maelstrom-fallback --bin maelstrom-combat-audit -- <run folder>... --output <new.json>` | 29 saved receipts one at a time and one combined run: same reports, and the same exit codes | reasons are listed in sorted order; output uses LF and writes non-ASCII as itself |
