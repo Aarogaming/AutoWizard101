@@ -76,6 +76,8 @@ OPTIONS:
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --query-knowledge-db <DB> <entities|claims|search> [--kind <K>] [--uncertainty <U>] [--entity-id <ID>] [--text <Q>] [--limit <N>]
                                Read-only KnowledgeDb query (Rust counterpart to tools/game_knowledge_query.py; exit 2 on error).
+    --verify-fixture-manifest <MANIFEST>
+                               Read-only offline fixture manifest integrity check (Rust counterpart to tools/check_fixture_integrity.py; exit 0=pass, 1=fail).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -954,6 +956,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Err(err) => {
                 eprintln!("ERROR: {err}");
                 std::process::exit(2);
+            }
+        }
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--verify-fixture-manifest") {
+        let Some(manifest_arg) = args.get(position + 1) else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "passed": false,
+                    "errors": ["Missing manifest path for --verify-fixture-manifest"]
+                }))
+                .unwrap_or_else(|_| r#"{"passed":false,"errors":["missing manifest"]}"#.to_string())
+            );
+            std::process::exit(1);
+        };
+        match maelstrom_platform::fixture_integrity::verify_fixture_manifest(Path::new(
+            manifest_arg,
+        )) {
+            Ok(report) => {
+                let encoded =
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+                println!("{encoded}");
+                if !report.passed {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "passed": false,
+                        "errors": [err],
+                    }))
+                    .unwrap_or_else(|_| {
+                        r#"{"passed":false,"errors":["manifest error"]}"#.to_string()
+                    })
+                );
+                std::process::exit(1);
             }
         }
     }

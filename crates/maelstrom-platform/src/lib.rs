@@ -25,6 +25,7 @@ pub mod deck_pipe_server;
 pub mod deckbook_overlay;
 pub mod desktop_uia;
 pub mod dodge_world;
+pub mod fixture_integrity;
 pub mod focus_supervisor;
 pub mod hardware_probe;
 #[cfg(feature = "w101-builtin")]
@@ -80,11 +81,11 @@ pub use platform_runner::{
 };
 #[cfg(windows)]
 pub use safe_input_actuator::WindowsRawBackend;
-#[cfg(windows)]
-pub use wgc_capture::WgcOrGdiScreenCapturer;
 pub use safe_input_actuator::{
     FailSafeInputActuator, MockRawBackend, MockRawEvent, RawInputBackend, SafeActuatorConfig,
 };
+#[cfg(windows)]
+pub use wgc_capture::WgcOrGdiScreenCapturer;
 
 use maelstrom_core::InputEvent;
 use thiserror::Error;
@@ -439,12 +440,8 @@ mod windows_impl {
                             WPARAM(wparam),
                             LPARAM(lparam as isize),
                         );
-                        let _ = PostMessageW(
-                            Some(hwnd),
-                            up_msg,
-                            WPARAM(0),
-                            LPARAM(lparam as isize),
-                        );
+                        let _ =
+                            PostMessageW(Some(hwnd), up_msg, WPARAM(0), LPARAM(lparam as isize));
                     };
                     Ok(())
                 }
