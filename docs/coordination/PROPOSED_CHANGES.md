@@ -882,3 +882,30 @@ Re-run both audits when any `PROP-*` entry is approved or implemented:
 
 1. Repository audit: name the exact path changed or created and the commit that carries it.
 2. Self-audit: update the duplication table, expire superseded IDs and move completed entries to `released` with evidence, preserving this file as history.
+
+### PROP-W101-FETCH-QUEST-LOOP-01 — Rust-native fetch-quest turn-in/accept loop (proposed)
+
+local-agent, 2026-12-02, HEAD `fd1c31b3`. Full text: [drafts/PROP-W101-FETCH-QUEST-LOOP-01.md](drafts/PROP-W101-FETCH-QUEST-LOOP-01.md).
+- Layer: control / W101 adapter / offline card. Extends `crates/maelstrom-w101/src/quest_interpreter.rs`, `crates/maelstrom-w101/src/navigation_conductor.rs`, `crates/maelstrom-w101/src/quest_domain.rs`, `crates/maelstrom-core/src/operation_envelope.rs`, `crates/maelstrom-platform/src/deck_pipe_server.rs`.
+- Intent: unify the verb/target/area/thing quest fact, port the quest-arrow visual detector to Rust as a candidate, then add one bounded navigate → interact → dialogue → accept/turn-in → verified-journal-advance card. Repetition only after a single owner-scoped repetition passes.
+- Evidence gate: parser parity against `ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs`; recorded-frame arrow parity against `ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestGuidanceFacts.cs`; offline replay negatives for duplicate page, premature reward, missing target and takeover; Observe first, then one bounded Play cycle with independent journal evidence. No promotion of a parsed objective or arrow to authority.
+- Duplication: extends `PROP-FNREQ-01`, `PROP-ACTUATION-01`, `PROP-MEM-AUTO-01`, `PROP-DURABLE-SCHED-01` and `PROP-ONBOARD-ATTACH-01`; depends on gates D1/D3/D4 in `docs/coordination/results/RUST-BUILT-UNQUALIFIED-INVENTORY-01.md` and on `PROP-W101-BUILD-REALIGN-01`; no second input owner or quest interpreter.
+- Status: proposed; no dependency add; F1–F3 offline, F4–F6 need explicit owner scope per run.
+
+### PROP-MODEL-HANDOFF-GATES-01 — deterministic gates between model handoffs (proposed)
+
+local-agent, 2026-12-03, HEAD `60cb5517`. Full text: [drafts/PROP-MODEL-HANDOFF-GATES-01.md](drafts/PROP-MODEL-HANDOFF-GATES-01.md).
+- Layer: coordination / governance / tooling. Extends `docs/coordination/EXTERNAL_AGENT_GUIDE.md`, `tools/local_gate.py`, `tools/check_claim_evidence.py`, `crates/xtask/src/main.rs`, `crates/maelstrom-core/src/operation_envelope.rs`, `crates/maelstrom-core/src/virtual_patch.rs`.
+- Intent: map each model family's characteristic failure to a deterministic control; pass spec artifacts instead of conversation history; place compiler/linter/independent-test gates between every model step; use a fresh stateless Codex instance for qualification. Models never grade each other's work.
+- Evidence gate: every handoff artifact cites exact paths and commands or `UNKNOWN`; spec gate rejects unresolvable symbols; build/lint gate passes before review; independent spec-derived negatives run after review; live qualification only with owner scope and receipts. Track completion claims without gate output, out-of-claim edits and defects first caught by deterministic tools.
+- Duplication: extends `PROP-GOV-01`, `PROP-GLASSBOX-01`, `PROP-INVARIANT-01`, `PROP-AUTOFILL-RUST-01` and `PROP-FNREQ-01`; reuses the Gemini liaison channel and `AGENTS.md` authority model; no new `PROP-*` for the same work.
+- Status: proposed; process change only, owner decides adoption; no dependency, external call, build slot or live authorization added.
+
+### PROP-DEVOPS-ADVISORY-QUEUE-01 — machine-readable devops queue and advisory delegation (proposed)
+
+local-agent, 2026-12-03, HEAD `43648636`. Full text: [drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md](drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md).
+- Layer: coordination / tooling / governance. Extends `docs/coordination/claims.json`, `docs/coordination/PROPOSED_CHANGES.md`, `crates/xtask/src/main.rs`, `tools/check_claim_evidence.py`, `crates/maelstrom-core/src/virtual_patch.rs`, `crates/maelstrom-platform/src/audit_chain.rs`.
+- Intent: add a coordinator-owned advisory dev queue with Ready/Claimed/Review/Blocked/Done, capacity review, request and attempt identity, a single dependency-eligibility predicate, role/lens handoffs and staleness warnings. No auto-claim, no new authority, no third scheduler and no devtools dependency.
+- Evidence gate: validator negatives for duplicate IDs, overlapping paths, missing evidence and stale claims; schedule-review parity against devtools `foundation_cli/src/scheduler.rs` on synthetic fixtures; conflict rejection for same-attempt different bodies; no admission path bypasses dependencies; gate/claim/board/encoding checks clean.
+- Duplication: extends `PROP-GOV-01`, `PROP-GLASSBOX-01`, `PROP-MODEL-HANDOFF-GATES-01` and `PROP-AUTOFILL-RUST-01`; reuses the Gemini channel and prior pattern-level imports in `docs/SCHEDULER_REUSE_INTEGRATION_20261110.md`; no devtools runtime dependency and no second input owner.
+- Status: proposed; no dependency add, devtools execution, external call, build slot or live authorization.
