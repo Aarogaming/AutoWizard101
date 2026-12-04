@@ -773,12 +773,13 @@ pub fn validate_context(context: &Value) -> Result<(), String> {
     let Some(mask_data) = masks.get("data").and_then(Value::as_object) else {
         return Err(String::from("State masks exceed their bounds"));
     };
+    // Saturating: pack numbers are untrusted, and a wrapped sum would pass the frame bound.
     if x < 0
         || y < 0
         || w < 1
         || h < 1
-        || x + w > 160
-        || y + h > 250
+        || x.saturating_add(w) > 160
+        || y.saturating_add(h) > 250
         || mask_data.len() > 16
         || !mask_data.keys().all(|k| states.contains(k.as_str()))
     {
@@ -1895,7 +1896,7 @@ fn validate_unique_id_list(
 /// `base64.b64decode(v, validate=True)`) and returns the exact decoded byte length.
 fn strict_base64_decoded_len(input: &str) -> Option<usize> {
     let bytes = input.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     if bytes.is_empty() {
@@ -2213,6 +2214,63 @@ mod tests {
         assert!(!gates.passed());
         assert_eq!(gates.stages[0].passed, Some(true));
         assert_eq!(gates.stages[2].passed, Some(false));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn state_mask_rectangle_cannot_wrap_past_its_bounds() {
+        let (pack, _, _) =
+            load_pack_with_hash(&repo_root().join("tools/fixtures/game_packs/dodge-context"))
+                .unwrap();
+        let context = &pack["context"];
+        validate_context(context).unwrap();
+
+        // Each pair overflows `origin + extent`, which must not read as inside the frame.
+        for (origin, extent) in [("x", "width"), ("y", "height")] {
+            for (first, second) in [(i64::MAX, 1), (1, i64::MAX)] {
+                let mut hostile = context.clone();
+                hostile["state_masks"][origin] = Value::from(first);
+                hostile["state_masks"][extent] = Value::from(second);
+                let err = validate_context(&hostile).unwrap_err();
+                assert!(err.contains("exceed their bounds"), "got: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn mismatched_expectations_fail_and_compare_reports_each_difference() {
+        let tmp = temp_dir("compare");
+        let fixtures_root = repo_root().join("tools/fixtures/game_packs");
+        let session = fixtures_root.join("session.json");
+        let pet_dance = fixtures_root.join("pet-dance");
+
+        let wanted = tmp.join("expected.json");
+        fs::write(&wanted, b"[]").unwrap();
+        let report = evaluate_game_pack(&pet_dance, &session, Some(&wanted)).unwrap();
+        assert_eq!(report["expectations"]["passed"], Value::Bool(false));
+
+        let (mut silent, _, _) = load_pack_with_hash(&pet_dance).unwrap();
+        silent["skills"] = Value::Array(Vec::new());
+        let silent_path = tmp.join("pack.json");
+        fs::write(&silent_path, serde_json::to_vec(&silent).unwrap()).unwrap();
+
+        let same = compare_pack_versions(&pet_dance, &pet_dance, &session).unwrap();
+        assert_eq!(same["different"], Value::from(0));
+        assert_eq!(same["unchanged"], same["observations"]);
+
+        let changed = compare_pack_versions(&pet_dance, &silent_path, &session).unwrap();
+        let different = changed["different"].as_u64().unwrap();
+        assert!(different > 0);
+        assert_eq!(
+            different + changed["unchanged"].as_u64().unwrap(),
+            changed["observations"].as_u64().unwrap()
+        );
+        assert_eq!(changed["dispatches"], Value::from(0));
+
+        let summary = format_session_replay_summary(&session, Some(&pet_dance), true).unwrap();
+        assert!(summary.contains("no desktop input was sent"));
+        assert!(summary.contains("SIMULATED sequence="), "got: {summary}");
 
         let _ = fs::remove_dir_all(&tmp);
     }
