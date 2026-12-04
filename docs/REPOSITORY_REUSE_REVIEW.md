@@ -54,14 +54,15 @@ The original verifier overwrites duplicate names in its expected-entry map, acce
 an empty expected set through its function API, and does not verify recorded sizes.
 Its report parser assumes an object. These are reasons to adapt, not paste unchanged.
 
-Added `tools/check_fixture_integrity.py`: a stdlib-only checker for our existing
+Added `tools/check_fixture_integrity.py` (since replaced by
+`crates/maelstrom-platform/src/fixture_integrity.rs`): a checker for our existing
 Diego manifest. It verifies every declared file's byte count and SHA-256, rejects
 empty/duplicate/unsupported manifests, constrains paths to the fixture directory,
 and reports all ordinary per-file failures. It reads no game state and writes no
 files. The fixture format and pinned fixture bytes remain unchanged.
 
 ```powershell
-.local/envs/dance/Scripts/python.exe tools/check_fixture_integrity.py tools/fixtures/diego_observer/v1/manifest.json
+cargo run -p maelstrom-platform --bin maelstrom-runner -- --verify-fixture-manifest tools/fixtures/diego_observer/v1/manifest.json
 ```
 
 This is newly written code inspired by the reviewed behavior, not a verbatim source

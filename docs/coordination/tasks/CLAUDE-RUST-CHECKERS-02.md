@@ -27,3 +27,13 @@ another agent has uncommitted changes in.
 
 Port or confirm the Rust check, show it agrees with the Python one on the repository and on injected
 failures, then delete the Python entry point and record it in `retired_paths.txt`.
+
+`runner_main.rs` was touched once, while idle, to drop the two help lines naming retired files.
+
+## Slices
+
+| Slice | Rust | Compared on | Differences |
+| --- | --- | --- | --- |
+| Capability audit | `cargo xtask verify-capabilities`, in `cargo xtask check` | repository and nine injected defects: identical error lines | no argument for another inventory file |
+| Fixture integrity | `maelstrom-runner --verify-fixture-manifest` | repository pack and seven failures: same exit codes and verdicts | JSON key order; wording of file and parse errors |
+| Desktop package audit | `maelstrom-runner --check-desktop-package` | repository script and four broken ones: same exit codes and report apart from the script path | root comes from `--root` or the working folder |

@@ -1,6 +1,6 @@
 //! `fixture_integrity`: Read-only offline fixture manifest verifier.
 //!
-//! Pure-Rust counterpart to `tools/check_fixture_integrity.py`. Verifies every file listed in an
+//! Replaced `tools/check_fixture_integrity.py`. Verifies every file listed in an
 //! `autowizard101-offline-observer-fixtures` v1 manifest without loading game tools:
 //! - Enforces a `1 MiB` manifest size cap, strict unique JSON keys (rejecting duplicate keys
 //!   anywhere in the manifest), `fixtureSetVersion == 1`, and `1..=10_000` bounded entries.
@@ -20,15 +20,14 @@ use std::path::{Path, PathBuf};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Serialize;
 
-/// Maximum manifest file size (`1 MiB`), matching `tools/check_fixture_integrity.py`.
+/// Maximum manifest file size (`1 MiB`): a file list, never fixture content.
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
-/// Maximum individual fixture file size (`64 MiB`), matching `tools/check_fixture_integrity.py`.
+/// Maximum individual fixture file size (`64 MiB`), which bounds the memory one entry can take.
 pub const MAX_FIXTURE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum number of entries allowed in one fixture manifest.
 pub const MAX_MANIFEST_FILES: usize = 10_000;
 
-/// Structured report emitted by [`verify_fixture_manifest`], matching the JSON contract of
-/// `tools/check_fixture_integrity.py`.
+/// Structured report emitted by [`verify_fixture_manifest`] (`maelstrom.fixture-integrity.v1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FixtureIntegrityReport {
     pub kind: String,
@@ -39,7 +38,7 @@ pub struct FixtureIntegrityReport {
 }
 
 /// Wrapper preserving insertion order while rejecting duplicate JSON object keys at any nesting
-/// depth (matching Python `json.loads(..., object_pairs_hook=unique_keys)`).
+/// depth, so a repeated file name cannot silently drop an entry.
 #[derive(Debug, Clone)]
 enum UniqueJson {
     Other,
@@ -471,6 +470,28 @@ mod tests {
             ["frame.bin: invalid size or SHA-256"]
         );
         assert!(errors(&[("gone.bin", 5, &sha)])[0].starts_with("gone.bin: "));
+        for outside_name in ["C:/outside", "/outside"] {
+            assert_eq!(
+                errors(&[(outside_name, 5, &sha)]),
+                [format!("{outside_name}: invalid relative path")]
+            );
+        }
+        // A boolean is not a byte count, and a pack with nothing listed verifies nothing.
+        let manifest = pack.join("manifest.json");
+        let with_files = |files: &str| {
+            let body = format!(
+                r#"{{"fixtureSetVersion": 1, "kind": "autowizard101-offline-observer-fixtures",
+                    "files": {{ {files} }} }}"#
+            );
+            fs::write(&manifest, body).expect("write manifest");
+            verify_fixture_manifest(&manifest)
+        };
+        let boolean = with_files(&format!(
+            r#""frame.bin": {{ "bytes": true, "sha256": "{sha}" }}"#
+        ))
+        .expect("report");
+        assert_eq!(boolean.errors, ["frame.bin: invalid size or SHA-256"]);
+        assert!(with_files("").is_err());
         // Windows file names ignore case, so two spellings are one file.
         #[cfg(windows)]
         assert_eq!(

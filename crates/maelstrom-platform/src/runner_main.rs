@@ -77,9 +77,9 @@ OPTIONS:
     --query-knowledge-db <DB> <entities|claims|search> [--kind <K>] [--uncertainty <U>] [--entity-id <ID>] [--text <Q>] [--limit <N>]
                                Read-only KnowledgeDb query (Rust counterpart to tools/game_knowledge_query.py; exit 2 on error).
     --verify-fixture-manifest <MANIFEST>
-                               Read-only offline fixture manifest integrity check (Rust counterpart to tools/check_fixture_integrity.py; exit 0=pass, 1=fail).
+                               Read-only offline fixture manifest integrity check (exit 0=pass, 1=fail).
     --check-desktop-package [--script <PATH>] [--root <PATH>]
-                               Read-only audit of scripts/build_desktop.ps1 tools/$name list (Rust counterpart to tools/check_desktop_package.py; exit 0=pass, 1=gaps, 2=error).
+                               Read-only audit of scripts/build_desktop.ps1 tools/$name list (exit 0=pass, 1=gaps, 2=error).
     --game-pack <create|replay|evaluate|compare|compare-runs|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
     --macro <compile|inspect> ...

@@ -1,5 +1,5 @@
-//! `desktop_package_audit`: Pure-Rust read-only audit of the portable desktop build script's
-//! explicit `tools/$name` copy list (`tools/check_desktop_package.py` counterpart).
+//! `desktop_package_audit`: Read-only audit of the portable desktop build script's explicit
+//! `tools/$name` copy list. It replaced `tools/check_desktop_package.py`.
 //!
 //! Parses a PowerShell build script (by default `scripts/build_desktop.ps1`) without editing it,
 //! verifies every listed tool exists as a regular file under `<root>/tools/`, and reports which
@@ -18,11 +18,11 @@ use std::path::{Path, PathBuf};
 /// Maximum PowerShell build script size read by the audit (4 MiB bound against runaway inputs).
 pub const MAX_BUILD_SCRIPT_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Number of Unicode scalar values after the `foreach (...)` header scanned for `"tools/$name"`,
-/// matching Python `tools/check_desktop_package.py`.
+/// Number of Unicode scalar values after the `foreach (...)` header scanned for `"tools/$name"`:
+/// enough to reach the copy line of the loop without reading into the next one.
 const LOOP_BODY_LOOKAHEAD_CHARS: usize = 200;
 
-/// Audit note emitted in every report, matching `tools/check_desktop_package.py`.
+/// Audit note emitted in every report.
 pub const AUDIT_NOTE: &str = "read-only audit; packaging owner decides additions";
 
 /// Tools required for the packaged offline authoring/check flow, sorted by filename.
@@ -57,7 +57,7 @@ pub struct AbsentRequiredTool {
     pub reason: String,
 }
 
-/// Structured audit report matching the JSON schema of `tools/check_desktop_package.py`.
+/// Structured audit report (schema version 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopPackageAuditReport {
     /// Wire schema version (always `1`).
@@ -217,9 +217,8 @@ pub fn parse_packaged_tools_from_script_text(text: &str) -> Result<Vec<String>, 
 /// Resolves the default repository root when invoked without `--root`.
 ///
 /// Prefers `cwd` when `<cwd>/tools` exists (matching normal repo-root invocations); otherwise
-/// walks `exe_path` ancestors for a directory containing both `tools` and `scripts` (matching
-/// `tools/check_desktop_package.py` resolving relative to its own location even when invoked from
-/// a subdirectory), falling back to `cwd`.
+/// walks `exe_path` ancestors for a directory containing both `tools` and `scripts`, so a build
+/// output run from a subdirectory still finds its repository, falling back to `cwd`.
 pub fn resolve_default_repo_root(cwd: &Path, exe_path: Option<&Path>) -> PathBuf {
     if cwd.join("tools").is_dir() {
         return cwd.to_path_buf();

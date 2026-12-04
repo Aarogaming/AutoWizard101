@@ -13,3 +13,7 @@ tools/check_ffi_abi.py => crates/xtask/src/main.rs
 tools/tests/test_check_ffi_abi.py => crates/xtask/src/main.rs
 tools/check_capability_inventory.py => crates/xtask/src/capability_checks.rs
 tools/tests/test_check_capability_inventory.py => crates/xtask/src/capability_checks.rs
+tools/check_fixture_integrity.py => crates/maelstrom-platform/src/fixture_integrity.rs
+tools/tests/test_fixture_integrity.py => crates/maelstrom-platform/src/fixture_integrity.rs
+tools/check_desktop_package.py => crates/maelstrom-platform/src/desktop_package_audit.rs
+tools/tests/test_check_desktop_package.py => crates/maelstrom-platform/src/desktop_package_audit.rs
