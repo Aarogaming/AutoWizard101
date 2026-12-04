@@ -864,6 +864,61 @@ pub struct RustJobDeckHost {
     host_clock_us: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
     /// Host monotonic timestamp recorded when the current resident `observed_vitals` arrived.
     vitals_recorded_host_ms: Option<u64>,
+    /// Most recent provenance-bound adapter context facts projected into `snapshot` bridge aliases.
+    bridge_context_observation: Option<BridgeObservedContext>,
+}
+
+/// Provenance-bound context facts (`zone`, `in_combat`, `position`) captured in a single
+/// validated adapter snapshot so `build_bridge_snapshot_result` never launders an older
+/// provider's facts under a newer sibling provider's `observedUtc` (for example when
+/// `evaluate-sensors` merges an OCR prompt patch seconds later).
+struct BridgeObservedContext {
+    identity: maelstrom_core::data_service::ObservationIdentity,
+    zone: Option<String>,
+    in_combat: Option<bool>,
+    position: Option<[f64; 3]>,
+}
+
+/// Wire envelope schema version shared by the native C# `JobDeckWire` host, the Rust resident
+/// `RustJobDeckHost`, and read-only `maelstrom-bridge` diagnostic clients (`RUST-BRIDGE-RESIDENT`).
+pub const WIRE_SCHEMA_VERSION: i32 = 1;
+
+/// Canonical fact alias identifiers surfaced in the `snapshot` bridge `result.unavailable` list
+/// whenever a fresh, target-attributed observation is absent.
+const BRIDGE_FACT_IDS: &[&str] = &[
+    "nativeIdle",
+    "combat.active",
+    "zone.name",
+    "position.x",
+    "position.y",
+    "position.z",
+    "health",
+    "health.max",
+    "mana",
+    "mana.max",
+    "energy",
+    "energy.max",
+    "potions",
+    "potions.max",
+    "gold.current",
+    "wizard.level",
+];
+
+/// Formats a Unix-epoch millisecond observation timestamp as strict 24-byte ASCII RFC-3339 UTC
+/// (`YYYY-MM-DDTHH:MM:SS.mmmZ`) compatible with `maelstrom_bridge::parse_utc`.
+///
+/// Fails closed (`None`) on `0`, `i64` overflow, or timestamps outside calendar years `1970..=9999`.
+fn format_epoch_ms_rfc3339_utc(ms: u64) -> Option<String> {
+    use chrono::Datelike;
+    if ms == 0 {
+        return None;
+    }
+    let ms_i64 = i64::try_from(ms).ok()?;
+    let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms_i64)?;
+    if !(1970..=9999).contains(&dt.year()) {
+        return None;
+    }
+    Some(dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
 }
 
 impl RustJobDeckHost {
@@ -937,6 +992,7 @@ impl RustJobDeckHost {
             host_clock_ms: None,
             host_clock_us: None,
             vitals_recorded_host_ms: None,
+            bridge_context_observation: None,
         })
     }
 
@@ -1706,8 +1762,41 @@ impl RustJobDeckHost {
         if hwnd.is_some() && self.connected_hwnd == hwnd {
             return;
         }
+        let obs_target_mismatch = self
+            .data_server
+            .categorized
+            .context()
+            .observation_identity
+            .as_ref()
+            .is_some_and(|id| id.target_hwnd != hwnd)
+            || self
+                .bridge_context_observation
+                .as_ref()
+                .is_some_and(|obs| obs.identity.target_hwnd != hwnd);
         if self.connected_hwnd.is_some() || hwnd.is_none() {
             self.lease = None;
+        }
+        if self.connected_hwnd.is_some() || hwnd.is_none() || obs_target_mismatch {
+            self.bridge_context_observation = None;
+        }
+        if (self.connected_hwnd.is_some() || hwnd.is_none() || obs_target_mismatch)
+            && self
+                .data_server
+                .categorized
+                .context()
+                .observation_identity
+                .is_some()
+        {
+            // Clear resident context on disconnect or target switch so facts from a previous
+            // window cannot leak into `snapshot` projections or downstream topic mirrors.
+            if let Ok(encoded) =
+                serde_json::to_string(&maelstrom_core::data_service::ContextDomainState::default())
+            {
+                let _ = self.data_server.publish_domain_json_with_delivery(
+                    maelstrom_core::data_service::DataTopic::Context as u32,
+                    &encoded,
+                );
+            }
         }
         #[cfg(windows)]
         {
@@ -1726,6 +1815,117 @@ impl RustJobDeckHost {
         self.aer_tracker = Default::default();
         self.foveated_sensors = Default::default();
         self.connected_hwnd = hwnd;
+    }
+
+    /// Builds the `schemaVersion: 1` bridge `result` object for `"snapshot"` commands.
+    ///
+    /// Fail-closed invariants:
+    /// - Replayed contexts (`replay_namespace.is_some()`), absent providers
+    ///   (`!provider_present`), missing/invalid timestamps (`captured_ms == 0`), unattributed
+    ///   observations (neither `target_hwnd` nor `target_pid`), and foreign-window observations
+    ///   (`connected_hwnd` set and `id.target_hwnd != connected_hwnd`) never emit `facts` or
+    ///   `aliases`.
+    /// - Only genuinely observed, typed, finite/sanitized fields (`zone.name`, `combat.active`,
+    ///   `position.x/y/z`) are emitted as `"fresh"` aliases; boot defaults (`zone = "Unknown"`,
+    ///   `in_combat = false`) and uncalibrated vitals ratios are never fabricated into aliases.
+    fn build_bridge_snapshot_result(&self) -> serde_json::Value {
+        let ctx = self.data_server.categorized.context();
+        let live = (|| {
+            if ctx.replay_namespace.is_some() {
+                return None;
+            }
+            let obs = self.bridge_context_observation.as_ref()?;
+            let id = &obs.identity;
+            if !id.provider_present {
+                return None;
+            }
+            let game_id = id.game_id.trim();
+            let provider_id = id.provider_id.trim();
+            if game_id.is_empty() || provider_id.is_empty() {
+                return None;
+            }
+            let observed_utc = format_epoch_ms_rfc3339_utc(id.captured_ms)?;
+            if let Some(conn_hwnd) = self.connected_hwnd {
+                if id.target_hwnd != Some(conn_hwnd) {
+                    return None;
+                }
+            }
+            let target_id = match (id.target_hwnd, id.target_pid) {
+                (Some(hwnd), Some(pid)) => format!("hwnd:{hwnd}:pid:{pid}"),
+                (Some(hwnd), None) => format!("hwnd:{hwnd}"),
+                (None, Some(pid)) => format!("pid:{pid}"),
+                (None, None) => return None,
+            };
+            Some((obs, game_id, provider_id, target_id, observed_utc))
+        })();
+
+        let connected = self.connected_hwnd.is_some() || live.is_some();
+        let mut aliases: Vec<serde_json::Value> = Vec::new();
+        let mut emitted: std::collections::BTreeSet<&'static str> =
+            std::collections::BTreeSet::new();
+
+        let facts = if let Some((obs, game_id, provider_id, target_id, observed_utc)) = live {
+            let mut push_alias =
+                |alias_id: &'static str, data_type: &'static str, value: serde_json::Value| {
+                    emitted.insert(alias_id);
+                    aliases.push(serde_json::json!({
+                        "id": alias_id,
+                        "quality": "fresh",
+                        "targetId": target_id,
+                        "observedUtc": observed_utc,
+                        "source": provider_id,
+                        "gameId": game_id,
+                        "dataType": data_type,
+                        "value": value,
+                    }));
+                };
+
+            if let Some(raw_zone) = obs.zone.as_deref() {
+                let zone = raw_zone.trim();
+                if !zone.is_empty()
+                    && !zone.eq_ignore_ascii_case("unknown")
+                    && zone.chars().count() <= 128
+                    && !zone.chars().any(char::is_control)
+                {
+                    push_alias("zone.name", "STRING", serde_json::json!(zone));
+                }
+            }
+            if let Some(in_combat) = obs.in_combat {
+                push_alias("combat.active", "BOOL", serde_json::json!(in_combat));
+            }
+            if let Some([x, y, z]) = obs.position {
+                if x.is_finite() && y.is_finite() && z.is_finite() {
+                    push_alias("position.x", "REAL", serde_json::json!(x));
+                    push_alias("position.y", "REAL", serde_json::json!(y));
+                    push_alias("position.z", "REAL", serde_json::json!(z));
+                }
+            }
+
+            serde_json::json!({
+                "targetId": target_id,
+                "source": provider_id,
+                "observedUtc": observed_utc,
+                "gameId": game_id,
+                "observationId": obs.identity.observation_id,
+            })
+        } else {
+            serde_json::Value::Null
+        };
+
+        let unavailable: Vec<&'static str> = BRIDGE_FACT_IDS
+            .iter()
+            .copied()
+            .filter(|id| !emitted.contains(id))
+            .collect();
+
+        serde_json::json!({
+            "connected": connected,
+            "facts": facts,
+            "aliases": aliases,
+            "unavailable": unavailable,
+            "freshnessSeconds": 2,
+            "note": "Absent readings are unknown. No vitals or context facts are inferred from defaults.",
+        })
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -1774,8 +1974,12 @@ impl RustJobDeckHost {
         let parsed: serde_json::Value = match serde_json::from_str(request_json) {
             Ok(v) => v,
             Err(e) => {
-                return serde_json::json!({ "ok": false, "error": format!("invalid-json: {e}") })
-                    .to_string()
+                return serde_json::json!({
+                    "schemaVersion": WIRE_SCHEMA_VERSION,
+                    "ok": false,
+                    "error": format!("invalid-json: {e}")
+                })
+                .to_string()
             }
         };
         let cmd = parsed
@@ -1922,40 +2126,89 @@ impl RustJobDeckHost {
                     "mpck-invoke-wasm",
                 ];
                 serde_json::json!({
+                    "schemaVersion": WIRE_SCHEMA_VERSION,
                     "ok": true,
+                    "error": null,
                     "host": "rust-job-deck-host",
                     "commands": PIPE_COMMANDS,
+                    "result": {
+                        "schemaVersion": WIRE_SCHEMA_VERSION,
+                        "host": "rust-job-deck-host",
+                        "commands": PIPE_COMMANDS,
+                        "facts": ["zone.name", "combat.active", "position.x", "position.y", "position.z"],
+                        "routines": self.deck,
+                        "liveQualified": false,
+                        "note": "Catalog availability is not session readiness or permission.",
+                    },
                 })
                 .to_string()
             }
-            "state" | "status" => serde_json::json!({
-                "ok": true,
-                "mode": if self.lease.is_some() { "leased" } else { "observe" },
-                "connected_hwnd": self.connected_hwnd,
-                "selected_workspace": self.selected_workspace,
-                "audio_loopback_pid": self.audio_loopback_pid,
-                "lease_owner": self.lease.as_ref().map(|l| l.owner()),
-                "paused": self.paused,
-                "stopped": self.stopped,
-                "deck_len": self.deck.len(),
-                "steps_executed": self.step_counter,
-                "reconciled_interrupted_count": self.scheduler.reconciled_interrupted().len(),
-                "damaged_journal_count": self.scheduler.damaged_journals().len(),
-            })
-            .to_string(),
-            "snapshot" => serde_json::json!({
-                "ok": true,
-                "snapshot": {
-                    "schemaVersion": 1,
-                    "host": "rust-job-deck-host",
-                    "connectedHwnd": self.connected_hwnd,
-                    "deck": self.deck,
-                }
-            })
-            .to_string(),
-            "catalog" | "deck-list" => {
-                serde_json::json!({ "ok": true, "cards": self.deck }).to_string()
+            "state" | "status" => {
+                let mode = if self.lease.is_some() {
+                    "leased"
+                } else {
+                    "observe"
+                };
+                let lease_owner = self.lease.as_ref().map(|l| l.owner());
+                let reconciled_interrupted_count = self.scheduler.reconciled_interrupted().len();
+                let damaged_journal_count = self.scheduler.damaged_journals().len();
+                serde_json::json!({
+                    "schemaVersion": WIRE_SCHEMA_VERSION,
+                    "ok": true,
+                    "error": null,
+                    "mode": mode,
+                    "connected_hwnd": self.connected_hwnd,
+                    "selected_workspace": self.selected_workspace,
+                    "audio_loopback_pid": self.audio_loopback_pid,
+                    "lease_owner": lease_owner,
+                    "paused": self.paused,
+                    "stopped": self.stopped,
+                    "deck_len": self.deck.len(),
+                    "steps_executed": self.step_counter,
+                    "reconciled_interrupted_count": reconciled_interrupted_count,
+                    "damaged_journal_count": damaged_journal_count,
+                    "result": {
+                        "mode": mode,
+                        "connectedHwnd": self.connected_hwnd,
+                        "selectedWorkspace": self.selected_workspace,
+                        "audioLoopbackPid": self.audio_loopback_pid,
+                        "leaseOwner": lease_owner,
+                        "paused": self.paused,
+                        "stopped": self.stopped,
+                        "deckLen": self.deck.len(),
+                        "stepsExecuted": self.step_counter,
+                        "reconciledInterruptedCount": reconciled_interrupted_count,
+                        "damagedJournalCount": damaged_journal_count,
+                    },
+                })
+                .to_string()
             }
+            "snapshot" => {
+                let bridge_result = self.build_bridge_snapshot_result();
+                serde_json::json!({
+                    "schemaVersion": WIRE_SCHEMA_VERSION,
+                    "ok": true,
+                    "error": null,
+                    "result": bridge_result,
+                    "snapshot": {
+                        "schemaVersion": WIRE_SCHEMA_VERSION,
+                        "host": "rust-job-deck-host",
+                        "connectedHwnd": self.connected_hwnd,
+                        "deck": self.deck,
+                    }
+                })
+                .to_string()
+            }
+            "catalog" | "deck-list" => serde_json::json!({
+                "schemaVersion": WIRE_SCHEMA_VERSION,
+                "ok": true,
+                "error": null,
+                "cards": self.deck,
+                "result": {
+                    "cards": self.deck,
+                },
+            })
+            .to_string(),
             "deck-add" => {
                 let card = parsed.get("card").and_then(|v| v.as_str()).unwrap_or("");
                 if card.trim().is_empty() {
@@ -5487,11 +5740,51 @@ impl RustJobDeckHost {
                             || v.mana_ratio.is_some()
                             || v.energy_ratio.is_some()
                     });
+                    let bridge_candidate = BridgeObservedContext {
+                        identity: snap.identity.clone(),
+                        zone: snap.zone.clone(),
+                        in_combat: snap.booleans.in_combat,
+                        position: snap.position,
+                    };
+                    let snap_has_bridge_facts = bridge_candidate.zone.is_some()
+                        || bridge_candidate.in_combat.is_some()
+                        || bridge_candidate.position.is_some();
                     let res = if merge_provider_slot {
                         self.data_server.ingest_provider_patch(snap)
                     } else {
                         self.data_server.ingest_adapter_snapshot(snap)
                     }?;
+                    if !merge_provider_slot {
+                        self.bridge_context_observation = bridge_candidate
+                            .identity
+                            .provider_present
+                            .then_some(bridge_candidate);
+                    } else if !bridge_candidate.identity.provider_present {
+                        let same_provider =
+                            self.bridge_context_observation
+                                .as_ref()
+                                .is_some_and(|prev| {
+                                    prev.identity.game_id == bridge_candidate.identity.game_id
+                                        && prev.identity.target_pid
+                                            == bridge_candidate.identity.target_pid
+                                        && prev.identity.target_hwnd
+                                            == bridge_candidate.identity.target_hwnd
+                                        && prev.identity.provider_id
+                                            == bridge_candidate.identity.provider_id
+                                });
+                        let merged_absent = self
+                            .data_server
+                            .categorized
+                            .context()
+                            .observation_identity
+                            .as_ref()
+                            .is_none_or(|id| !id.provider_present);
+                        if same_provider || merged_absent {
+                            self.bridge_context_observation = None;
+                        }
+                    } else if snap_has_bridge_facts {
+                        self.bridge_context_observation = Some(bridge_candidate);
+                    }
                     let after_res = self.data_server.categorized.resources();
                     let after_has_any_vital = after_res.observed_vitals.health_ratio.is_some()
                         || after_res.observed_vitals.mana_ratio.is_some()
@@ -5954,15 +6247,18 @@ impl RustJobDeckHost {
                             .publish_recorded_observation(&obs)
                             .map(|rev| (rev, obs))
                     }) {
-                    Ok((rev, obs)) => serde_json::json!({
-                        "ok": true,
-                        "replay_namespace": obs.replay_namespace.as_str(),
-                        "context_revision": rev,
-                        "virtual_time_ms": obs.clock.virtual_time_ms,
-                        "modalities": obs.modalities,
-                        "may_dispatch": self.data_server.categorized.governance().may_dispatch,
-                    })
-                    .to_string(),
+                    Ok((rev, obs)) => {
+                        self.bridge_context_observation = None;
+                        serde_json::json!({
+                            "ok": true,
+                            "replay_namespace": obs.replay_namespace.as_str(),
+                            "context_revision": rev,
+                            "virtual_time_ms": obs.clock.virtual_time_ms,
+                            "modalities": obs.modalities,
+                            "may_dispatch": self.data_server.categorized.governance().may_dispatch,
+                        })
+                        .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -7309,8 +7605,12 @@ pub fn route_deck_command(request_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(request_json) {
         Ok(v) => v,
         Err(e) => {
-            return serde_json::json!({ "ok": false, "error": format!("invalid-json: {e}") })
-                .to_string()
+            return serde_json::json!({
+                "schemaVersion": WIRE_SCHEMA_VERSION,
+                "ok": false,
+                "error": format!("invalid-json: {e}")
+            })
+            .to_string()
         }
     };
     let cmd = parsed
@@ -7319,32 +7619,69 @@ pub fn route_deck_command(request_json: &str) -> String {
         .unwrap_or("")
         .to_ascii_lowercase();
     match cmd.as_str() {
-        "ping" => serde_json::json!({ "ok": true, "pong": true, "host": "maelstrom-platform" })
-            .to_string(),
-        "capabilities" => serde_json::json!({
+        "ping" => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
             "ok": true,
+            "error": null,
+            "pong": true,
+            "host": "maelstrom-platform"
+        })
+        .to_string(),
+        "capabilities" => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
+            "ok": true,
+            "error": null,
             "host": "maelstrom-platform",
-            "commands": ["ping", "capabilities", "state", "snapshot", "catalog"]
+            "commands": ["ping", "capabilities", "state", "snapshot", "catalog"],
+            "result": {
+                "schemaVersion": WIRE_SCHEMA_VERSION,
+                "host": "maelstrom-platform",
+                "commands": ["ping", "capabilities", "state", "snapshot", "catalog"],
+                "liveQualified": false,
+            }
         })
         .to_string(),
         "state" => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
             "ok": true,
+            "error": null,
             "state": "idle",
-            "mode": "observe"
+            "mode": "observe",
+            "result": {
+                "state": "idle",
+                "mode": "observe"
+            }
         })
         .to_string(),
         "snapshot" => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
             "ok": true,
-            "snapshot": { "schemaVersion": 1, "host": "maelstrom-platform" }
+            "error": null,
+            "result": {
+                "connected": false,
+                "facts": null,
+                "aliases": [],
+                "unavailable": BRIDGE_FACT_IDS,
+                "freshnessSeconds": 2,
+                "note": "Absent readings are unknown. No vitals or context facts are inferred from defaults."
+            },
+            "snapshot": { "schemaVersion": WIRE_SCHEMA_VERSION, "host": "maelstrom-platform" }
         })
         .to_string(),
         "catalog" => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
             "ok": true,
-            "cards": []
+            "error": null,
+            "cards": [],
+            "result": { "cards": [] }
         })
         .to_string(),
-        _ => serde_json::json!({ "ok": false, "error": format!("unsupported-command:{cmd}") })
-            .to_string(),
+        _ => serde_json::json!({
+            "schemaVersion": WIRE_SCHEMA_VERSION,
+            "ok": false,
+            "error": format!("unsupported-command:{cmd}")
+        })
+        .to_string(),
     }
 }
 
@@ -12205,5 +12542,349 @@ mod tests {
             assert_eq!(paused_replay["ok"], false);
             assert_eq!(paused_replay["error"], "host-paused-or-stopped");
         }
+    }
+
+    #[test]
+    fn bridge_wire_envelope_versions_read_only_commands_and_projects_observed_facts_fail_closed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 100).expect("open host");
+
+        // 1. All 4 read-only bridge commands + unknown command carry `schemaVersion: 1` and
+        //    preserve legacy top-level keys alongside `result`.
+        for (cmd, legacy_key) in [
+            ("capabilities", "commands"),
+            ("catalog", "cards"),
+            ("state", "mode"),
+            ("snapshot", "snapshot"),
+        ] {
+            let reply: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &serde_json::json!({"command": cmd, "arguments": {}}).to_string(),
+                101,
+            ))
+            .expect("parse reply");
+            assert_eq!(reply["schemaVersion"], 1, "{cmd}: {reply}");
+            assert_eq!(reply["ok"], true, "{cmd}: {reply}");
+            assert!(reply["error"].is_null(), "{cmd}: {reply}");
+            assert!(reply["result"].is_object(), "{cmd}: {reply}");
+            assert!(reply.get(legacy_key).is_some(), "{cmd}: {reply}");
+        }
+
+        let unknown: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"no-such-bridge-cmd"}"#, 102))
+                .expect("parse unknown");
+        assert_eq!(unknown["schemaVersion"], 1, "{unknown}");
+        assert_eq!(unknown["ok"], false, "{unknown}");
+
+        // 2. Fresh host snapshot fails closed: disconnected, null facts, empty aliases, no boot
+        //    defaults (`Unknown` zone or `in_combat=false`) leaked into aliases.
+        let idle_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 103),
+        )
+        .expect("idle snapshot");
+        assert_eq!(idle_snap["result"]["connected"], false, "{idle_snap}");
+        assert!(idle_snap["result"]["facts"].is_null(), "{idle_snap}");
+        assert_eq!(
+            idle_snap["result"]["aliases"].as_array().unwrap().len(),
+            0,
+            "{idle_snap}"
+        );
+        let unavail = idle_snap["result"]["unavailable"].as_array().unwrap();
+        assert!(unavail.iter().any(|v| v == "zone.name"));
+        assert!(unavail.iter().any(|v| v == "combat.active"));
+        assert!(unavail.iter().any(|v| v == "position.x"));
+
+        // 3. Unattributed observation (no target_hwnd and no target_pid) never projects aliases.
+        let unattributed = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "unattr-1",
+                        "game_id": "wizard101",
+                        "provider_id": "test-probe",
+                        "provider_present": true,
+                        "captured_ms": 1_796_343_765_561u64
+                    },
+                    "zone": "WizardCity/WC_Hub",
+                    "booleans": { "in_combat": true }
+                }
+            })
+            .to_string(),
+            104,
+        );
+        assert!(unattributed.contains(r#""ok":true"#), "{unattributed}");
+        let unattr_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 105),
+        )
+        .expect("unattributed snapshot");
+        assert_eq!(unattr_snap["result"]["connected"], false, "{unattr_snap}");
+        assert!(unattr_snap["result"]["facts"].is_null(), "{unattr_snap}");
+        assert_eq!(
+            unattr_snap["result"]["aliases"].as_array().unwrap().len(),
+            0
+        );
+
+        // 4. Target-attributed live observation projects exact typed aliases and RFC-3339 UTC.
+        let captured_ms: u64 = 1_796_343_765_561; // 2026-12-04T00:22:45.561Z
+        let expected_utc = format_epoch_ms_rfc3339_utc(captured_ms).expect("valid utc");
+        assert_eq!(expected_utc.len(), 24);
+        assert!(expected_utc.ends_with('Z'));
+
+        let live_ingest = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "obs-live-1",
+                        "game_id": "wizard101",
+                        "provider_id": "w101-probe",
+                        "provider_present": true,
+                        "target_pid": 9001,
+                        "target_hwnd": 4096,
+                        "captured_ms": captured_ms
+                    },
+                    "zone": "WizardCity/WC_Hub",
+                    "position": [12.5, -4.25, 100.0],
+                    "booleans": { "in_combat": true }
+                }
+            })
+            .to_string(),
+            106,
+        );
+        assert!(live_ingest.contains(r#""ok":true"#), "{live_ingest}");
+
+        let live_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 107),
+        )
+        .expect("live snapshot");
+        assert_eq!(live_snap["schemaVersion"], 1);
+        assert_eq!(live_snap["result"]["connected"], true, "{live_snap}");
+        assert_eq!(
+            live_snap["result"]["facts"]["targetId"],
+            "hwnd:4096:pid:9001"
+        );
+        assert_eq!(live_snap["result"]["facts"]["source"], "w101-probe");
+        assert_eq!(live_snap["result"]["facts"]["observedUtc"], expected_utc);
+        assert_eq!(live_snap["result"]["facts"]["gameId"], "wizard101");
+
+        let aliases = live_snap["result"]["aliases"].as_array().unwrap();
+        assert_eq!(aliases.len(), 5, "{live_snap}");
+        let find_alias = |id: &str| {
+            aliases
+                .iter()
+                .find(|a| a["id"] == id)
+                .unwrap_or_else(|| panic!("missing alias {id} in {live_snap}"))
+        };
+        assert_eq!(find_alias("zone.name")["dataType"], "STRING");
+        assert_eq!(find_alias("zone.name")["value"], "WizardCity/WC_Hub");
+        assert_eq!(find_alias("combat.active")["dataType"], "BOOL");
+        assert_eq!(find_alias("combat.active")["value"], true);
+        assert_eq!(find_alias("position.x")["dataType"], "REAL");
+        assert_eq!(find_alias("position.x")["value"], 12.5);
+        assert_eq!(find_alias("position.y")["value"], -4.25);
+        assert_eq!(find_alias("position.z")["value"], 100.0);
+
+        let live_unavail = live_snap["result"]["unavailable"].as_array().unwrap();
+        assert!(!live_unavail.iter().any(|v| v == "zone.name"));
+        assert!(!live_unavail.iter().any(|v| v == "combat.active"));
+        assert!(live_unavail.iter().any(|v| v == "health"));
+        assert!(live_unavail.iter().any(|v| v == "nativeIdle"));
+
+        // 4b. A newer prompt-only sibling provider patch (`merge_provider_slot: true`) must NOT
+        //     launder the earlier provider's `zone`/`combat`/`position` under a newer `observedUtc`
+        //     or overwrite its `source`.
+        let prompt_patch = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "sensor-prompt-1",
+                        "game_id": "wizard101",
+                        "provider_id": "sensor:cached-frame",
+                        "provider_present": true,
+                        "target_pid": 9001,
+                        "target_hwnd": 4096,
+                        "captured_ms": captured_ms + 4_000
+                    },
+                    "active_ui_prompt": "Press X to Talk"
+                }
+            })
+            .to_string(),
+            107,
+        );
+        assert!(prompt_patch.contains(r#""ok":true"#), "{prompt_patch}");
+        let after_patch: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 107),
+        )
+        .expect("snapshot after prompt patch");
+        assert_eq!(
+            after_patch["result"]["facts"]["observedUtc"], expected_utc,
+            "prompt-only sibling patch must not launder zone/combat/position timestamp: {after_patch}"
+        );
+        assert_eq!(after_patch["result"]["facts"]["source"], "w101-probe");
+
+        // 5. Foreign window connect clears prior window facts so they never leak across targets.
+        let connect_other = host.handle_command(r#"{"command":"connect","hwnd":9999}"#, 108);
+        assert!(connect_other.contains(r#""ok":true"#), "{connect_other}");
+        let other_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 109),
+        )
+        .expect("other window snapshot");
+        assert_eq!(other_snap["result"]["connected"], true);
+        assert!(other_snap["result"]["facts"].is_null(), "{other_snap}");
+        assert_eq!(other_snap["result"]["aliases"].as_array().unwrap().len(), 0);
+
+        // 6. Foreign-window observation ingested while connected to hwnd 9999 is refused.
+        let foreign_ingest = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "obs-foreign-1",
+                        "game_id": "wizard101",
+                        "provider_id": "w101-probe",
+                        "provider_present": true,
+                        "target_pid": 9001,
+                        "target_hwnd": 4096,
+                        "captured_ms": captured_ms + 5_000
+                    },
+                    "zone": "ForeignZone"
+                }
+            })
+            .to_string(),
+            110,
+        );
+        assert!(foreign_ingest.contains(r#""ok":true"#), "{foreign_ingest}");
+        let foreign_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 111),
+        )
+        .expect("foreign snapshot");
+        assert!(foreign_snap["result"]["facts"].is_null(), "{foreign_snap}");
+        assert_eq!(
+            foreign_snap["result"]["aliases"].as_array().unwrap().len(),
+            0
+        );
+
+        // 7. Absent provider and disconnect withdraw facts cleanly.
+        let _ = host.handle_command(r#"{"command":"connect","hwnd":4096}"#, 112);
+        let live2_ingest = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "obs-live-2",
+                        "game_id": "wizard101",
+                        "provider_id": "w101-probe",
+                        "provider_present": true,
+                        "target_pid": 9001,
+                        "target_hwnd": 4096,
+                        "captured_ms": captured_ms + 6_000
+                    },
+                    "zone": "WizardCity/WC_Commons"
+                }
+            })
+            .to_string(),
+            113,
+        );
+        assert!(live2_ingest.contains(r#""ok":true"#), "{live2_ingest}");
+        let match_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 114),
+        )
+        .expect("matching snapshot");
+        assert_eq!(
+            match_snap["result"]["aliases"].as_array().unwrap().len(),
+            1,
+            "unobserved combat_active/position must stay absent: {match_snap}"
+        );
+        assert_eq!(
+            match_snap["result"]["aliases"][0]["value"],
+            "WizardCity/WC_Commons"
+        );
+
+        let _ = host.handle_command(r#"{"command":"disconnect"}"#, 115);
+        let disc_snap: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 116),
+        )
+        .expect("disconnected snapshot");
+        assert_eq!(disc_snap["result"]["connected"], false, "{disc_snap}");
+        assert!(disc_snap["result"]["facts"].is_null(), "{disc_snap}");
+        assert_eq!(disc_snap["result"]["aliases"].as_array().unwrap().len(), 0);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn golden_compat_maelstrom_fallback_bridge_decodes_rust_resident_replies() {
+        use maelstrom_fallback::maelstrom_bridge::{BridgeReply, NativeHostState};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 100).expect("open host");
+
+        // All 4 read-only commands must deserialize directly into `BridgeReply` with schemaVersion=1.
+        for cmd in ["capabilities", "catalog", "state", "snapshot"] {
+            let raw = host.handle_command(
+                &serde_json::json!({"command": cmd, "arguments": {}}).to_string(),
+                101,
+            );
+            let reply: BridgeReply = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| panic!("BridgeReply parse failed for {cmd}: {e}; raw={raw}"));
+            assert_eq!(reply.schema_version, Some(1), "{cmd}");
+            assert!(reply.ok, "{cmd}");
+            assert!(reply.result.is_some(), "{cmd}");
+        }
+
+        // Ingest a live observed snapshot and verify `NativeHostState::from_snapshot_json_at`
+        // projects exact typed facts when fresh and rejects them once stale (> 2s).
+        let captured_ms: u64 = 1_796_343_765_561;
+        let _ = host.handle_command(
+            &serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "golden-1",
+                        "game_id": "wizard101",
+                        "provider_id": "w101-probe",
+                        "provider_present": true,
+                        "target_pid": 7777,
+                        "target_hwnd": 8888,
+                        "captured_ms": captured_ms
+                    },
+                    "zone": "WizardCity/WC_Hub",
+                    "position": [12.5, -4.25, 100.0],
+                    "booleans": { "in_combat": true }
+                }
+            })
+            .to_string(),
+            102,
+        );
+
+        let snap_raw = host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 103);
+        let snap_reply: BridgeReply = serde_json::from_str(&snap_raw).expect("BridgeReply");
+        assert_eq!(snap_reply.schema_version, Some(1));
+        assert!(snap_reply.ok);
+        let result = snap_reply.result.as_ref().expect("snapshot result");
+
+        let fresh_now = UNIX_EPOCH + Duration::from_millis(captured_ms + 500);
+        let state = NativeHostState::from_snapshot_json_at(result, fresh_now);
+        assert!(state.connected);
+        assert!(state.observation_is_fresh(fresh_now));
+        assert_eq!(state.game_id.as_deref(), Some("wizard101"));
+        assert_eq!(state.target_id.as_deref(), Some("hwnd:8888:pid:7777"));
+        assert_eq!(state.source.as_deref(), Some("w101-probe"));
+        assert_eq!(state.zone_name.as_deref(), Some("WizardCity/WC_Hub"));
+        assert_eq!(state.combat_active, Some(true));
+        assert_eq!(state.position, Some([12.5, -4.25, 100.0]));
+        assert_eq!(state.health_current, None);
+        assert_eq!(state.native_idle, None);
+
+        // Stale timestamp (> 2s) drops every projected alias fail-closed.
+        let stale_now = UNIX_EPOCH + Duration::from_millis(captured_ms + 5_000);
+        let stale_state = NativeHostState::from_snapshot_json_at(result, stale_now);
+        assert!(stale_state.connected);
+        assert!(!stale_state.observation_is_fresh(stale_now));
+        assert_eq!(stale_state.zone_name, None);
+        assert_eq!(stale_state.combat_active, None);
+        assert_eq!(stale_state.position, None);
     }
 }

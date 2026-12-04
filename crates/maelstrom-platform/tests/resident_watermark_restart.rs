@@ -603,3 +603,85 @@ fn live_serve_pipe_keyed_step_retry_recovers_lost_reply_and_accepts_camel_case_r
     );
     assert_eq!(conflict["ok"], false, "{conflict}");
 }
+
+#[test]
+fn resident_serve_pipe_answers_bridge_read_only_commands_and_projects_live_observed_facts() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let root = tempfile::tempdir().unwrap();
+    let pipe = pipe_name_for_root(root.path());
+    let _host = Host::start(root.path());
+
+    // 1. All 4 maelstrom-bridge read-only commands must carry schemaVersion=1 and result.
+    for cmd in ["capabilities", "catalog", "state", "snapshot"] {
+        let reply = call(&pipe, json!({"command": cmd, "arguments": {}}));
+        assert_eq!(reply["schemaVersion"], 1, "{cmd}: {reply}");
+        assert_eq!(reply["ok"], true, "{cmd}: {reply}");
+        assert!(reply["error"].is_null(), "{cmd}: {reply}");
+        assert!(reply["result"].is_object(), "{cmd}: {reply}");
+    }
+
+    // Idle host snapshot reports disconnected with zero projected aliases.
+    let idle = call(&pipe, json!({"command": "snapshot", "arguments": {}}));
+    assert_eq!(idle["result"]["connected"], false, "{idle}");
+    assert!(idle["result"]["facts"].is_null(), "{idle}");
+    assert_eq!(idle["result"]["aliases"].as_array().unwrap().len(), 0);
+
+    // 2. Ingest a fresh target-attributed observation using current wall-clock UTC ms so
+    //    `maelstrom-bridge` freshness (<= 2s) accepts it live over the named pipe.
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let ingested = call(
+        &pipe,
+        json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "observation_id": "bridge-live-1",
+                    "game_id": "wizard101",
+                    "provider_id": "resident-test",
+                    "provider_present": true,
+                    "target_pid": 4242,
+                    "target_hwnd": 8192,
+                    "captured_ms": now_ms
+                },
+                "zone": "WizardCity/WC_Hub",
+                "position": [12.5, -4.25, 100.0],
+                "booleans": { "in_combat": false }
+            }
+        }),
+    );
+    assert_eq!(ingested["ok"], true, "{ingested}");
+
+    let live = call(&pipe, json!({"command": "snapshot", "arguments": {}}));
+    assert_eq!(live["schemaVersion"], 1, "{live}");
+    assert_eq!(live["ok"], true, "{live}");
+    assert_eq!(live["result"]["connected"], true, "{live}");
+    assert_eq!(live["result"]["facts"]["targetId"], "hwnd:8192:pid:4242");
+    assert_eq!(live["result"]["facts"]["gameId"], "wizard101");
+    assert_eq!(live["result"]["facts"]["source"], "resident-test");
+    assert_eq!(
+        live["result"]["aliases"].as_array().unwrap().len(),
+        5,
+        "{live}"
+    );
+
+    // Under `w101-builtin`, exercise the real `maelstrom-fallback` pipe client directly against
+    // this live `maelstrom-runner --serve-pipe` subprocess.
+    #[cfg(feature = "w101-builtin")]
+    {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let state = maelstrom_fallback::maelstrom_bridge::poll_snapshot_blocking(
+            root.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("live maelstrom-fallback bridge poll_snapshot_blocking");
+        assert!(state.connected);
+        assert_eq!(state.zone_name.as_deref(), Some("WizardCity/WC_Hub"));
+        assert_eq!(state.combat_active, Some(false));
+        assert_eq!(state.position, Some([12.5, -4.25, 100.0]));
+        assert_eq!(state.health_current, None);
+    }
+}
