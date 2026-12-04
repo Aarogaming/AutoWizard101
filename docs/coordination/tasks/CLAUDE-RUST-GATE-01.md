@@ -38,7 +38,7 @@ stricter, list the difference here.
 | Claim evidence | `cargo xtask verify-claims [--strict]` | retired |
 | Local gate and hooks | `cargo xtask gate`, `.githooks/` | retired |
 | Bridge export parity | `cargo xtask verify-ffi-abi`, gate check `abi` | retired |
-| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` | no gate calls it; `tools/check_project_board.py` is still copied into the desktop package |
+| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` | no gate calls it; `tools/check_project_board.py` left the desktop package on 2026-12-04 and is not yet retired |
 
 CI runs the four document gates only through `cargo xtask check` in `rust-tests`, which fails on an
 empty file list. The same job runs the stamp audit on full history.

@@ -84,7 +84,7 @@ Get-ChildItem -LiteralPath $librarySource -Recurse -File | ForEach-Object {
 @('.', 'Lib', 'DLLs', '../../tools') | Set-Content -LiteralPath (Join-Path $runtime 'python312._pth') -Encoding ascii
 $tools = Join-Path $release 'tools'
 New-Item -ItemType Directory -Path $tools | Out-Null
-foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py', 'potion_motion_board.py', 'macro_pipeline.py', 'check_catalog_parity.py', 'catalog_parity_map.py', 'check_core_pack_contract_gates.py', 'pack_authoring_flow.py', 'post_patch_gate.py', 'check_project_board.py')) {
+foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py', 'potion_motion_board.py', 'macro_pipeline.py', 'check_catalog_parity.py', 'catalog_parity_map.py', 'check_core_pack_contract_gates.py', 'pack_authoring_flow.py', 'post_patch_gate.py')) {
     Copy-Item -LiteralPath (Join-Path $repo "tools/$name") -Destination $tools
 }
 $researchDir = Join-Path $release 'research'

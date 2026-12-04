@@ -33,7 +33,7 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
   1. Switch MCP launch documentation/configs from `tools/maelstrom_mcp_server.py` to native `rmcp` (`maelstrom-runner --serve-mcp`).
   2. Archive/remove `tools/maelstrom_mcp_server.py` and migrate any remaining Python-only contract tests to Rust `mcp_host.rs` tests.
   3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in. (Fixtures checked in 2026-12-02: `crates/maelstrom-core/tests/fixtures/autofill-python-oracle.jsonl`, zero field differences apart from two deliberate Rust changes; see `PROP-AUTOFILL-RUST-01`. Removed 2026-12-02 together with its test and the corpus generator.)
-- **Retained Python Tools:** `tools/check_project_board.py` (copied into the desktop package), `tools/replay_scorecard.py` and `tools/adapter_manifest.py` remain — they are tooling, not runtime hosts. The commit gate and its checks are Rust (`cargo xtask gate`).
+- **Retained Python Tools:** `tools/check_project_board.py` (no longer copied into the desktop package), `tools/replay_scorecard.py` and `tools/adapter_manifest.py` remain — they are tooling, not runtime hosts. The commit gate and its checks are Rust (`cargo xtask gate`).
 
 ### Stage R2 — Switch Packaging & Retire `MaelstromSetup.exe` *(After `Bundle 3D-2` Live Bounded `Play`)*
 - **Prerequisite:** Live bounded `Play` qualification passes on Minecraft (`Sprint`/`Sneak`, `CursorLockGuard`, verified cleanup) and Wizard101 (Gap 4 `ScopedHookTransaction`, Pet Dance / Fairgrounds under `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`), plus 1 clean install/uninstall cycle via `scripts/build_desktop_rust.ps1`.

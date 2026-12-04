@@ -29,6 +29,11 @@ another agent has uncommitted changes in.
 - `docs/INDEX.md`, `docs/REPOSITORY_REUSE_REVIEW.md`
 - this brief
 
+Packaging, with the owner's approval of 2026-12-04: `scripts/build_desktop.ps1` and
+`desktop_package_audit.rs` stop listing `tools/check_project_board.py`. The package carries no
+`docs/coordination/` board for it to check and nothing packaged calls it. The other copied tools stay:
+the package does not ship `maelstrom-runner`, so their Rust versions are not available there.
+
 ## Rule for each slice
 
 Port or confirm the Rust check, show it agrees with the Python one on the repository and on injected

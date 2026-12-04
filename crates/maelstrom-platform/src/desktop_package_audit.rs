@@ -40,7 +40,6 @@ pub const REQUIRED_PACKAGED_TOOLS: &[(&str, &str)] = &[
         "check_core_pack_contract_gates.py",
         "G2 acceptance gate runner",
     ),
-    ("check_project_board.py", "board validation"),
     ("pack_authoring_flow.py", "navigable authoring flow (G11)"),
     (
         "post_patch_gate.py",
