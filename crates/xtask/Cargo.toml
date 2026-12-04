@@ -9,3 +9,4 @@ profile = "presentation"
 [dependencies]
 maelstrom-core = { path = "../maelstrom-core" }
 serde_json = "1.0"
+toml = "0.8"

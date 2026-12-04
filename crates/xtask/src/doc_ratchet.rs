@@ -2,7 +2,7 @@
 //! of source files without a `//!` header may stay flat or shrink, never grow.
 //!
 //! Checks that a comment exists, not that it is true. Kept out of `tools/glassbox_baseline.json`
-//! because the older checker rewrites that file and would drop these counts. A crate or count
+//! so each ratchet owns and rewrites only its own file. A crate or count
 //! missing from the baseline is treated as zero, so it fails closed.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::{
+use crate::glassbox::{
     collect_crate_rust_files, mask_cfg_test_items, mask_rust_code, parse_workspace_members,
 };
 
