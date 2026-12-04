@@ -80,6 +80,8 @@ OPTIONS:
                                Read-only offline fixture manifest integrity check (Rust counterpart to tools/check_fixture_integrity.py; exit 0=pass, 1=fail).
     --check-desktop-package [--script <PATH>] [--root <PATH>]
                                Read-only audit of scripts/build_desktop.ps1 tools/$name list (Rust counterpart to tools/check_desktop_package.py; exit 0=pass, 1=gaps, 2=error).
+    --game-pack <create|replay|evaluate|compare|check-gates> ...
+                               Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -985,6 +987,126 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Err(err) => {
                 eprintln!("ERROR: {err}");
                 std::process::exit(2);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--game-pack") {
+        use maelstrom_platform::offline_game_pack::{
+            check_core_pack_contract_gates, compare_pack_versions, evaluate_game_pack,
+            format_session_replay_summary, new_pack, parse_game_pack_args, save_pack,
+            write_evaluation_report_checked, GamePackCliCommand,
+        };
+        let cmd = match parse_game_pack_args(&args) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        };
+        match cmd {
+            GamePackCliCommand::Create {
+                pack_id,
+                title,
+                game_id,
+                library,
+            } => match new_pack(&pack_id, &title, &game_id)
+                .and_then(|pack| save_pack(&pack, &library, None))
+            {
+                Ok(path) => {
+                    println!("Created draft pack: {}", path.display());
+                    return Ok(());
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    std::process::exit(2);
+                }
+            },
+            GamePackCliCommand::Replay {
+                manifest,
+                pack,
+                proposals,
+            } => match format_session_replay_summary(&manifest, pack.as_deref(), proposals) {
+                Ok(output) => {
+                    print!("{output}");
+                    return Ok(());
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    std::process::exit(2);
+                }
+            },
+            GamePackCliCommand::Evaluate {
+                pack,
+                session,
+                report,
+                expected,
+            } => {
+                let eval_result = evaluate_game_pack(&pack, &session, expected.as_deref())
+                    .and_then(|rep| {
+                        write_evaluation_report_checked(
+                            &pack,
+                            &session,
+                            expected.as_deref(),
+                            &report,
+                            &rep,
+                        )?;
+                        Ok(rep)
+                    });
+                match eval_result {
+                    Ok(rep) => {
+                        let pack_id = rep["pack"]["id"].as_str().unwrap_or("");
+                        let pack_ver = rep["pack"]["version"].as_str().unwrap_or("");
+                        let obs = rep["observations"].as_u64().unwrap_or(0);
+                        let unmatched = rep["unmatched_observations"].as_u64().unwrap_or(0);
+                        let total_props: u64 = rep["proposals_by_skill"]
+                            .as_object()
+                            .map(|m| m.values().filter_map(|v| v.as_u64()).sum())
+                            .unwrap_or(0);
+                        println!("Offline replay evidence saved: {}", report.display());
+                        println!(
+                            "Pack {pack_id}@{pack_ver}; observations={obs}; proposals={total_props}; unmatched={unmatched}"
+                        );
+                        println!(
+                            "dispatches=0 verified_outcomes=0 qualification=draft_replay_evidence_only"
+                        );
+                        let passed = rep
+                            .get("expectations")
+                            .and_then(|e| e.get("passed"))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true);
+                        if !passed {
+                            std::process::exit(1);
+                        }
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        eprintln!("ERROR: {err}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            GamePackCliCommand::Compare {
+                first,
+                second,
+                session,
+            } => match compare_pack_versions(&first, &second, &session) {
+                Ok(rep) => {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                    return Ok(());
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    std::process::exit(2);
+                }
+            },
+            GamePackCliCommand::CheckGates { pack_dir, expect } => {
+                let report = check_core_pack_contract_gates(&pack_dir, expect.as_deref());
+                print!("{}", report.format_table());
+                if !report.passed() {
+                    std::process::exit(1);
+                }
+                return Ok(());
             }
         }
     }

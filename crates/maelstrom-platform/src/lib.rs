@@ -38,6 +38,7 @@ pub mod leaf_executor;
 pub mod ll_input_hooks;
 pub mod mcp_host;
 pub mod mpck_tools;
+pub mod offline_game_pack;
 pub mod onboard_attach;
 pub mod operation_scheduler;
 pub mod overlay_renderer;
