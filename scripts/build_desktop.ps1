@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$PythonHome,
     [string]$FFmpegHome,
     [switch]$Zip,
@@ -48,8 +48,8 @@ if ($LASTEXITCODE -ne 0 -or $ffprobeOutput.Count -eq 0) { throw 'ffprobe did not
 $ffprobeVersion = $ffprobeOutput[0]
 Push-Location $repo
 try {
-    & cargo build --offline --release -j 2 -p maelstrom-ffi
-    if ($LASTEXITCODE -ne 0) { throw 'maelstrom_ffi.dll release build failed.' }
+    & cargo build --locked --offline --release -j 2 -p maelstrom-ffi -p maelstrom-platform
+    if ($LASTEXITCODE -ne 0) { throw 'Rust runtime release build failed.' }
 } finally { Pop-Location }
 # Each build gets a fresh output. Never clean a folder that could contain user data.
 $release = Join-Path $repo ('.local/releases/Maelstrom-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
@@ -84,18 +84,14 @@ Get-ChildItem -LiteralPath $librarySource -Recurse -File | ForEach-Object {
 @('.', 'Lib', 'DLLs', '../../tools') | Set-Content -LiteralPath (Join-Path $runtime 'python312._pth') -Encoding ascii
 $tools = Join-Path $release 'tools'
 New-Item -ItemType Directory -Path $tools | Out-Null
-foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py', 'potion_motion_board.py', 'macro_pipeline.py', 'check_catalog_parity.py', 'catalog_parity_map.py', 'check_core_pack_contract_gates.py', 'pack_authoring_flow.py', 'post_patch_gate.py', 'check_project_board.py', 'build_knowledge_db.py')) {
+foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py', 'potion_motion_board.py', 'macro_pipeline.py', 'check_catalog_parity.py', 'catalog_parity_map.py', 'check_core_pack_contract_gates.py', 'pack_authoring_flow.py', 'post_patch_gate.py', 'check_project_board.py')) {
     Copy-Item -LiteralPath (Join-Path $repo "tools/$name") -Destination $tools
 }
 $researchDir = Join-Path $release 'research'
 New-Item -ItemType Directory -Path $researchDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'research/game_knowledge_schema.sql') -Destination (Join-Path $researchDir 'game_knowledge_schema.sql')
 $rustRunner = Join-Path $repo 'target/release/maelstrom-runner.exe'
-if (Test-Path -LiteralPath $rustRunner -PathType Leaf) {
-    & $rustRunner --build-knowledge-db (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
-} else {
-    & (Join-Path $runtime 'python.exe') (Join-Path $tools 'build_knowledge_db.py') (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
-}
+& $rustRunner --build-knowledge-db (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
 if ($LASTEXITCODE -ne 0) { throw 'SQLite knowledge DB build failed.' }
 if (Test-Path -LiteralPath (Join-Path $repo 'games') -PathType Container) {
     Copy-Item -LiteralPath (Join-Path $repo 'games') -Destination $release -Recurse
