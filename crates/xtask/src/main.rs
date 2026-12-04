@@ -12,7 +12,11 @@
 //! - `cargo xtask scorecard`: Evaluates `tools/fixtures/replay_scorecard_baseline.json`.
 //! - `cargo xtask verify-glassbox`: Scans all workspace Rust sources against `tools/glassbox_baseline.json`
 //!   (zero stubs, unwrap/expect ratchet, undocumented `unsafe` ratchet, ambient authority ratchet).
-//! - `cargo xtask check`: Runs all five checks.
+//! - `cargo xtask verify-docs`: Documentation ratchet against `crates/xtask/doc_baseline.json`.
+//! - `cargo xtask update-doc-baseline [root]`: Lowers that baseline; never raises it.
+//! - `cargo xtask check`: Runs all six checks.
+
+mod doc_ratchet;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -1016,8 +1020,11 @@ fn run_all(root: &Path) -> Result<(), String> {
     let ffi = verify_ffi_abi(root)?;
     let cases = verify_scorecard(root)?;
     let gb = verify_glassbox_baseline(root)?;
+    let docs = doc_ratchet::verify(root)?;
     println!(
-        "xtask check: PASS (packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
+        "xtask check: PASS (undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
+        docs[0],
+        docs[1],
         gb.crate_count,
         gb.total_unwrap_expect,
         gb.total_undocumented_unsafe,
@@ -1038,6 +1045,13 @@ fn main() {
         "verify-ffi-abi" => {
             verify_ffi_abi(&root).map(|n| println!("verify-ffi-abi: PASS ({n} imports)"))
         }
+        "verify-docs" => doc_ratchet::verify(&root).map(|n| {
+            println!("verify-docs: PASS (undocumented_pub_types={}, missing_module_header={})", n[0], n[1])
+        }),
+        "update-doc-baseline" => {
+            let target = args.get(2).map_or_else(|| root.clone(), PathBuf::from);
+            doc_ratchet::update_baseline(&target)
+        }
         "scorecard" => verify_scorecard(&root).map(|n| println!("scorecard: PASS ({n} cases)")),
         "verify-glassbox" => verify_glassbox_baseline(&root).map(|gb| {
             println!(
@@ -1049,7 +1063,7 @@ fn main() {
             )
         }),
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox | verify-docs | update-doc-baseline)"
         )),
     });
     if let Err(err) = res {

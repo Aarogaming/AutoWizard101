@@ -79,7 +79,7 @@ Run from this repository root in PowerShell. Routine dependency additions inside
   - **Module & public type headers:** State what the component owns, why it exists, which safety boundary or spec/proposal it enforces, and how it fails closed.
   - **Thresholds, offsets & constants:** Document the source or rationale for non-obvious thresholds, memory offsets, scan codes, bitmasks, and timeouts (never bare unexplained magic numbers).
   - **Safety, state & `unsafe` paths:** Document preconditions, postconditions, and side effects on lease/hook/cleanup paths, and pair every `unsafe` Win32/COM/FFI block with a `// SAFETY:` (or `/// # Safety`) comment explaining why the invariants hold.
-  - **Mechanical markers & baselines:** Mark zero-heap scan-loop functions `/// hot_path`, provably infallible unwrap/expect calls `// INFALLIBLE: <reason>`, and maintain `0` `todo!()`/`unimplemented!()`. Per-crate non-test unwrap/undocumented-unsafe/ambient baselines in `tools/glassbox_baseline.json` may only shrink.
+  - **Mechanical markers & baselines:** Mark zero-heap scan-loop functions `/// hot_path`, provably infallible unwrap/expect calls `// INFALLIBLE: <reason>`, and maintain `0` `todo!()`/`unimplemented!()`. Per-crate non-test unwrap/undocumented-unsafe/ambient baselines in `tools/glassbox_baseline.json` may only shrink. So may the counts of undocumented `pub` types and of source files without a `//!` header, in `crates/xtask/doc_baseline.json` (`cargo xtask verify-docs`; keep new comments short and about why).
   - **No stale comments:** Update comments in the same commit whenever behavior or invariants change.
 
 ## Definition of Done
