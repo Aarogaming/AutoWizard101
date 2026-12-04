@@ -742,8 +742,9 @@ const MAX_LOOPBACK_QUERY_BYTES: u64 = 256;
 const LOOPBACK_IO_TIMEOUT_MS: u64 = 50;
 /// Non-blocking poll interval (`ms`) while reading a single loopback query line.
 const LOOPBACK_READ_POLL_STEP_MS: u64 = 5;
-/// Maximum poll iterations (`10 * 5 ms = 50 ms`) before dropping a stalled local client so a
-/// slow caller cannot block topic ingestion or starve other loopback readers (`P-22`).
+/// Maximum empty polls (about `10 * 5 ms = 50 ms` of waiting, more where timers are coarse) before
+/// a stalled local client is refused. This bounds each stall; clients are still served one at a
+/// time, so several stalled ones add up (`P-22`).
 const LOOPBACK_READ_MAX_POLL_STEPS: usize = 10;
 
 fn parse_strict_loopback_addr(bind_addr: &str) -> std::io::Result<SocketAddr> {
@@ -762,17 +763,26 @@ fn parse_strict_loopback_addr(bind_addr: &str) -> std::io::Result<SocketAddr> {
     Ok(addr)
 }
 
-/// Reads at most [`MAX_LOOPBACK_QUERY_BYTES`] of a single query line from `stream` in non-blocking
-/// mode, invoking `on_wait` on each `WouldBlock` poll step so the broadcast worker continues
-/// draining topic updates without stalling (`P-22`). Returns `Err("query-timeout")` if a slow
-/// client sends no newline/EOF within the bounded 50 ms budget.
-fn read_bounded_loopback_line_nonblocking<F: FnMut()>(
+/// Reads at most [`MAX_LOOPBACK_QUERY_BYTES`] of a single query line from `stream`, invoking
+/// `on_wait` on each empty poll so the broadcast worker keeps draining topic updates (`P-22`).
+/// A client that sends no newline or EOF within the poll budget is refused with
+/// `Err("query-timeout")`; its partial line is never executed. The stream is returned in blocking
+/// mode with a bounded write timeout on every path, ready for the reply.
+fn read_bounded_loopback_line<F: FnMut()>(
+    stream: &mut std::net::TcpStream,
+    on_wait: F,
+) -> Result<String, &'static str> {
+    let _ = stream.set_nonblocking(true);
+    let line = poll_loopback_line(stream, on_wait);
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(LOOPBACK_IO_TIMEOUT_MS)));
+    line
+}
+
+fn poll_loopback_line<F: FnMut()>(
     stream: &mut std::net::TcpStream,
     mut on_wait: F,
 ) -> Result<String, &'static str> {
-    let _ = stream.set_nonblocking(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(LOOPBACK_IO_TIMEOUT_MS)));
-
     let max_bytes = MAX_LOOPBACK_QUERY_BYTES as usize;
     let mut buf = Vec::with_capacity(64);
     let mut chunk = [0u8; 64];
@@ -804,12 +814,12 @@ fn read_bounded_loopback_line_nonblocking<F: FnMut()>(
         }
     }
 
-    let _ = stream.set_nonblocking(false);
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-fn read_bounded_loopback_line(stream: &mut std::net::TcpStream) -> String {
-    read_bounded_loopback_line_nonblocking(stream, || {}).unwrap_or_default()
+/// The one-line refusal a loopback client receives instead of data.
+fn loopback_refusal(code: &str) -> String {
+    serde_json::json!({ "ok": false, "error": code }).to_string()
 }
 
 /// A resources change republishes the whole domain, boot defaults included (audit E-017a), and
@@ -950,27 +960,35 @@ impl LoopbackBroadcastServer {
             while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let line = read_bounded_loopback_line(&mut stream);
-                        let cmd = line.trim();
-                        let reply = if let Ok(guard) = shared_server.lock() {
-                            if cmd.eq_ignore_ascii_case("manifest") {
-                                serde_json::to_string(&guard.latest_snapshot().available_data)
-                                    .unwrap_or_else(|_| "{}".to_string())
-                            } else if cmd.eq_ignore_ascii_case("domains") {
-                                guard.snapshot_domains_json(DataTopicMask::ALL.0)
-                            } else if let Some((prefix, rest)) = cmd.split_once(':') {
-                                if prefix.eq_ignore_ascii_case("domains") {
-                                    let mask =
-                                        rest.trim().parse::<u32>().unwrap_or(DataTopicMask::ALL.0);
-                                    guard.snapshot_domains_json(mask)
+                        let reply = match read_bounded_loopback_line(&mut stream, || {}) {
+                            Err(code) => loopback_refusal(code),
+                            Ok(line) => {
+                                let cmd = line.trim();
+                                if let Ok(guard) = shared_server.lock() {
+                                    if cmd.eq_ignore_ascii_case("manifest") {
+                                        serde_json::to_string(
+                                            &guard.latest_snapshot().available_data,
+                                        )
+                                        .unwrap_or_else(|_| "{}".to_string())
+                                    } else if cmd.eq_ignore_ascii_case("domains") {
+                                        guard.snapshot_domains_json(DataTopicMask::ALL.0)
+                                    } else if let Some((prefix, rest)) = cmd.split_once(':') {
+                                        if prefix.eq_ignore_ascii_case("domains") {
+                                            // An unreadable mask must not widen to every domain.
+                                            match rest.trim().parse::<u32>() {
+                                                Ok(mask) => guard.snapshot_domains_json(mask),
+                                                Err(_) => loopback_refusal("invalid-topic-mask"),
+                                            }
+                                        } else {
+                                            guard.latest_json()
+                                        }
+                                    } else {
+                                        guard.latest_json()
+                                    }
                                 } else {
-                                    guard.latest_json()
+                                    "{}".to_string()
                                 }
-                            } else {
-                                guard.latest_json()
                             }
-                        } else {
-                            "{}".to_string()
                         };
                         let _ = writeln!(stream, "{}", reply);
                     }
@@ -1020,40 +1038,33 @@ impl LoopbackBroadcastServer {
                         for snap in rx.try_iter() {
                             mirror.apply(snap);
                         }
-                        let reply =
-                            match read_bounded_loopback_line_nonblocking(&mut stream, || {
-                                for snap in rx.try_iter() {
-                                    mirror.apply(snap);
-                                }
-                            }) {
-                                Err(err_code) => serde_json::json!({
-                                    "ok": false,
-                                    "error": err_code
-                                })
-                                .to_string(),
-                                Ok(line) => {
-                                    let cmd = line.trim();
-                                    if cmd.is_empty() || cmd.eq_ignore_ascii_case("status") {
-                                        mirror.render_status()
-                                    } else if cmd.eq_ignore_ascii_case("domains") {
-                                        mirror.render_domains(DataTopicMask::ALL)
-                                    } else if let Some((prefix, rest)) = cmd.split_once(':') {
-                                        if prefix.eq_ignore_ascii_case("domains") {
-                                            match rest.trim().parse::<u32>() {
-                                                Ok(bits) => mirror
-                                                    .render_domains(DataTopicMask::from_u32(bits)),
-                                                Err(_) => serde_json::json!({
-                                                    "ok": false,
-                                                    "error": "invalid-topic-mask"
-                                                })
-                                                .to_string(),
+                        let reply = match read_bounded_loopback_line(&mut stream, || {
+                            for snap in rx.try_iter() {
+                                mirror.apply(snap);
+                            }
+                        }) {
+                            Err(err_code) => serde_json::json!({
+                                "ok": false,
+                                "error": err_code
+                            })
+                            .to_string(),
+                            Ok(line) => {
+                                let cmd = line.trim();
+                                if cmd.is_empty() || cmd.eq_ignore_ascii_case("status") {
+                                    mirror.render_status()
+                                } else if cmd.eq_ignore_ascii_case("domains") {
+                                    mirror.render_domains(DataTopicMask::ALL)
+                                } else if let Some((prefix, rest)) = cmd.split_once(':') {
+                                    if prefix.eq_ignore_ascii_case("domains") {
+                                        match rest.trim().parse::<u32>() {
+                                            Ok(bits) => {
+                                                mirror.render_domains(DataTopicMask::from_u32(bits))
                                             }
-                                        } else {
-                                            serde_json::json!({
+                                            Err(_) => serde_json::json!({
                                                 "ok": false,
-                                                "error": "unknown-command"
+                                                "error": "invalid-topic-mask"
                                             })
-                                            .to_string()
+                                            .to_string(),
                                         }
                                     } else {
                                         serde_json::json!({
@@ -1062,9 +1073,15 @@ impl LoopbackBroadcastServer {
                                         })
                                         .to_string()
                                     }
+                                } else {
+                                    serde_json::json!({
+                                        "ok": false,
+                                        "error": "unknown-command"
+                                    })
+                                    .to_string()
                                 }
-                            };
-                        let _ = stream.set_nonblocking(false);
+                            }
+                        };
                         let _ = writeln!(stream, "{reply}");
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1140,6 +1157,23 @@ mod tests {
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
         assert!(line.contains("\"build_hash\":\"hash-ok\""));
+
+        // An unreadable mask, and a command whose line never ends, are refused rather than
+        // answered with every domain or executed partially.
+        let refusal = |sent: &str| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream.write_all(sent.as_bytes()).unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut stream).read_line(&mut line).unwrap();
+            let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["ok"], false, "{reply}");
+            reply["error"].as_str().unwrap().to_string()
+        };
+        assert_eq!(refusal("domains:not-a-number\n"), "invalid-topic-mask");
+        assert_eq!(refusal("manifest"), "query-timeout");
     }
 }
 
