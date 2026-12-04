@@ -233,6 +233,11 @@ pub struct StudioShellState {
     pub draft_manifest_json: String,
     pub draft_manifest_status: Option<String>,
     pub os_capabilities_line: String,
+    /// Optional host data-root folder mirrored from `IdeState.native_data_root` or edited in the
+    /// Studio shell pane so the shell pane's step button binds `<data_root>/studio-pending-step.toml`
+    /// before sending keyed steps (`P-25`).
+    #[serde(default)]
+    pub host_data_root_input: String,
     pub pipe_name: String,
     pub last_pipe_response: Option<String>,
     /// Stable caller `request_id` retained across transport failures or reconciliation-required
@@ -408,6 +413,7 @@ impl Default for StudioShellState {
             draft_manifest_json: r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#.to_string(),
             draft_manifest_status: None,
             os_capabilities_line: "Native Capabilities: unprobed".to_string(),
+            host_data_root_input: String::new(),
             pipe_name: String::new(),
             last_pipe_response: None,
             pending_step_request_id: None,
@@ -725,10 +731,71 @@ impl StudioShellState {
         Ok(outcome)
     }
 
+    /// Ensures `<data_root>/studio-pending-step.toml` is bound before sending a keyed step from
+    /// either the Studio shell pane or `IdeState` (`P-25`).
+    ///
+    /// Fails closed if another journal path is already bound with an active pending key or
+    /// reconciliation hold so changing the data folder never abandons an unresolved step.
+    pub fn ensure_pending_step_journal_for_root(
+        &mut self,
+        data_root: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        let expected = data_root.join("studio-pending-step.toml");
+        if self.pending_step_journal_path.as_deref() == Some(expected.as_path()) {
+            return Ok(self.pending_step_request_id.clone());
+        }
+        if self.pending_step_journal_path.is_some()
+            && (self.pending_step_request_id.is_some()
+                || self.pending_step_reconciliation_hold.is_some())
+        {
+            return Err(format!(
+                "cannot switch pending-step journal to {} while an unresolved step or reconciliation hold is active",
+                expected.display()
+            ));
+        }
+        self.bind_pending_step_journal(expected)
+    }
+
+    /// Configures `host_data_root_input`, derives `pipe_name` for `data_root`, and binds
+    /// `<data_root>/studio-pending-step.toml` so any unresolved caller key from a prior session
+    /// is recovered immediately (`P-25`).
+    pub fn bind_host_data_root(
+        &mut self,
+        data_root: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        let target_pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(data_root);
+        let expected_journal = data_root.join("studio-pending-step.toml");
+        if self.pending_step_journal_path.as_deref() != Some(expected_journal.as_path())
+            && (self.pending_step_request_id.is_some()
+                || self.pending_step_reconciliation_hold.is_some())
+        {
+            return Err(format!(
+                "cannot switch host data root to {} while an unresolved step or reconciliation hold is active",
+                data_root.display()
+            ));
+        }
+        self.host_data_root_input = data_root.display().to_string();
+        self.pipe_name = target_pipe;
+        self.ensure_pending_step_journal_for_root(data_root)
+    }
+
     /// Executes one keyed `"step"` against `self.pipe_name` for interactive Studio UI controls.
+    ///
+    /// When `host_data_root_input` is populated, binds `<host_data_root_input>/studio-pending-step.toml`
+    /// first so the shell pane button persists and recovers caller keys identically to `IdeState`
+    /// (`P-25`).
     pub fn step_host_pipe_for_ui(
         &mut self,
     ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String> {
+        let root_trimmed = self.host_data_root_input.trim().to_string();
+        if !root_trimmed.is_empty() {
+            let root_path = std::path::Path::new(&root_trimmed);
+            if self.pipe_name.trim().is_empty() {
+                self.pipe_name =
+                    maelstrom_platform::deck_pipe_server::pipe_name_for_root(root_path);
+            }
+            self.ensure_pending_step_journal_for_root(root_path)?;
+        }
         let pipe = self.pipe_name.clone();
         self.step_with_stable_key(3, |payload| Self::send_pipe_command(&pipe, payload))
     }
@@ -1489,6 +1556,31 @@ impl StudioShellState {
             ui.label(&self.os_capabilities_line);
             if ui.button("Probe OS").clicked() {
                 self.probe_os_capabilities();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Data Root:");
+            ui.text_edit_singleline(&mut self.host_data_root_input);
+            if ui
+                .add_enabled(
+                    !self.host_data_root_input.trim().is_empty(),
+                    egui::Button::new("Bind Data Root"),
+                )
+                .clicked()
+            {
+                let root_str = self.host_data_root_input.trim().to_string();
+                match self.bind_host_data_root(std::path::Path::new(&root_str)) {
+                    Ok(Some(key)) => {
+                        self.last_pipe_response =
+                            Some(format!("bound data root (recovered pending key={key})"));
+                    }
+                    Ok(None) => {
+                        self.last_pipe_response = Some(format!("bound data root: {root_str}"));
+                    }
+                    Err(err) => {
+                        self.last_pipe_response = Some(format!("bind data root error: {err}"));
+                    }
+                }
             }
         });
         ui.horizontal(|ui| {

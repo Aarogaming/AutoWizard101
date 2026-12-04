@@ -340,23 +340,23 @@ impl IdeState {
     }
 
     /// Configures `native_data_root`, `studio_shell.pipe_name`, and the durable Studio pending-step
-    /// journal at `<data_root>/studio-pending-step.toml` (`STUDIO-KEYED-PIPE`).
+    /// journal at `<data_root>/studio-pending-step.toml` (`STUDIO-KEYED-PIPE`, `P-25`).
     pub fn configure_host_data_root(&mut self, data_root: &Path) -> Result<Option<String>, String> {
-        self.native_data_root = data_root.display().to_string();
-        self.studio_shell.pipe_name =
-            maelstrom_platform::deck_pipe_server::pipe_name_for_root(data_root);
-        let res = self
-            .studio_shell
-            .bind_pending_step_journal(data_root.join("studio-pending-step.toml"));
+        let res = self.studio_shell.bind_host_data_root(data_root);
         match &res {
-            Ok(Some(key)) => self.client_state_log.push(format!(
-                "[HostPipe] Recovered unresolved pending step key '{key}' from {}",
-                data_root.display()
+            Ok(Some(key)) => {
+                self.native_data_root = data_root.display().to_string();
+                self.client_state_log.push(format!(
+                    "[HostPipe] Recovered unresolved pending step key '{key}' from {}",
+                    data_root.display()
+                ));
+            }
+            Ok(None) => {
+                self.native_data_root = data_root.display().to_string();
+            }
+            Err(err) => self.client_state_log.push(format!(
+                "[HostPipe] Reconciliation hold on data root bind: {err}"
             )),
-            Ok(None) => {}
-            Err(err) => self
-                .client_state_log
-                .push(format!("[HostPipe] Reconciliation hold on startup: {err}")),
         }
         res
     }
@@ -364,18 +364,16 @@ impl IdeState {
     /// Sends one keyed `"step"` over `studio_shell.pipe_name`, retaining the caller `request_id`
     /// across transient transport retries and unconfirmed/reconciliation-required outcomes (`P-21`).
     ///
-    /// When `native_data_root` is populated and no durable pending-step journal is bound yet,
-    /// binds `<native_data_root>/studio-pending-step.toml` first so any unresolved key from a
-    /// prior Studio exit is recovered before sending.
+    /// When `native_data_root` is populated, ensures `<native_data_root>/studio-pending-step.toml`
+    /// is bound first so any unresolved key from a prior Studio exit is recovered before sending.
     pub fn step_host_pipe_once(
         &mut self,
     ) -> Result<maelstrom_platform::deck_pipe_server::KeyedStepOutcome, String> {
-        if self.studio_shell.pending_step_journal_path.is_none()
-            && !self.native_data_root.trim().is_empty()
-        {
-            let journal_path =
-                Path::new(self.native_data_root.trim()).join("studio-pending-step.toml");
-            self.studio_shell.bind_pending_step_journal(journal_path)?;
+        let root_trimmed = self.native_data_root.trim().to_string();
+        if !root_trimmed.is_empty() {
+            self.studio_shell
+                .ensure_pending_step_journal_for_root(Path::new(&root_trimmed))?;
+            self.studio_shell.host_data_root_input = root_trimmed;
         }
         let pipe = self.studio_shell.pipe_name.clone();
         let outcome = self.studio_shell.step_with_stable_key(3, |payload| {
@@ -593,7 +591,29 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 }
             }
             IdePane::StudioWorkbench => {
+                if self
+                    .state
+                    .studio_shell
+                    .host_data_root_input
+                    .trim()
+                    .is_empty()
+                    && !self.state.native_data_root.trim().is_empty()
+                {
+                    self.state.studio_shell.host_data_root_input =
+                        self.state.native_data_root.clone();
+                }
                 self.state.studio_shell.render_studio_shell(ui);
+                if !self
+                    .state
+                    .studio_shell
+                    .host_data_root_input
+                    .trim()
+                    .is_empty()
+                    && self.state.native_data_root.trim().is_empty()
+                {
+                    self.state.native_data_root =
+                        self.state.studio_shell.host_data_root_input.clone();
+                }
             }
             IdePane::DuelCircle => {
                 ui.heading(format!("Duel Circle: {}", self.state.active_deck.name));
@@ -867,11 +887,16 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 );
                 // Native Host Connection & Real Facts display
                 ui.heading("Native Deck Host Facts (Read-Only Bridge)");
-                let host = &self.state.native_host_state;
-                if host.connected {
-                    ui.colored_label(Color32::GREEN, format!("STATUS: {}", host.status));
+                if self.state.native_host_state.connected {
+                    ui.colored_label(
+                        Color32::GREEN,
+                        format!("STATUS: {}", self.state.native_host_state.status),
+                    );
                 } else {
-                    ui.colored_label(Color32::GRAY, format!("STATUS: {}", host.status));
+                    ui.colored_label(
+                        Color32::GRAY,
+                        format!("STATUS: {}", self.state.native_host_state.status),
+                    );
                 }
 
                 ui.horizontal(|ui| {
@@ -888,9 +913,20 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     {
                         self.state.is_polling = true;
                     }
+                    if ui
+                        .add_enabled(
+                            !self.state.native_data_root.trim().is_empty(),
+                            egui::Button::new("Bind Host Data Root"),
+                        )
+                        .clicked()
+                    {
+                        let root = self.state.native_data_root.trim().to_string();
+                        let _ = self.state.configure_host_data_root(Path::new(&root));
+                    }
                 });
 
                 ui.separator();
+                let host = &self.state.native_host_state;
                 ui.label(format!(
                     "Wizard Name: {}",
                     host.wizard_name.as_deref().unwrap_or("Unknown / Absent")
@@ -1689,7 +1725,9 @@ mod tests {
         assert!(shell.pending_step_reconciliation_hold.is_some());
 
         // A first send that is refused outright leaves nothing to reconcile.
-        shell.acknowledge_step_reconciliation().expect("acknowledge");
+        shell
+            .acknowledge_step_reconciliation()
+            .expect("acknowledge");
         shell.step_with_stable_key(1, refuse).expect("refused");
         assert!(shell.pending_step_request_id.is_none());
         assert!(shell.pending_step_reconciliation_hold.is_none());
@@ -1855,5 +1893,64 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn shell_pane_step_button_binds_pending_step_journal_and_blocks_root_switch_on_hold() {
+        let tmp_a =
+            std::env::temp_dir().join(format!("maelstrom_ide_shell_bind_a_{}", std::process::id()));
+        let tmp_b =
+            std::env::temp_dir().join(format!("maelstrom_ide_shell_bind_b_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_a);
+        let _ = std::fs::remove_dir_all(&tmp_b);
+        std::fs::create_dir_all(&tmp_a).expect("mkdir a");
+        std::fs::create_dir_all(&tmp_b).expect("mkdir b");
+        let journal_a = tmp_a.join("studio-pending-step.toml");
+
+        // 1. Clicking the shell pane step button (`step_host_pipe_for_ui`) with `host_data_root_input`
+        //    set (and no prior manual bind call) must bind `<root>/studio-pending-step.toml` and
+        //    persist the allocated key even when the pipe is unavailable (`TransportUnconfirmed`).
+        let persisted_key = {
+            let mut shell = studio_shell::StudioShellState::default();
+            shell.host_data_root_input = tmp_a.display().to_string();
+            let outcome = shell.step_host_pipe_for_ui().expect("unconfirmed outcome");
+            assert!(
+                matches!(
+                    outcome,
+                    maelstrom_platform::deck_pipe_server::KeyedStepOutcome::TransportUnconfirmed { .. }
+                ),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                shell.pending_step_journal_path.as_deref(),
+                Some(journal_a.as_path())
+            );
+            assert!(
+                journal_a.is_file(),
+                "shell pane step button must persist pending key before send"
+            );
+
+            // Attempting to switch host data root while a pending step is unresolved fails closed.
+            assert!(shell.bind_host_data_root(&tmp_b).is_err());
+            assert_eq!(
+                shell.pending_step_journal_path.as_deref(),
+                Some(journal_a.as_path())
+            );
+            shell.pending_step_request_id.clone().expect("pending key")
+        };
+
+        // 2. A fresh preview app launched with `with_data_root(&tmp_a)` reloads that exact key.
+        let app = MaelstromIdeApp::with_data_root(&tmp_a);
+        assert_eq!(
+            app.state.studio_shell.pending_step_request_id.as_deref(),
+            Some(persisted_key.as_str())
+        );
+        assert_eq!(
+            app.state.studio_shell.host_data_root_input,
+            tmp_a.display().to_string()
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_a);
+        let _ = std::fs::remove_dir_all(&tmp_b);
     }
 }
