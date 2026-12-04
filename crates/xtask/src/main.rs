@@ -3,7 +3,10 @@
 //!
 //! Subcommands:
 //! - `cargo xtask verify-packs`: Validates `games/*/manifest.json`, `build-specs.json`, and `hud-calib.json`.
-//! - `cargo xtask verify-board`: Validates `docs/coordination/workstreams.json` and `claims.json`.
+//! - `cargo xtask verify-board [--root <dir>] [--allow-missing-local] [--strict-claims]`: The
+//!   project-board gate, see [`board_checks`].
+//! - `cargo xtask verify-claims [--root <dir>] [--strict]`: The claim-evidence gate, see
+//!   [`claim_checks`].
 //! - `cargo xtask verify-ffi-abi`: Verifies `MaelstromRustBridge.cs` `[DllImport]` parity with `crates/maelstrom-ffi/src/lib.rs`.
 //! - `cargo xtask scorecard`: Evaluates `tools/fixtures/replay_scorecard_baseline.json`.
 //! - `cargo xtask verify-glassbox [--root <dir>] [--baseline <file>] [--exact-baseline]`: The
@@ -12,10 +15,15 @@
 //!   Rewrites its baseline; raising it needs the owner's `--allow-increase`.
 //! - `cargo xtask verify-docs`: Documentation ratchet against `crates/xtask/doc_baseline.json`.
 //! - `cargo xtask update-doc-baseline [root]`: Lowers that baseline; never raises it.
-//! - `cargo xtask verify-encoding [--quiet]`: Tracked text files are UTF-8 without mojibake.
-//! - `cargo xtask verify-response [--strict]`: Marked Markdown follows the 5W1H+BDA layout.
-//! - `cargo xtask check`: Runs all eight checks.
+//! - `cargo xtask verify-encoding [--root <dir>] [--quiet]`: Tracked text files are UTF-8 without
+//!   mojibake.
+//! - `cargo xtask verify-response [--root <dir>] [--strict]`: Marked Markdown follows the 5W1H+BDA
+//!   layout.
+//! - `cargo xtask check`: Runs all nine checks, the board and claim gates as strictly as the local
+//!   gate does, except that uncommitted owned paths are listed instead of failed.
 
+mod board_checks;
+mod claim_checks;
 mod doc_ratchet;
 mod glassbox;
 mod text_checks;
@@ -119,99 +127,6 @@ pub fn verify_packs(root: &Path) -> Result<usize, String> {
     Ok(verified_workspaces)
 }
 
-pub fn verify_board(root: &Path) -> Result<usize, String> {
-    let board_path = root
-        .join("docs")
-        .join("coordination")
-        .join("workstreams.json");
-    let raw = fs::read_to_string(&board_path)
-        .map_err(|e| format!("read {}: {e}", board_path.display()))?;
-    let val: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("parse workstreams.json: {e}"))?;
-
-    let vocab: BTreeSet<&str> = val
-        .get("status_vocabulary")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| String::from("workstreams.json missing status_vocabulary"))?
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
-
-    let workstreams = val
-        .get("workstreams")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| String::from("workstreams.json missing workstreams array"))?;
-
-    let mut seen_ids = BTreeSet::new();
-    for ws in workstreams {
-        let id = ws
-            .get("id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| String::from("workstream missing non-empty id"))?;
-        if !seen_ids.insert(id.to_string()) {
-            return Err(format!("duplicate workstream id '{id}'"));
-        }
-        let status = ws
-            .get("status")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| format!("workstream '{id}' missing status"))?;
-        if !vocab.contains(status) {
-            return Err(format!("workstream '{id}' has unknown status '{status}'"));
-        }
-    }
-
-    // Validate claims.json when present: unique task_ids, valid workstream_ids, and
-    // non-empty release_note on released claims.
-    let claims_path = root.join("docs").join("coordination").join("claims.json");
-    if claims_path.exists() {
-        let claims_raw = fs::read_to_string(&claims_path)
-            .map_err(|e| format!("read {}: {e}", claims_path.display()))?;
-        let claims_val: serde_json::Value =
-            serde_json::from_str(&claims_raw).map_err(|e| format!("parse claims.json: {e}"))?;
-        let claims = claims_val
-            .get("claims")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| String::from("claims.json missing claims array"))?;
-        let mut seen_tasks = BTreeSet::new();
-        for claim in claims {
-            let task_id = claim
-                .get("task_id")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| String::from("claim missing non-empty task_id"))?;
-            if !seen_tasks.insert(task_id.to_string()) {
-                return Err(format!("duplicate claim task_id '{task_id}'"));
-            }
-            let ws_id = claim
-                .get("workstream_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| format!("claim '{task_id}' missing workstream_id"))?;
-            if !seen_ids.contains(ws_id) {
-                return Err(format!(
-                    "claim '{task_id}' references unknown workstream_id '{ws_id}'"
-                ));
-            }
-            let state = claim
-                .get("state")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| format!("claim '{task_id}' missing state"))?;
-            if state == "released" {
-                let note = claim
-                    .get("release_note")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if note.trim().is_empty() {
-                    return Err(format!(
-                        "released claim '{task_id}' missing non-empty release_note"
-                    ));
-                }
-            }
-        }
-    }
-    Ok(seen_ids.len())
-}
-
 pub fn verify_ffi_abi(root: &Path) -> Result<usize, String> {
     let cs_path = root
         .join("ProjectMaelstrom")
@@ -299,7 +214,8 @@ pub fn verify_scorecard(root: &Path) -> Result<usize, String> {
 
 fn run_all(root: &Path) -> Result<(), String> {
     let packs = verify_packs(root)?;
-    let ws = verify_board(root)?;
+    let ws = run_board(root, true, true)?;
+    run_claims(root, true, true)?;
     let ffi = verify_ffi_abi(root)?;
     let cases = verify_scorecard(root)?;
     let gb = verify_glassbox_baseline(root)?;
@@ -356,15 +272,98 @@ fn run_response(root: &Path, strict: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// True when the subcommand's only argument is `switch`; anything else is refused.
-fn only_switch(args: &[String], switch: &str) -> Result<bool, String> {
-    match args {
-        [] => Ok(false),
-        [one] if one == switch => Ok(true),
-        other => Err(format!(
-            "unknown arguments {other:?} (expected only {switch})"
-        )),
+/// Runs the board gate and returns the number of workstreams.
+fn run_board(root: &Path, allow_missing_local: bool, strict: bool) -> Result<usize, String> {
+    let board = root.join(board_checks::DEFAULT_BOARD);
+    let report = board_checks::check_board(root, &board, allow_missing_local)
+        .map_err(|why| format!("Project board invalid: {why}"))?;
+    if !report.errors.is_empty() {
+        return Err(format!(
+            "Project board invalid: {} issue(s)\n- {}",
+            report.errors.len(),
+            report.errors.join("\n- ")
+        ));
     }
+    if !report.warnings.is_empty() {
+        let weight = if strict {
+            "failing: --strict-claims"
+        } else {
+            "advisory"
+        };
+        println!(
+            "Claim record warnings: {} ({weight})",
+            report.warnings.len()
+        );
+        for warning in &report.warnings {
+            println!("- {warning}");
+        }
+    }
+    if report.fails(strict) {
+        return Err(String::from("claim record warnings in strict mode"));
+    }
+    println!(
+        "Project board valid: {} workstreams; evidence paths and dependency graph checked.",
+        report.workstreams
+    );
+    Ok(report.workstreams)
+}
+
+/// Runs the claim-evidence gate. With `in_flight`, uncommitted owned paths are listed, not failed.
+fn run_claims(root: &Path, strict: bool, in_flight: bool) -> Result<(), String> {
+    let mut report = claim_checks::check_claims(root)?;
+    if in_flight {
+        for violation in report.set_aside_uncommitted() {
+            println!("uncommitted work (the commit gate judges its snapshot): {violation}");
+        }
+    }
+    for warning in &report.warnings {
+        println!("{warning}");
+    }
+    if report.registry_skipped {
+        println!("Claim evidence check: no claims.json at this root; registry checks skipped.");
+    }
+    for violation in &report.fresh {
+        println!("REGISTRY: {violation}");
+    }
+    for task in &report.stale {
+        println!("BASELINE STALE: {task} no longer violates; delete its baseline line (baseline only shrinks)");
+    }
+    println!(
+        "Claim evidence check: {} warning(s), {} new registry violation(s), {} stale baseline entr(ies)",
+        report.warnings.len(),
+        report.fresh.len(),
+        report.stale.len()
+    );
+    if report.fails(strict) {
+        return Err(String::from("claim evidence check failed"));
+    }
+    Ok(())
+}
+
+/// Parses `[--root <dir>]` and the named switches; anything else is refused.
+fn options<const N: usize>(
+    repo: &Path,
+    args: &[String],
+    switches: [&str; N],
+) -> Result<(PathBuf, [bool; N]), String> {
+    let mut root = repo.to_path_buf();
+    let mut set = [false; N];
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--root" {
+            root = rest
+                .next()
+                .map(PathBuf::from)
+                .ok_or("--root needs a path")?;
+        } else if let Some(at) = switches.iter().position(|switch| arg == switch) {
+            set[at] = true;
+        } else {
+            return Err(format!(
+                "unknown argument '{arg}' (expected --root <dir> or one of {switches:?})"
+            ));
+        }
+    }
+    Ok((root, set))
 }
 
 /// Parses and runs a GlassBox subcommand; an unrecognised argument is refused.
@@ -422,9 +421,10 @@ fn main() {
     let res = repo_root().and_then(|root| match sub {
         "check" => run_all(&root),
         "verify-packs" => verify_packs(&root).map(|n| println!("verify-packs: PASS ({n} packs)")),
-        "verify-board" => {
-            verify_board(&root).map(|n| println!("verify-board: PASS ({n} workstreams)"))
-        }
+        "verify-board" => options(&root, &args[2..], ["--allow-missing-local", "--strict-claims"])
+            .and_then(|(root, [local, strict])| run_board(&root, local, strict).map(drop)),
+        "verify-claims" => options(&root, &args[2..], ["--strict"])
+            .and_then(|(root, [strict])| run_claims(&root, strict, false)),
         "verify-ffi-abi" => {
             verify_ffi_abi(&root).map(|n| println!("verify-ffi-abi: PASS ({n} imports)"))
         }
@@ -438,14 +438,12 @@ fn main() {
         "scorecard" => verify_scorecard(&root).map(|n| println!("scorecard: PASS ({n} cases)")),
         "verify-glassbox" => run_glassbox(&root, false, &args[2..]),
         "update-glassbox-baseline" => run_glassbox(&root, true, &args[2..]),
-        "verify-encoding" => {
-            only_switch(&args[2..], "--quiet").and_then(|quiet| run_encoding(&root, quiet))
-        }
-        "verify-response" => {
-            only_switch(&args[2..], "--strict").and_then(|strict| run_response(&root, strict))
-        }
+        "verify-encoding" => options(&root, &args[2..], ["--quiet"])
+            .and_then(|(root, [quiet])| run_encoding(&root, quiet)),
+        "verify-response" => options(&root, &args[2..], ["--strict"])
+            .and_then(|(root, [strict])| run_response(&root, strict)),
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response)"
         )),
     });
     if let Err(err) = res {
@@ -462,7 +460,7 @@ mod tests {
     fn xtask_all_offline_governance_checks_pass_on_repo() {
         let root = repo_root().expect("repo root");
         assert!(verify_packs(&root).expect("packs") >= 3);
-        assert!(verify_board(&root).expect("board") >= 20);
+        assert!(run_board(&root, true, false).expect("board") >= 20);
         assert!(verify_ffi_abi(&root).expect("ffi") >= 50);
         assert!(verify_scorecard(&root).expect("scorecard") >= 20);
         let gb = verify_glassbox_baseline(&root).expect("glassbox");
@@ -473,37 +471,15 @@ mod tests {
     }
 
     #[test]
-    fn xtask_board_and_ffi_and_packs_fail_closed_on_injected_defects() {
+    fn xtask_ffi_and_packs_fail_closed_on_injected_defects() {
         let base = std::env::temp_dir().join(format!("xtask-neg-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(base.join("docs/coordination")).expect("mkdir board");
         fs::create_dir_all(base.join("games/bad")).expect("mkdir games");
         fs::create_dir_all(base.join("crates/maelstrom-ffi/src")).expect("mkdir ffi");
         fs::create_dir_all(base.join("ProjectMaelstrom/ProjectMaelstrom/Utilities"))
             .expect("mkdir cs");
 
-        // 1. Dangling claim workstream_id fails verify_board.
-        fs::write(
-            base.join("docs/coordination/workstreams.json"),
-            r#"{"status_vocabulary":["active"],"workstreams":[{"id":"WS-1","status":"active"}]}"#,
-        )
-        .expect("write ws");
-        fs::write(
-            base.join("docs/coordination/claims.json"),
-            r#"{"claims":[{"task_id":"T-1","workstream_id":"WS-MISSING","state":"active"}]}"#,
-        )
-        .expect("write claims");
-        assert!(verify_board(&base).is_err());
-
-        // 2. Released claim without release_note fails verify_board.
-        fs::write(
-            base.join("docs/coordination/claims.json"),
-            r#"{"claims":[{"task_id":"T-1","workstream_id":"WS-1","state":"released","release_note":""}]}"#,
-        )
-        .expect("write claims 2");
-        assert!(verify_board(&base).is_err());
-
-        // 3. Missing FFI symbol in lib.rs fails verify_ffi_abi.
+        // Missing FFI symbol in lib.rs fails verify_ffi_abi.
         fs::write(
             base.join("crates/maelstrom-ffi/src/lib.rs"),
             "pub extern \"C\" fn maelstrom_ok() {}\n",
@@ -542,7 +518,7 @@ mod tests {
         fs::remove_file(&bridge).expect("remove cs");
         assert!(verify_ffi_abi(&base).is_err());
 
-        // 4. Empty hud-calib.json fails verify_packs.
+        // Empty hud-calib.json fails verify_packs.
         fs::write(
             base.join("games/bad/manifest.json"),
             r#"{"schema_version":1,"game_id":"bad","pack_revision":"0.1.0"}"#,

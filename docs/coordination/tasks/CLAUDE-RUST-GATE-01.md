@@ -33,15 +33,22 @@ stricter, list the difference here.
 | GlassBox | `cargo xtask verify-glassbox` | retired (`6928847e`) |
 | Text encoding | `cargo xtask verify-encoding [--quiet]` | still called by `tools/local_gate.py` and CI |
 | Response format | `cargo xtask verify-response [--strict]` | still called by `tools/local_gate.py` and CI |
-| Claim evidence, project board, local gate | not ported | in use |
+| Claim evidence | `cargo xtask verify-claims [--strict]` | still called by `tools/local_gate.py` and CI |
+| Project board | `cargo xtask verify-board [--allow-missing-local] [--strict-claims]` (replaces the partial xtask check) | still called by `tools/local_gate.py` and CI |
+| Local gate | not ported | in use |
 
-The two text checks keep their Python callers until the local gate itself is Rust: building `xtask`
-inside the gate's throwaway checkout would add a compile to commits that touch only documents.
+These four keep their Python callers until the local gate itself is Rust: building `xtask` inside
+the gate's throwaway checkout would add a compile to commits that touch only documents.
 `cargo xtask check` already runs the Rust versions.
 
-Stricter than Python: the encoding check reads `git ls-files -z` (Python skipped quoted non-ASCII
-paths), refuses an empty or failed file list instead of walking the directory, and reports a file it
-cannot read instead of crashing.
+Stricter than Python:
+
+- Encoding: reads `git ls-files -z` (Python skipped quoted non-ASCII paths), refuses an empty or
+  failed file list instead of walking the directory, and reports a file it cannot read.
+- Claim evidence: a failed `git` command is an error (Python walked the directory, or silently
+  skipped the uncommitted-path check); a claim that is not an object is reported instead of crashing.
+- Board: a failed file list is an error, a dangling link cannot be used as a path, and `NaN` is not
+  JSON.
 
 ## Dependency verdict
 
