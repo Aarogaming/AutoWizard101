@@ -40,6 +40,7 @@ pub mod fishing_session_orchestrator;
 pub mod garden_circle_builder;
 pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
+pub mod interaction_policy;
 pub mod inventory_manager;
 pub mod ladder_interlock_engine;
 pub mod layout_candidate;
@@ -125,6 +126,11 @@ pub use gardening_session_orchestrator::{
     GardenPlant, GardeningActionProposal, GardeningConfig, GardeningPolicy,
     GardeningSessionOrchestrator, GardeningSessionPhase, GardeningSpell, GardeningStats,
     GardeningStepReceipt, PestRank, PlantGrowthStage, PlantNeed,
+};
+pub use interaction_policy::{
+    AdapterToolClass, InteractionPolicyError, W101InteractionPolicy, CLIENT_INTERNAL_TOOLS,
+    OFFLINE_ADAPTER_TOOLS, PROCESS_OBSERVATION_TOOLS, REASON_CLIENT_INTERNAL_BLOCKED,
+    REASON_PROCESS_OBSERVATION_DISABLED, REASON_UNREVIEWED_TOOL_BLOCKED,
 };
 pub use ladder_interlock_engine::{
     InterlockDecision, LadderInterlockEngine, TagDatabase, TagKind, TAG_CMD_EVASIVE_RETREAT,
