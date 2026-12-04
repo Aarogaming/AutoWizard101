@@ -2095,6 +2095,30 @@ mod tests {
     }
 
     #[test]
+    fn gate_session_discovery_matches_json_extension_case_insensitively() {
+        let tmp = temp_dir("gate_case");
+        let pack_dir = tmp.join("pack");
+        fs::create_dir_all(pack_dir.join("sessions")).unwrap();
+        fs::copy(
+            repo_root().join("tools/fixtures/game_packs/pet-dance/pack.json"),
+            pack_dir.join("pack.json"),
+        )
+        .unwrap();
+        // Only an upper-case extension: must be discovered (and rejected as invalid), not
+        // reported as "no session found".
+        fs::write(pack_dir.join("sessions").join("A.JSON"), b"{}").unwrap();
+        let report = check_core_pack_contract_gates(&pack_dir, None);
+        let g3 = report
+            .stages
+            .iter()
+            .find(|s| s.name == "G3_recorded_replay")
+            .unwrap();
+        assert_eq!(g3.passed, Some(false), "got: {}", g3.note);
+        assert!(g3.note.contains("replay rejected"), "got: {}", g3.note);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn strict_json_rejects_duplicate_keys_and_nonfinite_numbers() {
         let dup = br#"{"a": 1, "a": 2}"#;
         let err = decode_strict_json(dup).unwrap_err();
