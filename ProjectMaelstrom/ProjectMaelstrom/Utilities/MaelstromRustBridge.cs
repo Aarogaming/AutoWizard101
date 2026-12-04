@@ -263,6 +263,10 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_solve_potion_motion_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr maelstrom_evaluate_fishing_step_json(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
@@ -879,6 +883,23 @@ namespace ProjectMaelstrom.Utilities
             try
             {
                 return ReadAndFreeUtf8(maelstrom_solve_silver_chest_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string SolvePotionMotionJson(string requestJson)
+        {
+            if (string.IsNullOrWhiteSpace(requestJson))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_solve_potion_motion_json(requestJson));
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {

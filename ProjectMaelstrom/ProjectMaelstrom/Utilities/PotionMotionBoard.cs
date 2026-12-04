@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -168,6 +169,10 @@ public sealed class PotionMotionBoard
     internal PotionMotionMove? FindBestMove(bool allowWrapping, int? maxDisplacement, IReadOnlySet<PotionMotionMove>? excluded)
     {
         if (maxDisplacement < 0) throw new ArgumentOutOfRangeException(nameof(maxDisplacement));
+        if (TryPlanViaRust(allowWrapping, maxDisplacement, excluded, refill: false, out var nativeMove))
+        {
+            return nativeMove;
+        }
         if (FindMatches().Count != 0) return null;
         return ScoringMoves(allowWrapping, maxDisplacement).Where(m => excluded?.Contains(m) != true).MaxBy(Priority);
     }
@@ -176,6 +181,10 @@ public sealed class PotionMotionBoard
     /// Otherwise prefer a scoring alternative with a continuation after gravity. New bottles are unknown.</summary>
     internal PotionMotionMove? FindRefillMove(IReadOnlySet<PotionMotionMove>? excluded)
     {
+        if (TryPlanViaRust(allowWrapping: true, maxDisplacement: null, excluded, refill: true, out var nativeMove))
+        {
+            return nativeMove;
+        }
         if (FindMatches().Count != 0) return null;
         var ranked = ScoringMoves(true, null).Where(m => excluded?.Contains(m) != true)
             .OrderByDescending(Priority);
@@ -198,6 +207,68 @@ public sealed class PotionMotionBoard
             backup ??= move;
         }
         return backup ?? first;
+    }
+
+    private bool TryPlanViaRust(
+        bool allowWrapping,
+        int? maxDisplacement,
+        IReadOnlySet<PotionMotionMove>? excluded,
+        bool refill,
+        out PotionMotionMove? move)
+    {
+        move = null;
+        var excludedPayload = excluded?.Select(m => new
+        {
+            move_type = m.MoveType,
+            index = m.Index,
+            displacement = m.Displacement,
+            score = m.Score,
+            matched_cell_count = m.MatchedCellCount,
+            allow_wrapping = m.AllowWrapping
+        }).ToArray() ?? [];
+        string requestJson = JsonSerializer.Serialize(new
+        {
+            grid = _grid,
+            allow_wrapping = allowWrapping,
+            max_displacement = maxDisplacement,
+            refill,
+            excluded = excludedPayload
+        });
+        string raw = MaelstromRustBridge.SolvePotionMotionJson(requestJson);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("ok", out var okProp) || okProp.ValueKind != JsonValueKind.True)
+            {
+                return false;
+            }
+            if (!root.TryGetProperty("move", out var moveProp) || moveProp.ValueKind == JsonValueKind.Null)
+            {
+                return true;
+            }
+            move = new PotionMotionMove(
+                moveProp.GetProperty("move_type").GetString() ?? string.Empty,
+                moveProp.GetProperty("index").GetInt32(),
+                moveProp.GetProperty("displacement").GetInt32(),
+                moveProp.GetProperty("score").GetInt32(),
+                moveProp.GetProperty("matched_cell_count").GetInt32(),
+                moveProp.GetProperty("allow_wrapping").GetBoolean());
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (KeyNotFoundException)
+        {
+            return false;
+        }
     }
 
     private PotionMotionBoard AfterVisibleClears()

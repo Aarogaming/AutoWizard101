@@ -1456,6 +1456,79 @@ pub unsafe extern "C" fn maelstrom_solve_silver_chest_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn solve_potion_motion_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::potion_motion_board::{PotionMotionBoard, PotionMotionMove};
+    use std::collections::BTreeSet;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let grid: Vec<Vec<String>> = match val.get("grid") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| e.to_string())?,
+        None => return Err("missing grid field".to_string()),
+    };
+    let allow_wrapping = val
+        .get("allow_wrapping")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let max_displacement = match val.get("max_displacement") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(
+            v.as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| "invalid max_displacement".to_string())?,
+        ),
+    };
+    let refill = val.get("refill").and_then(|v| v.as_bool()).unwrap_or(false);
+    let excluded_vec: Vec<PotionMotionMove> = match val.get("excluded") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| e.to_string())?,
+    };
+
+    let board = PotionMotionBoard::new(&grid).map_err(|e| e.to_string())?;
+    let excluded: BTreeSet<_> = excluded_vec.into_iter().collect();
+    let excluded_ref = if excluded.is_empty() {
+        None
+    } else {
+        Some(&excluded)
+    };
+    let chosen = if refill {
+        board.find_refill_move(excluded_ref)
+    } else {
+        board
+            .find_best_move(allow_wrapping, max_displacement, excluded_ref)
+            .map_err(|e| e.to_string())?
+    };
+    serde_json::to_string(&serde_json::json!({
+        "ok": true,
+        "move": chosen,
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Evaluates a Potion Motion board move (`FindBestMove` or refill-aware `FindRefillMove`) over
+/// JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_solve_potion_motion_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees `request_json` is a valid NUL-terminated C string.
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match solve_potion_motion_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn eval_fishing_step_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::minigame_and_fishing_bridge::{evaluate_fishing_step, FishingStepRequest};
 
@@ -3261,6 +3334,37 @@ mod tests {
             assert_eq!(mr_sum.tick_seq, 1);
             assert_eq!(mr_sum.rw_dirty_mask, 1u64 << 2);
             assert_eq!((mr_sum.rw_slots0_to_3_packed >> 32) & 0xFFFF, 0x0BEE);
+
+            // Potion Motion solver FFI parity roundtrip (regular + refill + malformed error)
+            let pm_req = serde_json::json!({
+                "grid": [
+                    ["P", "Y", "P", "Y", "B", "P", "G"],
+                    ["K", "P", "K", "O", "R", "I", "K"],
+                    ["R", "K", "G", "B", "L", "K", "B"],
+                    ["C", "L", "I", "O", "C", "Y", "L"],
+                    ["P", "B", "C", "R", "O", "G", "K"],
+                    ["G", "K", "O", "I", "K", "L", "O"]
+                ],
+                "allow_wrapping": true,
+                "refill": true
+            });
+            let pm_cstr = CString::new(pm_req.to_string()).unwrap();
+            let pm_ptr = maelstrom_solve_potion_motion_json(pm_cstr.as_ptr());
+            assert!(!pm_ptr.is_null());
+            let pm_out = CStr::from_ptr(pm_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(pm_ptr);
+            let pm_val: serde_json::Value = serde_json::from_str(&pm_out).unwrap();
+            assert_eq!(pm_val["ok"], true, "{pm_val}");
+            assert_eq!(pm_val["move"]["move_type"], "row");
+            assert_eq!(pm_val["move"]["index"], 1);
+            assert_eq!(pm_val["move"]["displacement"], 2);
+
+            let pm_bad = CString::new(r#"{"grid":[]}"#).unwrap();
+            let pm_bad_ptr = maelstrom_solve_potion_motion_json(pm_bad.as_ptr());
+            let pm_bad_out = CStr::from_ptr(pm_bad_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(pm_bad_ptr);
+            let pm_bad_val: serde_json::Value = serde_json::from_str(&pm_bad_out).unwrap();
+            assert_eq!(pm_bad_val["ok"], false);
 
             maelstrom_destroy(h);
         }

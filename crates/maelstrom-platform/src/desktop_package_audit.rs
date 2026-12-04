@@ -214,6 +214,26 @@ pub fn parse_packaged_tools_from_script_text(text: &str) -> Result<Vec<String>, 
     Ok(sorted)
 }
 
+/// Resolves the default repository root when invoked without `--root`.
+///
+/// Prefers `cwd` when `<cwd>/tools` exists (matching normal repo-root invocations); otherwise
+/// walks `exe_path` ancestors for a directory containing both `tools` and `scripts` (matching
+/// `tools/check_desktop_package.py` resolving relative to its own location even when invoked from
+/// a subdirectory), falling back to `cwd`.
+pub fn resolve_default_repo_root(cwd: &Path, exe_path: Option<&Path>) -> PathBuf {
+    if cwd.join("tools").is_dir() {
+        return cwd.to_path_buf();
+    }
+    if let Some(exe) = exe_path {
+        for ancestor in exe.ancestors() {
+            if ancestor.join("tools").is_dir() && ancestor.join("scripts").is_dir() {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    cwd.to_path_buf()
+}
+
 /// Audits `script_path` against `<repo_root>/tools/` and returns a [`DesktopPackageAuditReport`].
 pub fn audit_desktop_package(
     repo_root: &Path,
@@ -475,6 +495,27 @@ mod tests {
         .unwrap();
         let err = audit_desktop_package(&tmp, &no_py).unwrap_err();
         assert!(err.contains("no Python tools"), "unexpected err: {err}");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolves_repo_root_from_exe_ancestors_when_invoked_from_subdirectory() {
+        let tmp = make_temp_dir("exe_root");
+        let tools_dir = tmp.join("tools");
+        let scripts_dir = tmp.join("scripts");
+        let exe_dir = tmp.join("target").join("release");
+        let sub_dir = tmp.join("subdir");
+        fs::create_dir_all(&tools_dir).unwrap();
+        fs::create_dir_all(&scripts_dir).unwrap();
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::create_dir_all(&sub_dir).unwrap();
+
+        let fake_exe = exe_dir.join("maelstrom-runner.exe");
+        // When cwd has no tools/, exe ancestors resolve to `tmp`.
+        assert_eq!(resolve_default_repo_root(&sub_dir, Some(&fake_exe)), tmp);
+        // When cwd already has tools/, cwd wins.
+        assert_eq!(resolve_default_repo_root(&tmp, Some(&fake_exe)), tmp);
 
         let _ = fs::remove_dir_all(&tmp);
     }

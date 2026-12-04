@@ -971,10 +971,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     if args.iter().any(|a| a == "--check-desktop-package") {
         use maelstrom_platform::desktop_package_audit::{
-            audit_desktop_package, parse_desktop_package_audit_args,
+            audit_desktop_package, parse_desktop_package_audit_args, resolve_default_repo_root,
         };
-        let default_root =
-            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let exe_path = std::env::current_exe().ok();
+        let default_root = resolve_default_repo_root(&cwd, exe_path.as_deref());
         let parsed = parse_desktop_package_audit_args(&args, &default_root);
         match parsed.and_then(|cfg| audit_desktop_package(&cfg.repo_root, &cfg.script_path)) {
             Ok(report) => {

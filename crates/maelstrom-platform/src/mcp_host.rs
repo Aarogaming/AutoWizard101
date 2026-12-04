@@ -51,6 +51,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "index_recorded_encounter"
         | "plan_garden_circle"
         | "plan_daily_circuit"
+        | "solve_potion_motion_grid"
         | "evaluate_combat_turn"
         | "leaf_dry_run"
         | "leaf_execute_sequence_dry_run"
@@ -101,6 +102,15 @@ pub struct PlanGardenCircleArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PlanDailyCircuitArgs {
     pub request_json: String,
+}
+
+/// Arguments for the `solve_potion_motion_grid` MCP tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SolvePotionMotionGridArgs {
+    pub board: Vec<Vec<String>>,
+    pub allow_wrapping: Option<bool>,
+    pub limit: Option<usize>,
+    pub max_displacement: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -627,6 +637,16 @@ impl MaelstromMcpServer {
             "wasapi_process_loopback_wired": caps.wasapi_process_loopback_wired,
         })
         .to_string()
+    }
+
+    #[tool(
+        description = "Evaluate a Potion Motion board and return ranked row/column slide proposals"
+    )]
+    async fn solve_potion_motion_grid(
+        &self,
+        Parameters(args): Parameters<SolvePotionMotionGridArgs>,
+    ) -> String {
+        self.solve_potion_motion_grid_sync(&args)
     }
 
     #[tool(
@@ -1901,6 +1921,56 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn solve_potion_motion_grid_sync(&self, args: &SolvePotionMotionGridArgs) -> String {
+        if let Err(denied) = self.authorize_tool("solve_potion_motion_grid") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            use maelstrom_w101::potion_motion_board::PotionMotionBoard;
+
+            let board = match PotionMotionBoard::new(&args.board) {
+                Ok(b) => b,
+                Err(err) => {
+                    return serde_json::json!({ "ok": false, "error": err.to_string() })
+                        .to_string();
+                }
+            };
+            let allow_wrapping = args.allow_wrapping.unwrap_or(false);
+            let limit = args.limit.unwrap_or(5);
+            let proposals = board.find_best_moves(allow_wrapping, limit, args.max_displacement);
+            let max_disp_i32 = args
+                .max_displacement
+                .map(|d| i32::try_from(d).unwrap_or(i32::MAX));
+            let best_move = match board.find_best_move(allow_wrapping, max_disp_i32, None) {
+                Ok(m) => m,
+                Err(err) => {
+                    return serde_json::json!({ "ok": false, "error": err.to_string() })
+                        .to_string();
+                }
+            };
+            let refill_move = if allow_wrapping {
+                board.find_refill_move(None)
+            } else {
+                None
+            };
+            serde_json::json!({
+                "ok": true,
+                "best_moves": proposals,
+                "total_candidates": proposals.len(),
+                "allow_wrapping": allow_wrapping,
+                "best_move": best_move,
+                "refill_move": refill_move,
+            })
+            .to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
     pub fn evaluate_combat_turn_sync(&self, args: &EvaluateCombatTurnArgs) -> String {
         if let Err(denied) = self.authorize_tool("evaluate_combat_turn") {
             return denied;
@@ -2772,7 +2842,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 61);
+        assert_eq!(server.tool_router.list_all().len(), 62);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -2845,6 +2915,65 @@ mod tests {
                 card_base_damage: 345,
             });
             assert!(combat_res.contains("\"ok\":true"));
+
+            let potion_res: serde_json::Value = serde_json::from_str(
+                &server.solve_potion_motion_grid_sync(&SolvePotionMotionGridArgs {
+                    board: vec![
+                        vec!["red".into(), "blue".into(), "green".into(), "red".into()],
+                        vec![
+                            "purple".into(),
+                            "red".into(),
+                            "yellow".into(),
+                            "blue".into(),
+                        ],
+                        vec![
+                            "green".into(),
+                            "blue".into(),
+                            "yellow".into(),
+                            "purple".into(),
+                        ],
+                        vec![
+                            "yellow".into(),
+                            "green".into(),
+                            "purple".into(),
+                            "blue".into(),
+                        ],
+                    ],
+                    allow_wrapping: Some(true),
+                    limit: Some(5),
+                    max_displacement: None,
+                }),
+            )
+            .unwrap();
+            assert_eq!(potion_res["ok"], true, "{potion_res}");
+            assert_eq!(potion_res["allow_wrapping"], true);
+            assert!(potion_res["total_candidates"].as_u64().unwrap() > 0);
+            assert!(potion_res["best_move"].is_object());
+
+            let ragged_potion: serde_json::Value = serde_json::from_str(
+                &server.solve_potion_motion_grid_sync(&SolvePotionMotionGridArgs {
+                    board: vec![vec!["red".into(), "blue".into()], vec!["green".into()]],
+                    allow_wrapping: None,
+                    limit: None,
+                    max_displacement: None,
+                }),
+            )
+            .unwrap();
+            assert_eq!(ragged_potion["ok"], false);
+
+            let obs = MaelstromMcpServer::with_privilege_ceiling(
+                vec![],
+                None,
+                None,
+                McpToolPrivilege::Observe,
+            );
+            let denied = obs.solve_potion_motion_grid_sync(&SolvePotionMotionGridArgs {
+                board: vec![vec!["red".into()]],
+                allow_wrapping: None,
+                limit: None,
+                max_displacement: None,
+            });
+            assert!(denied.contains("privilege_denied"));
         }
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server
@@ -2902,7 +3031,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 61);
+        assert_eq!(catalog.len(), 62);
         assert_eq!(
             catalog
                 .iter()
@@ -2915,7 +3044,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            23
+            24
         );
         assert_eq!(
             catalog
