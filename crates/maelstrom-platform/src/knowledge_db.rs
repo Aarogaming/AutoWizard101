@@ -307,6 +307,229 @@ pub fn build_knowledge_revision_index(
     ))
 }
 
+/// Valid entity kinds enforced by `research/game_knowledge_schema.sql` and
+/// `tools/game_knowledge_query.py`.
+const KNOWLEDGE_ENTITY_KINDS: &[&str] = &[
+    "quest", "area", "route", "spell", "enemy", "item", "pet", "minigame", "npc", "mechanic",
+    "resource", "other",
+];
+
+/// Valid claim uncertainty levels enforced by `research/game_knowledge_schema.sql` and
+/// `tools/game_knowledge_query.py`.
+const KNOWLEDGE_UNCERTAINTIES: &[&str] = &[
+    "unknown",
+    "tentative",
+    "documented",
+    "corroborated",
+    "disputed",
+];
+
+/// Read-only query parameters for [`query_knowledge_db`] matching `tools/game_knowledge_query.py`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeQueryRequest {
+    /// Subcommand: `"entities"`, `"claims"`, or `"search"`.
+    pub command: String,
+    /// Optional entity kind filter (used by `"entities"`).
+    pub kind: Option<String>,
+    /// Optional claim uncertainty filter (used by `"claims"` / `"search"`).
+    pub uncertainty: Option<String>,
+    /// Optional case-insensitive substring filter.
+    pub text: Option<String>,
+    /// Optional exact `entity_id` filter.
+    pub entity_id: Option<String>,
+    /// Maximum rows returned (default `50`).
+    pub limit: usize,
+}
+
+impl Default for KnowledgeQueryRequest {
+    fn default() -> Self {
+        Self {
+            command: String::from("entities"),
+            kind: None,
+            uncertainty: None,
+            text: None,
+            entity_id: None,
+            limit: 50,
+        }
+    }
+}
+
+/// Entity row returned by [`query_knowledge_db`] for `"entities"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnowledgeEntitySummary {
+    pub entity_id: String,
+    pub domain_id: String,
+    pub kind: String,
+    pub display_name: String,
+    pub identity_note: String,
+}
+
+/// Provenance-joined claim row returned by [`query_knowledge_db`] for `"claims"` / `"search"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnowledgeClaimSummary {
+    pub claim_id: String,
+    pub entity_id: Option<String>,
+    pub statement: String,
+    pub uncertainty: String,
+    pub realm: String,
+    pub authored_by: String,
+    pub source_sha256: Option<String>,
+}
+
+/// Structured read-only response emitted by [`query_knowledge_db`], matching the JSON schema of
+/// `tools/game_knowledge_query.py`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnowledgeQueryResponse {
+    pub command: String,
+    pub count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entities: Option<Vec<KnowledgeEntitySummary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claims: Option<Vec<KnowledgeClaimSummary>>,
+}
+
+/// Executes a read-only query (`entities`, `claims`, or `search`) over an offline SQLite
+/// knowledge database (`research/game_knowledge_schema.sql`), matching the contract of
+/// `tools/game_knowledge_query.py`.
+///
+/// Opens `bundle_path` strictly read-only (`SQLITE_OPEN_READ_ONLY`), never mutates the file, and
+/// fails closed on unknown commands, kinds, uncertainties, or missing bundles.
+pub fn query_knowledge_db(
+    bundle_path: &Path,
+    request: &KnowledgeQueryRequest,
+) -> Result<KnowledgeQueryResponse, String> {
+    if !matches!(request.command.as_str(), "entities" | "claims" | "search") {
+        return Err(format!("unknown query command: {}", request.command));
+    }
+    if let Some(ref kind) = request.kind {
+        if !kind.is_empty() && !KNOWLEDGE_ENTITY_KINDS.contains(&kind.as_str()) {
+            return Err("unknown entity kind".to_string());
+        }
+    }
+    if let Some(ref unc) = request.uncertainty {
+        if !unc.is_empty() && !KNOWLEDGE_UNCERTAINTIES.contains(&unc.as_str()) {
+            return Err("unknown uncertainty".to_string());
+        }
+    }
+    if !bundle_path.is_file() {
+        return Err("knowledge bundle not found".to_string());
+    }
+    let limit_i64 = i64::try_from(request.limit).map_err(|_| "limit exceeds i64".to_string())?;
+
+    let conn = Connection::open_with_flags(bundle_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("sqlite read-only open {}: {e}", bundle_path.display()))?;
+
+    if request.command == "entities" {
+        let mut sql = String::from(
+            "SELECT entity_id, domain_id, kind, display_name, identity_note FROM entities WHERE 1=1",
+        );
+        let mut owned_params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(ref kind) = request.kind {
+            if !kind.is_empty() {
+                sql.push_str(" AND kind=?");
+                owned_params.push(rusqlite::types::Value::Text(kind.clone()));
+            }
+        }
+        if let Some(ref eid) = request.entity_id {
+            if !eid.is_empty() {
+                sql.push_str(" AND entity_id=?");
+                owned_params.push(rusqlite::types::Value::Text(eid.clone()));
+            }
+        }
+        if let Some(ref text) = request.text {
+            if !text.is_empty() {
+                sql.push_str(" AND (display_name LIKE ? OR identity_note LIKE ?)");
+                let pattern = format!("%{text}%");
+                owned_params.push(rusqlite::types::Value::Text(pattern.clone()));
+                owned_params.push(rusqlite::types::Value::Text(pattern));
+            }
+        }
+        sql.push_str(" ORDER BY entity_id LIMIT ?");
+        owned_params.push(rusqlite::types::Value::Integer(limit_i64));
+
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("sqlite prepare entities query: {e}"))?;
+        let entities = stmt
+            .query_map(rusqlite::params_from_iter(owned_params.iter()), |row| {
+                Ok(KnowledgeEntitySummary {
+                    entity_id: row.get(0)?,
+                    domain_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    display_name: row.get(3)?,
+                    identity_note: row.get(4)?,
+                })
+            })
+            .map_err(|e| format!("sqlite query entities: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("sqlite collect entities: {e}"))?;
+
+        return Ok(KnowledgeQueryResponse {
+            command: request.command.clone(),
+            count: entities.len(),
+            entities: Some(entities),
+            claims: None,
+        });
+    }
+
+    // Join the primary source revision for provenance without exposing its locator as fact.
+    let mut sql = String::from(
+        "SELECT c.claim_id, ser.entity_id, c.statement, c.uncertainty, c.realm, \
+         c.authored_by, sr.content_sha256 \
+         FROM claims c \
+         JOIN claim_series ser ON ser.series_id=c.series_id \
+         JOIN source_revisions sr ON sr.source_revision_id=c.primary_source_revision_id \
+         WHERE 1=1",
+    );
+    let mut owned_params: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(ref unc) = request.uncertainty {
+        if !unc.is_empty() {
+            sql.push_str(" AND c.uncertainty=?");
+            owned_params.push(rusqlite::types::Value::Text(unc.clone()));
+        }
+    }
+    if let Some(ref eid) = request.entity_id {
+        if !eid.is_empty() {
+            sql.push_str(" AND ser.entity_id=?");
+            owned_params.push(rusqlite::types::Value::Text(eid.clone()));
+        }
+    }
+    if let Some(ref text) = request.text {
+        if !text.is_empty() {
+            sql.push_str(" AND c.statement LIKE ?");
+            owned_params.push(rusqlite::types::Value::Text(format!("%{text}%")));
+        }
+    }
+    sql.push_str(" ORDER BY c.claim_id LIMIT ?");
+    owned_params.push(rusqlite::types::Value::Integer(limit_i64));
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("sqlite prepare claims query: {e}"))?;
+    let claims = stmt
+        .query_map(rusqlite::params_from_iter(owned_params.iter()), |row| {
+            Ok(KnowledgeClaimSummary {
+                claim_id: row.get(0)?,
+                entity_id: row.get(1)?,
+                statement: row.get(2)?,
+                uncertainty: row.get(3)?,
+                realm: row.get(4)?,
+                authored_by: row.get(5)?,
+                source_sha256: row.get(6)?,
+            })
+        })
+        .map_err(|e| format!("sqlite query claims: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("sqlite collect claims: {e}"))?;
+
+    Ok(KnowledgeQueryResponse {
+        command: request.command.clone(),
+        count: claims.len(),
+        entities: None,
+        claims: Some(claims),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,5 +662,118 @@ mod tests {
             leftovers_after.is_empty(),
             "leftover tmp files after rebuild: {leftovers_after:?}"
         );
+    }
+
+    #[test]
+    fn query_knowledge_db_matches_python_contract_and_fails_closed() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let schema = manifest_dir
+            .join("..")
+            .join("..")
+            .join("research")
+            .join("game_knowledge_schema.sql");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("game_knowledge.db");
+        build_knowledge_db(&db_path, &schema).expect("build db");
+
+        let sha = "a".repeat(64);
+        let conn = Connection::open(&db_path).expect("open rw");
+        conn.execute_batch(&format!(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO games(game_id, title) VALUES ('maelstrom.game.w101', 'Wizard101');
+             INSERT INTO domains(game_id, domain_id, title) VALUES ('maelstrom.game.w101', 'quests', 'Quests');
+             INSERT INTO entities(entity_id, game_id, domain_id, kind, display_name, identity_note)
+               VALUES ('maelstrom.entity.unicorn_way', 'maelstrom.game.w101', 'quests', 'area', 'Unicorn Way', 'Wizard City street'),
+                      ('maelstrom.entity.fire_cat', 'maelstrom.game.w101', 'quests', 'spell', 'Fire Cat', '1-pip fire spell');
+             INSERT INTO sources(source_id, kind, locator)
+               VALUES ('maelstrom.source.doc1', 'repository', 'docs/test.md');
+             INSERT INTO source_revisions(source_revision_id, source_id, revision_no, title, retrieved_on, retrieved_timezone, content_sha256)
+               VALUES ('maelstrom.source-revision.doc1.r1', 'maelstrom.source.doc1', 1, 'Test Doc', '2026-12-03', 'UTC', '{sha}');
+             INSERT INTO claim_series(series_id, game_id, entity_id, predicate)
+               VALUES ('maelstrom.assertion.fire_cat_cost', 'maelstrom.game.w101', 'maelstrom.entity.fire_cat', 'pip_cost');
+             INSERT INTO claims(claim_id, series_id, game_id, revision_no, statement, value_kind, value_number, uncertainty, realm, authored_by, primary_source_revision_id)
+               VALUES ('maelstrom.claim.fire_cat_cost.r1', 'maelstrom.assertion.fire_cat_cost', 'maelstrom.game.w101', 1, 'Fire Cat costs 1 pip.', 'number', 1, 'documented', 'live', 'tool', 'maelstrom.source-revision.doc1.r1');"
+        ))
+        .expect("seed query fixture");
+        drop(conn);
+
+        let before_bytes = fs::read(&db_path).expect("bytes before query");
+
+        // 1. Entities query with kind + text filter.
+        let ent_res = query_knowledge_db(
+            &db_path,
+            &KnowledgeQueryRequest {
+                command: "entities".into(),
+                kind: Some("spell".into()),
+                text: Some("Fire".into()),
+                ..Default::default()
+            },
+        )
+        .expect("entities query");
+        assert_eq!(ent_res.command, "entities");
+        assert_eq!(ent_res.count, 1);
+        assert!(ent_res.claims.is_none());
+        let ents = ent_res.entities.as_ref().expect("entities vec");
+        assert_eq!(ents[0].entity_id, "maelstrom.entity.fire_cat");
+        assert_eq!(ents[0].identity_note, "1-pip fire spell");
+
+        // 2. Claims / search query joins source_sha256 without exposing locator.
+        let clm_res = query_knowledge_db(
+            &db_path,
+            &KnowledgeQueryRequest {
+                command: "search".into(),
+                uncertainty: Some("documented".into()),
+                entity_id: Some("maelstrom.entity.fire_cat".into()),
+                text: Some("1 pip".into()),
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .expect("claims query");
+        assert_eq!(clm_res.command, "search");
+        assert_eq!(clm_res.count, 1);
+        assert!(clm_res.entities.is_none());
+        let claims = clm_res.claims.as_ref().expect("claims vec");
+        assert_eq!(claims[0].claim_id, "maelstrom.claim.fire_cat_cost.r1");
+        assert_eq!(
+            claims[0].entity_id.as_deref(),
+            Some("maelstrom.entity.fire_cat")
+        );
+        assert_eq!(claims[0].source_sha256.as_deref(), Some(sha.as_str()));
+
+        // 3. Fail-closed negatives: unknown command/kind/uncertainty and missing bundle.
+        assert!(query_knowledge_db(
+            &db_path,
+            &KnowledgeQueryRequest {
+                command: "drop".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(query_knowledge_db(
+            &db_path,
+            &KnowledgeQueryRequest {
+                kind: Some("invalid-kind".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(query_knowledge_db(
+            &db_path,
+            &KnowledgeQueryRequest {
+                command: "claims".into(),
+                uncertainty: Some("proven".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(query_knowledge_db(
+            &tmp.path().join("missing.db"),
+            &KnowledgeQueryRequest::default()
+        )
+        .is_err());
+
+        // Read-only guarantee: DB bytes are unchanged.
+        assert_eq!(fs::read(&db_path).expect("bytes after query"), before_bytes);
     }
 }

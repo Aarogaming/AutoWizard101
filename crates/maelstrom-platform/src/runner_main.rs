@@ -74,6 +74,8 @@ OPTIONS:
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
+    --query-knowledge-db <DB> <entities|claims|search> [--kind <K>] [--uncertainty <U>] [--entity-id <ID>] [--text <Q>] [--limit <N>]
+                               Read-only KnowledgeDb query (Rust counterpart to tools/game_knowledge_query.py; exit 2 on error).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -907,6 +909,53 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             summary.integrity
         );
         return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--query-knowledge-db") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let Some(bundle_arg) = args.get(position + 1) else {
+            eprintln!("ERROR: --query-knowledge-db requires <BUNDLE> <entities|claims|search>");
+            std::process::exit(2);
+        };
+        let Some(cmd_arg) = args.get(position + 2) else {
+            eprintln!("ERROR: --query-knowledge-db requires <BUNDLE> <entities|claims|search>");
+            std::process::exit(2);
+        };
+        let limit: usize = match get_flag("--limit") {
+            Some(raw) => match raw.parse::<usize>() {
+                Ok(n) => n,
+                Err(_) => {
+                    eprintln!("ERROR: --limit must be a non-negative integer");
+                    std::process::exit(2);
+                }
+            },
+            None => 50,
+        };
+        let req = maelstrom_platform::knowledge_db::KnowledgeQueryRequest {
+            command: cmd_arg.clone(),
+            kind: get_flag("--kind"),
+            uncertainty: get_flag("--uncertainty"),
+            text: get_flag("--text"),
+            entity_id: get_flag("--entity-id"),
+            limit,
+        };
+        match maelstrom_platform::knowledge_db::query_knowledge_db(Path::new(bundle_arg), &req) {
+            Ok(resp) => {
+                let encoded =
+                    serde_json::to_string_pretty(&resp).unwrap_or_else(|_| "{}".to_string());
+                println!("{encoded}");
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        }
     }
 
     if let Some(position) = args.iter().position(|a| a == "--mpck") {
