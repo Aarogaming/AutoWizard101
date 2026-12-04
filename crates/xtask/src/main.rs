@@ -29,6 +29,7 @@ mod claim_checks;
 mod doc_ratchet;
 mod gate;
 mod glassbox;
+mod retired;
 #[cfg(feature = "runtime-checks")]
 mod runtime_checks;
 /// Stands in for the checks this build leaves out, so asking for one fails instead of passing.

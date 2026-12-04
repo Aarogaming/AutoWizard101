@@ -3,7 +3,8 @@
 //! Report warnings (fatal only with `--strict`): a result report cites a path or `test_*` name the
 //! checkout does not have, states a test count that disagrees with the test file, or uses an
 //! absolute claim. Registry violations (always fatal unless listed in the baseline): a released
-//! claim without an evidenced `release_note`, or owning a missing or uncommitted path.
+//! claim without an evidenced `release_note`, or owning a missing or uncommitted path. A file
+//! listed in the [`crate::retired`] record is not a missing path.
 //!
 //! Unlike the Python checker, a git command that fails is an error. Python walked the directory
 //! instead of reading the file list, and silently skipped the uncommitted-path check.
@@ -14,6 +15,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::retired::retired_paths;
 use crate::text_checks::{isolated, tracked_files};
 
 const RESULTS: &str = "docs/coordination/results";
@@ -197,6 +199,7 @@ fn check_report(
     root: &Path,
     files: &BTreeSet<String>,
     tests: &BTreeSet<String>,
+    retired: &BTreeSet<String>,
 ) -> Vec<String> {
     let lower = text.to_lowercase();
     if ACKNOWLEDGED.iter().any(|phrase| lower.contains(phrase)) || text.contains(GAP_AUDIT) {
@@ -208,7 +211,7 @@ fn check_report(
             continue;
         }
         if is_cited_path(token) {
-            if !files.contains(token) && !root.join(token).exists() {
+            if !files.contains(token) && !root.join(token).exists() && !retired.contains(token) {
                 warnings.push(format!("cited path does not exist: {token}"));
             }
         } else if is_test_name(token) && !tests.contains(token) {
@@ -297,6 +300,7 @@ fn owned_paths(claim: &Value) -> impl Iterator<Item = &str> {
 fn claim_violations(
     root: &Path,
     claims: &[Value],
+    retired: &BTreeSet<String>,
     dirty: &dyn Fn() -> Result<BTreeSet<String>, String>,
 ) -> Result<Vec<String>, String> {
     if claims.iter().any(|claim| !claim.is_object()) {
@@ -322,7 +326,9 @@ fn claim_violations(
         }
         for owned in owned_paths(claim).filter(|path| !path.starts_with(".local/")) {
             if !root.join(owned).exists() {
-                found.push(format!("{task}: owned path missing: {owned}"));
+                if !retired.contains(owned) {
+                    found.push(format!("{task}: owned path missing: {owned}"));
+                }
                 continue;
             }
             if active.contains(owned) {
@@ -363,6 +369,7 @@ fn check_with(
     dirty: &dyn Fn() -> Result<BTreeSet<String>, String>,
 ) -> Result<ClaimReport, String> {
     let tests = known_test_names(root, files)?;
+    let retired = retired_paths(root)?;
     let mut reports = Vec::new();
     match fs::read_dir(root.join(RESULTS)) {
         Ok(entries) => {
@@ -385,9 +392,15 @@ fn check_with(
         let raw = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         report.warnings.extend(
-            check_report(&String::from_utf8_lossy(&raw), root, files, &tests)
-                .into_iter()
-                .map(|warning| format!("{name}: {warning}")),
+            check_report(
+                &String::from_utf8_lossy(&raw),
+                root,
+                files,
+                &tests,
+                &retired,
+            )
+            .into_iter()
+            .map(|warning| format!("{name}: {warning}")),
         );
     }
     if root.join(CLAIMS).is_file() {
@@ -397,7 +410,7 @@ fn check_with(
         let claims = data["claims"]
             .as_array()
             .ok_or_else(|| unreadable("no `claims` list"))?;
-        report.violations = claim_violations(root, claims, dirty)?;
+        report.violations = claim_violations(root, claims, &retired, dirty)?;
     } else {
         report.registry_skipped = true;
     }
@@ -560,6 +573,32 @@ mod tests {
         );
         assert_eq!(report.fresh, ["T-1: released without release_note"]);
         assert!(report.fails(false));
+    }
+
+    #[test]
+    fn only_a_recorded_retirement_excuses_a_missing_file() {
+        let fixture = Fixture::new("retired");
+        fixture.claims(
+            r#"{"task_id":"T-1","state":"released","release_note":"1babc96",
+                "owned_paths":["tools/old.py","tools/lost.py"]}"#,
+        );
+        fixture.write("new.rs", "");
+        fixture.write(
+            "docs/coordination/results/R.md",
+            "`tools/old.py` and `tools/lost.py`.",
+        );
+        fixture.write(crate::retired::RECORD, "tools/old.py => new.rs\n");
+        let report = fixture.run(&[]).expect("run");
+        assert_eq!(
+            report.warnings,
+            ["R.md: cited path does not exist: tools/lost.py"]
+        );
+        assert_eq!(
+            report.violations,
+            ["T-1: owned path missing: tools/lost.py"]
+        );
+        fixture.write("tools/old.py", "");
+        assert!(fixture.run(&[]).is_err());
     }
 
     #[test]

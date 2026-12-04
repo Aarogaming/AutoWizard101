@@ -3,8 +3,9 @@
 //! Errors (always fatal): the board or claim registry is malformed, an evidence path is missing or
 //! leaves the repository, a dependency is unknown or cyclic, active claims overlap, or an inventory
 //! count disagrees. Claim-record warnings (fatal with `--strict-claims`): a released claim has no
-//! `release_note`, or owns a missing or uncommitted file. Passing says the records are consistent,
-//! not that the prose or the reported test results are true.
+//! `release_note`, or owns a missing or uncommitted file (a file in the [`crate::retired`] record
+//! is not missing). Passing says the records are consistent, not that the prose or the reported
+//! test results are true.
 //!
 //! Unlike the Python checker, an unreadable file list is an error (Python skipped the
 //! uncommitted-file check), a dangling link cannot be used as a path, and `NaN` is not JSON.
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::retired::retired_paths;
 use crate::text_checks::tracked_files;
 
 /// The board the gate checks when none is named.
@@ -585,7 +587,12 @@ fn validate(board: &Value, root: &Path, allow_missing_local: bool) -> Result<Vec
 }
 
 /// Released claims whose records do not match the checkout. `.local/` paths are runtime evidence.
-fn claim_record_warnings(registry: &Value, root: &Path, tracked: &BTreeSet<String>) -> Vec<String> {
+fn claim_record_warnings(
+    registry: &Value,
+    root: &Path,
+    tracked: &BTreeSet<String>,
+    retired: &BTreeSet<String>,
+) -> Vec<String> {
     let mut warnings = Vec::new();
     for claim in registry["claims"].as_array().into_iter().flatten() {
         if claim["state"] != "released" {
@@ -602,9 +609,11 @@ fn claim_record_warnings(registry: &Value, root: &Path, tracked: &BTreeSet<Strin
                 continue;
             };
             if !root.join(owned).exists() {
-                warnings.push(format!(
-                    "Released claim {task} owns a missing path: {owned}"
-                ));
+                if !retired.contains(owned) {
+                    warnings.push(format!(
+                        "Released claim {task} owns a missing path: {owned}"
+                    ));
+                }
             } else if !tracked.contains(owned) {
                 warnings.push(format!(
                     "Released claim {task} owns an uncommitted path: {owned}"
@@ -632,7 +641,8 @@ fn check_with(
             // A registry under `.local/` may be absent when that was allowed above.
             if root.join(named).is_file() {
                 let registry = load_json(&root.join(named))?;
-                report.warnings = claim_record_warnings(&registry, root, &tracked()?);
+                let retired = retired_paths(root)?;
+                report.warnings = claim_record_warnings(&registry, root, &tracked()?, &retired);
             }
         }
     }
@@ -883,6 +893,11 @@ mod tests {
         assert!(bare.fails(true));
         let ghost = run(json!([released("tools/gone.py", "done")]), &[]);
         assert!(ghost.warnings[0].contains("missing path"));
+        fixture.write(crate::retired::RECORD, "tools/gone.py => evidence.md\n");
+        let retired = run(json!([released("tools/gone.py", "done")]), &[]);
+        assert_eq!(retired.warnings, Vec::<String>::new());
+        let lost = run(json!([released("tools/lost.py", "done")]), &[]);
+        assert!(lost.warnings[0].contains("missing path"));
         let loose = run(json!([released("evidence.md", "done")]), &[]);
         assert!(loose.warnings[0].contains("uncommitted path"));
         let skipped = run(
