@@ -317,25 +317,7 @@ class MaelstromDeckClientTests(unittest.TestCase):
             ],
             False,
         )
-        self.assertIs(maelstrom_deck_client.lookup_request("")["ok"], False)
         self.run.assert_not_called()
-
-        # lookup_request forwards command="lookup-request" with the exact requestId.
-        captured = {}
-
-        def capture_lookup(argv, **kwargs):
-            captured["req"] = json.loads(Path(argv[3]).read_text(encoding="utf-8"))
-            Path(argv[4]).write_text(
-                json.dumps({"ok": True, "found": True, "operation_id": "step-1"}),
-                encoding="utf-8",
-            )
-            return subprocess.CompletedProcess(argv, 0)
-
-        self.run.side_effect = capture_lookup
-        found = maelstrom_deck_client.lookup_request("1" * 32)
-        self.assertIs(found["ok"], True)
-        self.assertEqual("lookup-request", captured["req"]["command"])
-        self.assertEqual("1" * 32, captured["req"]["requestId"])
 
 
 if __name__ == "__main__":

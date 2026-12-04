@@ -409,7 +409,14 @@ impl StudioShellState {
             existing
         } else {
             self.step_request_seq = self.step_request_seq.saturating_add(1);
-            let fresh = format!("studio-step-{}", self.step_request_seq);
+            // This state is not persisted, so a counter alone restarts at 1 and the host would
+            // answer the old key with an earlier session's result. std's randomly seeded hasher
+            // supplies a per-key nonce.
+            let nonce = std::hash::BuildHasher::hash_one(
+                &std::collections::hash_map::RandomState::new(),
+                self.step_request_seq,
+            );
+            let fresh = format!("studio-step-{nonce:016x}-{}", self.step_request_seq);
             self.pending_step_request_id = Some(fresh.clone());
             fresh
         };

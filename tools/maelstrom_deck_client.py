@@ -92,17 +92,6 @@ def _validate_request_id(request_id: str) -> str | None:
     return stripped
 
 
-def lookup_request(request_id: str) -> dict[str, Any]:
-    """Read-only lookup of a stable caller request_id on the running deck host (P-21)."""
-    valid = _validate_request_id(request_id)
-    if valid is None:
-        return {
-            "ok": False,
-            "error": "request_id must be 1..=128 printable characters without surrounding whitespace.",
-        }
-    return call_deck("lookup-request", {}, valid)
-
-
 def call_deck_step_with_retry(request_id: str, max_attempts: int = 2) -> dict[str, Any]:
     """Submits a keyed `step` and retries ONLY on `transport_unconfirmed` failures while
     retaining the exact same caller `request_id` (P-21). Never allocates a fresh key on retry

@@ -1508,20 +1508,17 @@ mod tests {
                 Err("simulated-dropped-reply".into())
             })
             .expect("unconfirmed result");
+        let first_key = shell.pending_step_request_id.clone().expect("retained key");
         assert!(matches!(
             unconfirmed,
             KeyedStepOutcome::TransportUnconfirmed {
                 ref request_id,
                 attempts: 1,
                 ..
-            } if request_id == "studio-step-1"
+            } if *request_id == first_key
         ));
-        assert_eq!(
-            shell.pending_step_request_id.as_deref(),
-            Some("studio-step-1")
-        );
 
-        // 2. Retry reuses the EXACT same `studio-step-1`, receives `replayed: true` (`step-1`),
+        // 2. Retry reuses the EXACT same key, receives `replayed: true` (`step-1`),
         //    clears pending key, and leaves `steps_executed == 1`.
         let replayed = shell
             .step_with_stable_key(2, |payload| {
@@ -1533,7 +1530,7 @@ mod tests {
             replayed,
             KeyedStepOutcome::Completed {
                 operation_id: "step-1".into(),
-                request_id: "studio-step-1".into(),
+                request_id: first_key.clone(),
                 state: "succeeded".into(),
                 replayed: true,
             }
@@ -1547,16 +1544,24 @@ mod tests {
                 Ok(r#"{"ok":false,"reconciliation_required":true,"operation_id":"step-2","state":"interrupted","error":"reconciliation-required: verify effect"}"#.into())
             })
             .expect("recon outcome");
+        let held_key = shell.pending_step_request_id.clone().expect("held key");
+        assert_ne!(held_key, first_key);
         assert!(matches!(
             recon,
             KeyedStepOutcome::ReconciliationRequired {
                 ref request_id,
                 ..
-            } if request_id == "studio-step-2"
+            } if *request_id == held_key
         ));
-        assert_eq!(
-            shell.pending_step_request_id.as_deref(),
-            Some("studio-step-2")
+
+        // 4. A restarted Studio against the same host runs a new step, not an old key's replay.
+        let mut restarted = studio_shell::StudioShellState::default();
+        let fresh = restarted
+            .step_with_stable_key(1, |payload| Ok(host.handle_command(payload, 103)))
+            .expect("fresh step");
+        assert!(
+            matches!(fresh, KeyedStepOutcome::Completed { replayed: false, .. }),
+            "{fresh:?}"
         );
 
         let _ = std::fs::remove_dir_all(&tmp);

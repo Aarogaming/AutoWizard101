@@ -350,3 +350,17 @@ GlassBox check passed; offline only.
 
 Limit: the resident observations topic store may still hold an old context after it is cleared. A slow
 broadcast client can delay the worker by the per-read 500 ms timeout.
+
+## E-024 — A restarted Studio would reuse step request IDs
+
+Gemini's `2aa02fd1` adds caller-key retry helpers, accepts `requestId`, keeps the resident pipe server
+alive after a client drops, and shows journal counts in Studio. Those read as claimed. But Studio built
+keys from a counter that restarts at 1, while the host keeps bindings: a later session's first step would
+be answered with an earlier session's result. Fixed: each key carries a random nonce. The Python
+`lookup_request` helper sent a command the .NET deck host does not have; removed. 43 IDE tests, 16 Python
+tests, formatting and GlassBox passed; offline only.
+
+Limits: the subject says the keys are wired into shipped clients, but `step_host_pipe_once` and
+`call_deck_step_with_retry` have no caller outside tests. A reconciliation hold keeps its key until Studio
+restarts; there is no operator acknowledgement.
+
