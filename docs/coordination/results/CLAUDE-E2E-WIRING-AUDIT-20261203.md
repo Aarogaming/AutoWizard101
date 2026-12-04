@@ -62,7 +62,7 @@ reach some of them by hand.
 
 | Path | Finding | Status |
 |---|---|---|
-| `ll-hook-reset` | The only thing that clears the Escape hard-stop and takeover latches (owner decision 2026-12-02). Only tests send it: no Studio, C# or runner control does. | open, wiring gap |
+| `ll-hook-reset` | The only thing that clears the Escape hard-stop and takeover latches (owner decision 2026-12-02). Only tests send it: no Studio, C# or runner control does. | closed in `7ab82568`: Studio has a button that sends it (see E-011 for when hooks are installed) |
 | `fn-request-eval`, `w101-fetch-quest-plan-step`, `w101-fetch-quest-reset`, `w101-parse-quest-intent`, `w101-detect-quest-arrow` | The fetch-quest planner and its executor check run only from tests. | open |
 | `data-subscribe`, `data-poll-subscriber`, `data-unsubscribe` | No non-test subscriber. | open |
 | Resident vitals | The resident data server gets vitals when `evaluate-sensors` is requested, or from `data-ingest-adapter-snapshot` (tests only). No background sampler was found on this path. | open, to confirm |
@@ -78,7 +78,9 @@ One chain was confirmed by search: nothing outside tests constructs or calls
 `W101AccountScheduleRunner`. It is the caller of `W101WholeGameConductor`, which is the only non-test
 caller found for `W101AutopilotOperation` and `W101DailyCircuitOperation`. So the C# daily circuit,
 autopilot and whole-game conductor have no route from the application. `AGENTS.md` names
-`W101AccountScheduleRunner` as one of the two permitted schedulers. Status: open, wiring gap.
+`W101AccountScheduleRunner` as one of the two permitted schedulers. Status: closed later. `dc7f434a`
+added the deck command that runs it and `cbcfb57f` added `--cli account-schedule` as its sender (E-013,
+E-021). Not started on a connected host.
 
 Python: of 195 top-level tools, 76 are named by no non-test code or configuration; 69 of those are
 documented manual tools. Named only by their own tests: `audit_combat_turn_receipts.py`,
@@ -261,7 +263,7 @@ scheduler.
 |---|---|---|
 | E-016a | The deck `actuate` command is handled before the shared gates. Live actuation ignored an explicit pause or stop and the read-only combat watch. | fixed in `d11192a9`; a queued or running actuation also stops dispatching once halted |
 | E-016b | `step` and `start` cleared the pause and stop latches before checking for a replayed request ID. | fixed in `38dcc82f` |
-| E-016c | `account-schedule` is reachable only over the deck pipe: no sender was found in non-test source (E-004). | open, wiring gap |
+| E-016c | `account-schedule` is reachable only over the deck pipe: no sender was found in non-test source (E-004). | closed in `cbcfb57f` (E-021) |
 | E-016d | Live `actuate` has a bound transport only when the host was launched with `--live-input`, and that transport sends keys but no mouse input. | noted |
 
 85 related .NET tests passed. No live actuation was run.
