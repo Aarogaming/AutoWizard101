@@ -25,6 +25,24 @@
       "verb": "Observe",
       "capability": "vital.health_ratio",
       "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.harvest_crop",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.craft_recipe",
+      "verb": "Manipulate",
+      "capability": "OpenInventory",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.inspect_world",
+      "verb": "Observe",
+      "capability": "hud.prompt_text",
+      "reversibility": "Reversible"
     }
   ]
 }

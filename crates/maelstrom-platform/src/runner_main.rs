@@ -72,6 +72,8 @@ OPTIONS:
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
+    --minecraft-inspect <SAVE_DIR> [--options <PATH>] [--output <JSON>]
+                               Read-only offline inspection of Minecraft save artifacts (options.txt, stats, advancements, level.dat NBT). No client, input, save write or network.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --query-knowledge-db <DB> <entities|claims|search> [--kind <K>] [--uncertainty <U>] [--entity-id <ID>] [--text <Q>] [--limit <N>]
@@ -160,8 +162,124 @@ fn main() {
     }
 }
 
+fn minecraft_inspect(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use maelstrom_core::virtual_patch::sha256_hex;
+    use maelstrom_platform::minecraft_save;
+    use std::fs;
+
+    const MAX_ARTIFACT_BYTES: u64 = 1024 * 1024;
+
+    let position = args
+        .iter()
+        .position(|a| a == "--minecraft-inspect")
+        .ok_or("missing --minecraft-inspect")?;
+    let save_dir = Path::new(args.get(position + 1).ok_or("missing save directory")?);
+    if !save_dir.is_dir() {
+        return Err("save directory does not exist".into());
+    }
+    let option_arg = args
+        .iter()
+        .position(|a| a == "--options")
+        .and_then(|index| args.get(index + 1));
+    let output_arg = args
+        .iter()
+        .position(|a| a == "--output")
+        .and_then(|index| args.get(index + 1));
+
+    let read_bounded = |path: &Path| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let bytes = fs::read(path)?;
+        if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+            return Err(format!(
+                "artifact exceeds {} bytes: {}",
+                MAX_ARTIFACT_BYTES,
+                path.display()
+            )
+            .into());
+        }
+        Ok(bytes)
+    };
+
+    let mut sources = serde_json::Map::new();
+    let mut report = serde_json::json!({
+        "schemaVersion": 1,
+        "kind": "minecraft.save.inspect",
+        "saveDir": save_dir.to_string_lossy(),
+        "readOnly": true,
+        "noLiveProcess": true,
+        "noNetwork": true,
+        "noSaveWrite": true,
+    });
+
+    if let Some(path) = option_arg {
+        let bytes = read_bounded(Path::new(path))?;
+        let text = String::from_utf8(bytes.clone())?;
+        let bindings = minecraft_save::parse_options(&text);
+        sources.insert(
+            "options".into(),
+            serde_json::json!({ "path": path, "sha256": sha256_hex(&bytes) }),
+        );
+        report["bindings"] = serde_json::json!(bindings);
+    }
+
+    let level_path = save_dir.join("level.dat");
+    if level_path.is_file() {
+        let bytes = read_bounded(&level_path)?;
+        let nbt = minecraft_save::decode_gzip_nbt(&bytes)?;
+        let summary = minecraft_save::level_summary(&nbt)?;
+        sources.insert(
+            "level".into(),
+            serde_json::json!({ "path": "level.dat", "sha256": sha256_hex(&bytes) }),
+        );
+        report["level"] = serde_json::json!(summary);
+    }
+
+    for (folder, kind) in [("stats", "stats"), ("advancements", "advancements")] {
+        let dir = save_dir.join(folder);
+        let mut files: Vec<_> = fs::read_dir(&dir)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+            .collect();
+        files.sort();
+        let mut parsed = Vec::new();
+        for path in files {
+            let bytes = read_bounded(&path)?;
+            let text = String::from_utf8(bytes.clone())?;
+            let value = if kind == "stats" {
+                serde_json::to_value(minecraft_save::parse_stats(&text)?)?
+            } else {
+                serde_json::to_value(minecraft_save::parse_advancements(&text)?)?
+            };
+            sources.insert(
+                format!(
+                    "{kind}:{}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                serde_json::json!({ "sha256": sha256_hex(&bytes) }),
+            );
+            parsed.push(value);
+        }
+        report[kind] = serde_json::json!(parsed);
+    }
+
+    report["sources"] = serde_json::Value::Object(sources);
+    let text = serde_json::to_string_pretty(&report)?;
+    match output_arg {
+        Some(path) => {
+            fs::write(path, format!("{text}\n"))?;
+            println!("minecraft inspect report written: {path}");
+        }
+        None => println!("{text}"),
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+
+    if args.iter().any(|a| a == "--minecraft-inspect") {
+        return minecraft_inspect(&args);
+    }
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
