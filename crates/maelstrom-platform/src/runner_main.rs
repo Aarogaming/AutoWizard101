@@ -44,6 +44,13 @@ use maelstrom_platform::safe_input_actuator::{
 #[cfg(all(windows, feature = "w101-builtin"))]
 use maelstrom_platform::{WinScreenCapturer, WinWindowTracker};
 
+/// Bootstrap wall clock for hosts that serve live `snapshot` replies.
+fn unix_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis().min(u64::MAX as u128) as u64)
+}
+
 fn print_help() {
     println!(
         r#"maelstrom-runner: Native Maelstrom Platform Runtime & Autonomy Daemon
@@ -558,6 +565,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
                 })
+                .with_wall_clock(unix_epoch_ms)
                 .with_monotonic_clock_us(move || {
                     started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
@@ -597,6 +605,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
                 })
+                .with_wall_clock(unix_epoch_ms)
                 .with_monotonic_clock_us(move || {
                     started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
@@ -685,6 +694,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
                 })
+                .with_wall_clock(unix_epoch_ms)
                 .with_monotonic_clock_us(move || {
                     started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });

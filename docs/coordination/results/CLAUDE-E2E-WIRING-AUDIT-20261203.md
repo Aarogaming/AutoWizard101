@@ -364,3 +364,12 @@ Limits: the subject says the keys are wired into shipped clients, but `step_host
 `call_deck_step_with_retry` have no caller outside tests. A reconciliation hold keeps its key until Studio
 restarts; there is no operator acknowledgement.
 
+## E-025 — The resident bridge snapshot labelled old observations fresh
+
+Gemini's `43648636` versions the resident host's read-only replies and projects observed zone, combat and
+position to `maelstrom-bridge`. The projection and its target and replay refusals read as claimed. But the
+host marked every alias `fresh` whatever its age (the bridge client checks the timestamp itself, the raw
+reply did not), and a cleared resident context did not withdraw the projection. Fixed: live runners inject
+a wall clock and the host withholds observations older than 2 s or stamped in the future; a context without
+an identity projects nothing. Platform and bridge tests and GlassBox passed; offline only.
+

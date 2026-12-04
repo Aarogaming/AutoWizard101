@@ -862,6 +862,9 @@ pub struct RustJobDeckHost {
     /// Optional constructor-injected monotonic host clock (microseconds) for measuring actual
     /// stage durations in `run_bounded_tick` instead of hardcoded constants (audit E-015c).
     host_clock_us: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
+    /// Optional injected Unix-epoch millisecond clock. Observation timestamps are wall time, so
+    /// `snapshot` needs it to stop labelling an old observation fresh.
+    host_wall_ms: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
     /// Host monotonic timestamp recorded when the current resident `observed_vitals` arrived.
     vitals_recorded_host_ms: Option<u64>,
     /// Most recent provenance-bound adapter context facts projected into `snapshot` bridge aliases.
@@ -882,6 +885,9 @@ struct BridgeObservedContext {
 /// Wire envelope schema version shared by the native C# `JobDeckWire` host, the Rust resident
 /// `RustJobDeckHost`, and read-only `maelstrom-bridge` diagnostic clients (`RUST-BRIDGE-RESIDENT`).
 pub const WIRE_SCHEMA_VERSION: i32 = 1;
+
+/// Freshness window advertised in `snapshot`; `maelstrom-bridge` applies the same 2 s limit.
+const BRIDGE_FRESHNESS_MS: u64 = 2_000;
 
 /// Canonical fact alias identifiers surfaced in the `snapshot` bridge `result.unavailable` list
 /// whenever a fresh, target-attributed observation is absent.
@@ -993,6 +999,7 @@ impl RustJobDeckHost {
             host_clock_us: None,
             vitals_recorded_host_ms: None,
             bridge_context_observation: None,
+            host_wall_ms: None,
         })
     }
 
@@ -1013,6 +1020,16 @@ impl RustJobDeckHost {
         F: Fn() -> u64 + Send + Sync + 'static,
     {
         self.host_clock_us = Some(Box::new(clock));
+        self
+    }
+
+    /// Injects a Unix-epoch millisecond clock from binary bootstrap. With it, `snapshot` withholds
+    /// observations older than [`BRIDGE_FRESHNESS_MS`] or stamped in the future.
+    pub fn with_wall_clock<F>(mut self, clock: F) -> Self
+    where
+        F: Fn() -> u64 + Send + Sync + 'static,
+    {
+        self.host_wall_ms = Some(Box::new(clock));
         self
     }
 
@@ -1831,11 +1848,17 @@ impl RustJobDeckHost {
     fn build_bridge_snapshot_result(&self) -> serde_json::Value {
         let ctx = self.data_server.categorized.context();
         let live = (|| {
-            if ctx.replay_namespace.is_some() {
+            // A replayed or cleared resident context withdraws the projection.
+            if ctx.replay_namespace.is_some() || ctx.observation_identity.is_none() {
                 return None;
             }
             let obs = self.bridge_context_observation.as_ref()?;
             let id = &obs.identity;
+            if let Some(clock) = &self.host_wall_ms {
+                clock()
+                    .checked_sub(id.captured_ms)
+                    .filter(|age| *age <= BRIDGE_FRESHNESS_MS)?;
+            }
             if !id.provider_present {
                 return None;
             }
@@ -1923,7 +1946,7 @@ impl RustJobDeckHost {
             "facts": facts,
             "aliases": aliases,
             "unavailable": unavailable,
-            "freshnessSeconds": 2,
+            "freshnessSeconds": BRIDGE_FRESHNESS_MS / 1_000,
             "note": "Absent readings are unknown. No vitals or context facts are inferred from defaults.",
         })
     }
@@ -12858,6 +12881,21 @@ mod tests {
             .to_string(),
             102,
         );
+
+        // With a wall clock, the host itself withholds an old or future-stamped observation.
+        for (wall_ms, expected) in [
+            (captured_ms + 500, 5),
+            (captured_ms + 5_000, 0),
+            (captured_ms - 1, 0),
+        ] {
+            host = host.with_wall_clock(move || wall_ms);
+            let raw = host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 103);
+            let reply: serde_json::Value = serde_json::from_str(&raw).expect("snapshot");
+            let aliases = reply["result"]["aliases"].as_array().expect("aliases");
+            assert_eq!(aliases.len(), expected, "{raw}");
+            assert_eq!(reply["result"]["connected"], expected > 0, "{raw}");
+        }
+        host = host.with_wall_clock(move || captured_ms + 500);
 
         let snap_raw = host.handle_command(r#"{"command":"snapshot","arguments":{}}"#, 103);
         let snap_reply: BridgeReply = serde_json::from_str(&snap_raw).expect("BridgeReply");

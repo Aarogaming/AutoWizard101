@@ -387,7 +387,7 @@ pub struct NativeHostState {
     pub is_simulation: bool,
     pub native_idle: Option<bool>,
     /// Combat state from the `combat.active` alias; `None` when it is missing, stale or ill-typed.
-    /// The live host publishes no such alias yet, so against it this is always `None`.
+    /// The Rust resident host projects it from ingested adapter snapshots.
     pub combat_active: Option<bool>,
     /// Zone name from the `zone.name` alias (trimmed, non-empty, at most 128 characters, no control
     /// characters); `None` otherwise.
