@@ -65,7 +65,10 @@ impl fmt::Display for InteractionPolicyError {
 impl std::error::Error for InteractionPolicyError {}
 
 /// Immutable Wizard101 adapter admission policy (defaults fail-closed: UI-only, zero memory reads).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Deliberately not `Deserialize`: only trusted code may enable process observation, so no
+/// manifest or settings file can be read straight into a permissive policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct W101InteractionPolicy {
     process_observation_allowed: bool,
 }
@@ -136,6 +139,32 @@ impl W101InteractionPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::marker::PhantomData;
+    use serde::de::DeserializeOwned;
+
+    /// The inherent method wins only when `T` can be deserialized; otherwise the trait answers.
+    struct Probe<T>(PhantomData<T>);
+
+    trait Unreadable {
+        fn readable_from_data(&self) -> bool {
+            false
+        }
+    }
+
+    impl<T> Unreadable for Probe<T> {}
+
+    impl<T: DeserializeOwned> Probe<T> {
+        fn readable_from_data(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn policy_cannot_be_enabled_from_data() {
+        // The enum is the control: it is `Deserialize`, so the probe can say yes.
+        assert!(Probe::<AdapterToolClass>(PhantomData).readable_from_data());
+        assert!(!Probe::<W101InteractionPolicy>(PhantomData).readable_from_data());
+    }
 
     #[test]
     fn ui_only_default_blocks_memory_observation_and_client_internals_while_allowing_offline() {
