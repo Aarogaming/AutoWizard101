@@ -31,7 +31,10 @@ another agent has uncommitted changes in.
 
 Also owned: `crates/maelstrom-fallback/src/combat_receipt_audit.rs`,
 `crates/maelstrom-fallback/src/bin/maelstrom-combat-audit.rs`, its line in that crate's `lib.rs`,
-`tools/audit_combat_turn_receipts.py` and `tools/tests/test_audit_combat_turn_receipts.py`.
+`tools/audit_combat_turn_receipts.py` and `tools/tests/test_audit_combat_turn_receipts.py`;
+`crates/maelstrom-fallback/src/combat_decision_check.rs`,
+`crates/maelstrom-fallback/src/bin/maelstrom-combat-decision.rs`,
+`tools/verify_combat_decision.py` and `tools/tests/test_verify_combat_decision.py`.
 
 Packaging, with the owner's approval of 2026-12-04: `scripts/build_desktop.ps1` and
 `desktop_package_audit.rs` stop listing `tools/check_project_board.py`. The package carries no
@@ -55,3 +58,4 @@ failures, then delete the Python entry point and record it in `retired_paths.txt
 | W101 integration map | `cargo xtask verify-integration-map`, in `cargo xtask check` | a mirror of the referenced files, unchanged and with 29 injected defects: identical output and exit codes | no `--plan` argument; Rust also refuses duplicate keys, files over 1 MiB and a `schema_version` of `true` or `1.0` |
 | Loop timing report | `maelstrom-runner --loop-timing` | six synthetic play reports, an empty folder and the default folder: identical table output | JSON stage keys are sorted; a missing named folder is an error; reports over 32 MiB are skipped; a missing percentile shows `-`. No saved report on this PC carried timing yet |
 | Combat turn receipt audit | `cargo run -p maelstrom-fallback --bin maelstrom-combat-audit -- <run folder>... --output <new.json>` | 29 saved receipts one at a time and one combined run: same reports, and the same exit codes | reasons are listed in sorted order; output uses LF and writes non-ASCII as itself |
+| Combat decision join | `cargo run -p maelstrom-fallback --bin maelstrom-combat-decision -- --observation <json> --decision <json>` | 84 observation and decision pairs: same exit codes, and the same output once odd values in a detail string are written as JSON (`true`, `null`) instead of Python's `True`, `None` | not in those pairs, Rust is stricter: two cards claiming one slot, a non-number `controlIndex`, or names with no letters or digits fail; files over 1 MB are refused; `ß` is not expanded to `ss` |

@@ -2,6 +2,7 @@
 
 pub mod autonomy_replay;
 pub mod bazaar_bot;
+pub mod combat_decision_check;
 pub mod combat_receipt_audit;
 pub mod deck_rehearsal;
 pub mod maelstrom_bridge;

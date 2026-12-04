@@ -23,3 +23,5 @@ tools/loop_timing_report.py => crates/maelstrom-platform/src/loop_timing.rs
 tools/tests/test_loop_timing_report.py => crates/maelstrom-platform/src/loop_timing.rs
 tools/audit_combat_turn_receipts.py => crates/maelstrom-fallback/src/combat_receipt_audit.rs
 tools/tests/test_audit_combat_turn_receipts.py => crates/maelstrom-fallback/src/combat_receipt_audit.rs
+tools/verify_combat_decision.py => crates/maelstrom-fallback/src/combat_decision_check.rs
+tools/tests/test_verify_combat_decision.py => crates/maelstrom-fallback/src/combat_decision_check.rs
