@@ -386,3 +386,13 @@ Gemini's `0396b32a` (Codex `MIXED-TARGET-CONTEXT`) read as claimed; no change.
 Limit: the key is saved only once a data folder is set. The preview app starts without one, and the shell
 pane's own step button never binds it.
 
+
+## E-027 — The snapshot loopback server answered refused queries with every domain
+
+Gemini's `5968f9aa` withdraws a cleared context from the current epoch's `topics-latest` and shortens the
+loopback read budget to about 50 ms; both read as claimed. But on the snapshot server a stalled or
+newline-less query became an empty command and received the full latest snapshot, and
+`domains:<garbage>` widened to every domain. Both are now refused. The server is bound only by tests today.
+
+Limit: clients are served one at a time, so several stalled ones still add up. Whether `resources` and
+`actions` are withdrawn on disconnect was not checked.

@@ -12,10 +12,13 @@
 //!   Rewrites its baseline; raising it needs the owner's `--allow-increase`.
 //! - `cargo xtask verify-docs`: Documentation ratchet against `crates/xtask/doc_baseline.json`.
 //! - `cargo xtask update-doc-baseline [root]`: Lowers that baseline; never raises it.
-//! - `cargo xtask check`: Runs all six checks.
+//! - `cargo xtask verify-encoding [--quiet]`: Tracked text files are UTF-8 without mojibake.
+//! - `cargo xtask verify-response [--strict]`: Marked Markdown follows the 5W1H+BDA layout.
+//! - `cargo xtask check`: Runs all eight checks.
 
 mod doc_ratchet;
 mod glassbox;
+mod text_checks;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -301,6 +304,8 @@ fn run_all(root: &Path) -> Result<(), String> {
     let cases = verify_scorecard(root)?;
     let gb = verify_glassbox_baseline(root)?;
     let docs = doc_ratchet::verify(root)?;
+    run_encoding(root, true)?;
+    run_response(root, true)?;
     println!(
         "xtask check: PASS (undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
         docs[0],
@@ -311,6 +316,55 @@ fn run_all(root: &Path) -> Result<(), String> {
         gb.total_ambient_authority
     );
     Ok(())
+}
+
+fn run_encoding(root: &Path, quiet: bool) -> Result<(), String> {
+    let report = text_checks::scan_encoding(root, &text_checks::tracked_files(root)?);
+    if !quiet {
+        for name in &report.excluded {
+            println!("excluded (vendored/junk, not rewritten): {name}");
+        }
+    }
+    println!(
+        "text-encoding check: {} violation(s), {} excluded file(s)",
+        report.violations.len(),
+        report.excluded.len()
+    );
+    if report.violations.is_empty() {
+        return Ok(());
+    }
+    Err(report
+        .violations
+        .iter()
+        .map(|(name, reason)| format!("violation: {}: {reason}", name.escape_default()))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn run_response(root: &Path, strict: bool) -> Result<(), String> {
+    let (marked, warnings) = text_checks::check_responses(root)?;
+    for warning in &warnings {
+        println!("{warning}");
+    }
+    println!(
+        "Response format check: {marked} marked file(s), {} warning(s)",
+        warnings.len()
+    );
+    if strict && !warnings.is_empty() {
+        return Err(String::from("response format warnings in strict mode"));
+    }
+    Ok(())
+}
+
+/// True when the subcommand's only argument is `switch`; anything else is refused.
+fn only_switch(args: &[String], switch: &str) -> Result<bool, String> {
+    match args {
+        [] => Ok(false),
+        [one] if one == switch => Ok(true),
+        other => Err(format!(
+            "unknown arguments {other:?} (expected only {switch})"
+        )),
+    }
 }
 
 /// Parses and runs a GlassBox subcommand; an unrecognised argument is refused.
@@ -384,8 +438,14 @@ fn main() {
         "scorecard" => verify_scorecard(&root).map(|n| println!("scorecard: PASS ({n} cases)")),
         "verify-glassbox" => run_glassbox(&root, false, &args[2..]),
         "update-glassbox-baseline" => run_glassbox(&root, true, &args[2..]),
+        "verify-encoding" => {
+            only_switch(&args[2..], "--quiet").and_then(|quiet| run_encoding(&root, quiet))
+        }
+        "verify-response" => {
+            only_switch(&args[2..], "--strict").and_then(|strict| run_response(&root, strict))
+        }
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response)"
         )),
     });
     if let Err(err) = res {

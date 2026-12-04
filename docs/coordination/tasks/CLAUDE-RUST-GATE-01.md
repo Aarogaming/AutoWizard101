@@ -26,6 +26,23 @@ Port, show the Rust check agrees with the Python one on the repository and on in
 switch every live caller, then delete the Python entry point. Where the Rust check is deliberately
 stricter, list the difference here.
 
+## Slices
+
+| Slice | Rust | Python |
+| --- | --- | --- |
+| GlassBox | `cargo xtask verify-glassbox` | retired (`6928847e`) |
+| Text encoding | `cargo xtask verify-encoding [--quiet]` | still called by `tools/local_gate.py` and CI |
+| Response format | `cargo xtask verify-response [--strict]` | still called by `tools/local_gate.py` and CI |
+| Claim evidence, project board, local gate | not ported | in use |
+
+The two text checks keep their Python callers until the local gate itself is Rust: building `xtask`
+inside the gate's throwaway checkout would add a compile to commits that touch only documents.
+`cargo xtask check` already runs the Rust versions.
+
+Stricter than Python: the encoding check reads `git ls-files -z` (Python skipped quoted non-ASCII
+paths), refuses an empty or failed file list instead of walking the directory, and reports a file it
+cannot read instead of crashing.
+
 ## Dependency verdict
 
 `toml 0.8` for `xtask` (tooling only; already in `Cargo.lock` through `maelstrom-ide`), used to read
