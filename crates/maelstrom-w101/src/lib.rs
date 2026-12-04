@@ -53,6 +53,7 @@ pub mod normalized_combat_layout;
 pub mod pet_and_cantrip_arbiter;
 pub mod pet_pavilion_orchestrator;
 pub mod player_mimicry_card_synthesizer;
+pub mod potion_motion_board;
 pub mod progression_supervisor;
 pub mod quest_combat_autopilot;
 pub mod quest_domain;
@@ -147,6 +148,11 @@ pub use pet_pavilion_orchestrator::{
     DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
     PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
     SnackFeedingPolicy,
+};
+pub use potion_motion_board::{
+    NonWrappingSlideFill, PotionMotionBoard, PotionMotionBoardError, PotionMotionMove,
+    PotionMotionMoveAxis, PotionMotionProposal, DEFAULT_MIN_MATCH_SIZE, MAX_BOARD_DIMENSION,
+    UNKNOWN_CELL_TOKENS,
 };
 pub use quest_combat_autopilot::{
     AutopilotDecision, AutopilotOrchestrator, AutopilotPolicy, AutopilotStateSnapshot,
