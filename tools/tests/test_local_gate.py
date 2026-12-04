@@ -30,9 +30,7 @@ class LocalGateTests(unittest.TestCase):
     def test_build_mode_checks_and_full_mode_tests(self):
         out = Path("C:/tmp/gate")
         quick, env = local_gate.commands("rust", False, out)
-        self.assertEqual(
-            quick[0][1:], ["tools/check_glassbox.py", "--strict", "--root", "."]
-        )
+        self.assertEqual(quick[0][-3:], ["xtask", "--", "verify-glassbox"])
         self.assertEqual(quick[1][:2], ["cargo", "check"])
         self.assertIn("--all-targets", quick[1])
         self.assertEqual(env["CARGO_BUILD_JOBS"], "2")
@@ -462,10 +460,8 @@ class LocalGateTests(unittest.TestCase):
 
     def test_rust_check_runs_tier0_glassbox_gate_before_cargo(self):
         lines, _ = local_gate.commands("rust", False, Path("C:/tmp"))
-        self.assertEqual(
-            [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
-            lines[0],
-        )
+        self.assertEqual(["cargo", "run"], lines[0][:2])
+        self.assertEqual("verify-glassbox", lines[0][-1])
         self.assertEqual(
             ["rust", "encoding"], local_gate.area_checks(["native-policy.toml"])
         )

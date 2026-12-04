@@ -1,6 +1,6 @@
 # Maelstrom Native Dependency Boundary Policy (`PROP-GLASSBOX-01` / `PROP-SUPPLY-01`)
 #
-# Enforced by `python tools/check_glassbox.py --strict` (Tier 0 preflight before Cargo builds).
+# Enforced by `cargo xtask verify-glassbox` (Tier 0 preflight before the Cargo checks).
 # Every resolved Cargo package that declares a native `links` key or depends directly on a C/native
 # build-tool crate (`cc`, `cmake`, `pkg-config`, `vcpkg`, `bindgen`) must appear below at its exact
 # version with a non-empty `justification` and `owning_adapter` workspace-crate allowlist.

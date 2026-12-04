@@ -67,9 +67,18 @@ def commands(check, full, out_dir, restore=False, tests=None):
                 verb += ["-p", package]
         else:
             verb = ["check", "--workspace", "--offline", "--all-targets"]
-        # Tier 0 fast-fail preflight runs before slow Cargo compilation/tests.
+        # Tier 0 fast-fail preflight (builds only xtask) runs before slow Cargo compilation/tests.
         cmds = [
-            [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--offline",
+                "-p",
+                "xtask",
+                "--",
+                "verify-glassbox",
+            ],
             ["cargo", *verb],
         ]
         if full:
@@ -200,7 +209,6 @@ def area_checks(paths):
             "Cargo.lock",
             "rust-toolchain.toml",
             "native-policy.toml",
-            "tools/check_glassbox.py",
             "tools/glassbox_baseline.json",
         )
         for p in paths

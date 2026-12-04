@@ -1,4 +1,4 @@
-//! GlassBox gate (`PROP-GLASSBOX-01`), the Rust replacement for `tools/check_glassbox.py`.
+//! GlassBox gate (`PROP-GLASSBOX-01`), the Rust replacement for the retired Python checker.
 //!
 //! Owns five mechanical invariants over the members of the workspace `Cargo.toml`: crate profiles
 //! with an exact-set dependency-direction ratchet; the `native-policy.toml` allow-list of native
@@ -9,7 +9,7 @@
 //! Anything it cannot read or parse is an error, never a pass. It checks source text, not
 //! behaviour: a count of zero says nothing about calls into other crates.
 //!
-//! Deliberately stricter than the Python checker: path dependencies under `[target.*]` or
+//! Deliberately stricter than that checker: path dependencies under `[target.*]` or
 //! inherited from the workspace count for direction; `return Instant::now()` is seen; only a real
 //! `mod test`/`mod tests` is skipped as test code; and a `/// hot_path` tag must annotate a
 //! function, whose body is found past a `;` in its signature and may not `.collect::<..>()`.
@@ -310,7 +310,8 @@ fn parse_allow_list(policy: &toml::Table) -> (AllowList, Vec<String>) {
             .map(|o| o.trim().to_string())
             .filter(|o| !o.is_empty())
             .collect();
-        if listed.map_or(true, |l| l.is_empty() || l.len() != owners.len()) {
+        let blank = |o: &toml::Value| o.as_str().is_none_or(|s| s.trim().is_empty());
+        if listed.is_none_or(|l| l.is_empty() || l.iter().any(blank)) {
             errors.push(format!(
                 "{NATIVE_POLICY_REL} {name} {version}: missing non-empty owning_adapter list"
             ));
@@ -864,7 +865,7 @@ fn hot_path_violations(rel: &str, source: &str, masked: &str, production: &str) 
             ));
             continue;
         };
-        if live.get(at).map_or(true, |l| l.trim().is_empty()) {
+        if live.get(at).is_none_or(|l| l.trim().is_empty()) {
             continue; // test-only code
         }
         let start = offsets[at] + signature[function].0;
@@ -1248,7 +1249,7 @@ pub fn update_glassbox_baseline(
 
 #[cfg(test)]
 mod tests {
-    // Parity cases carried over from `tools/tests/test_check_glassbox.py`, plus one case for every
+    // Parity cases carried over from the Python checker's tests, plus one case for every
     // way this checker is deliberately stricter. Fixtures are throwaway workspaces on disk.
 
     use super::*;

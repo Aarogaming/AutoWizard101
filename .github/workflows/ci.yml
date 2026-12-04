@@ -63,9 +63,6 @@ jobs:
       - name: FFI ABI parity gate
         run: python tools/check_ffi_abi.py
 
-      - name: GlassBox profile & ratchet gate
-        run: python tools/check_glassbox.py --strict
-
       - name: Replay scorecard gate
         run: python tools/replay_scorecard.py tools/fixtures/replay_scorecard_baseline.json
 
@@ -95,7 +92,7 @@ jobs:
       - name: Rust tests (game-neutral default)
         run: cargo test --workspace --locked
 
-      - name: Pure-Rust xtask governance & pack/ABI/scorecard check
+      - name: Pure-Rust xtask governance (GlassBox, docs, packs, ABI, scorecard)
         run: cargo xtask check
 
       - name: Rust optional legacy W101 feature tests (--features w101-builtin)

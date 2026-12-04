@@ -61,7 +61,7 @@ Current assignment under this rule (direction, not a completed migration):
 | Facts store, GOAP, quest interpreter, routine replay | Rust | Pure, frequently run, replayable logic. |
 | In-game overlay/HUD | Rust (`egui`) | Per-frame redraw beside the Rust loop; `egui` is already used by `maelstrom-ide`. |
 | Model training, vision experiments, data analysis | Python | NumPy/OpenCV are native underneath; fastest iteration. |
-| Repo gates, offline parity oracles, wiki/data scripts | Python | Rarely run; authoring speed dominates (`tools/local_gate.py`, `tools/check_glassbox.py`). |
+| Repo gates, offline parity oracles, wiki/data scripts | Python today, being retired | Owner direction 2026-12-03: no new Python or C#. `tools/local_gate.py` is not yet ported; GlassBox is `cargo xtask verify-glassbox`. |
 | Native MCP server | Rust (`rmcp`) | `MaelstromMcpServer` (`44` tools in `maelstrom-platform`); `tools/maelstrom_mcp_server.py` is transitional until live cutover. |
 | Desktop Studio IDE & transitional forms | Rust (`eframe`/`egui_tiles`) / C# transitional | `maelstrom-ide` Studio shell is the canonical target; WinForms (`MaelstromHomeForm`) remains transitional until Gap 4 live signoff. |
 | Installer | Rust (`rust_installer.rs`) / C# transitional | Per-user SHA-256 `rust_installer.rs` + `scripts/build_desktop_rust.ps1` is canonical; `MaelstromSetup.exe` remains transitional. |
