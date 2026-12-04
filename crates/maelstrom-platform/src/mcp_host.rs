@@ -53,6 +53,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "plan_daily_circuit"
         | "solve_potion_motion_grid"
         | "compile_macro_demonstration"
+        | "evaluate_offline_game_pack"
         | "evaluate_combat_turn"
         | "leaf_dry_run"
         | "leaf_execute_sequence_dry_run"
@@ -116,6 +117,26 @@ pub struct CompileMacroDemonstrationArgs {
     pub title: Option<String>,
     /// Optional 2D RDP simplification epsilon (world units, default 35.0).
     pub epsilon: Option<f64>,
+}
+
+/// Arguments for the `evaluate_offline_game_pack` MCP tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateOfflineGamePackArgs {
+    /// Pack directory or `pack.json`.
+    pub pack_path: String,
+    /// Path to a recorded `session.json`.
+    pub session_path: String,
+    /// Optional expected-proposals JSON array path.
+    pub expected_path: Option<String>,
+}
+
+/// Arguments for the `check_offline_pack_gates` MCP tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CheckOfflinePackGatesArgs {
+    /// Pack directory containing `pack.json` and optional sessions.
+    pub pack_dir: String,
+    /// Optional expected-proposals JSON array path.
+    pub expected_path: Option<String>,
 }
 
 /// Arguments for the `solve_potion_motion_grid` MCP tool.
@@ -661,6 +682,24 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<CompileMacroDemonstrationArgs>,
     ) -> String {
         self.compile_macro_demonstration_sync(&args)
+    }
+
+    #[tool(
+        description = "Replay a data-only game pack against a recorded session offline (no input is sent)"
+    )]
+    async fn evaluate_offline_game_pack(
+        &self,
+        Parameters(args): Parameters<EvaluateOfflineGamePackArgs>,
+    ) -> String {
+        self.evaluate_offline_game_pack_sync(&args)
+    }
+
+    #[tool(description = "Run the offline G1-G3 core pack contract gates for a pack directory")]
+    async fn check_offline_pack_gates(
+        &self,
+        Parameters(args): Parameters<CheckOfflinePackGatesArgs>,
+    ) -> String {
+        self.check_offline_pack_gates_sync(&args)
     }
 
     #[tool(
@@ -1945,6 +1984,42 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn evaluate_offline_game_pack_sync(&self, args: &EvaluateOfflineGamePackArgs) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_offline_game_pack") {
+            return denied;
+        }
+        match crate::offline_game_pack::evaluate_game_pack(
+            std::path::Path::new(&args.pack_path),
+            std::path::Path::new(&args.session_path),
+            args.expected_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .map(std::path::Path::new),
+        ) {
+            Ok(report) => serde_json::json!({ "ok": true, "report": report }).to_string(),
+            Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        }
+    }
+
+    pub fn check_offline_pack_gates_sync(&self, args: &CheckOfflinePackGatesArgs) -> String {
+        if let Err(denied) = self.authorize_tool("check_offline_pack_gates") {
+            return denied;
+        }
+        let report = crate::offline_game_pack::check_core_pack_contract_gates(
+            std::path::Path::new(&args.pack_dir),
+            args.expected_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .map(std::path::Path::new),
+        );
+        // `ok` is true only when no stage failed; skipped stages (G4) never count as passed.
+        serde_json::json!({
+            "ok": report.passed(),
+            "stages": report.stages,
+        })
+        .to_string()
+    }
+
     pub fn compile_macro_demonstration_sync(&self, args: &CompileMacroDemonstrationArgs) -> String {
         if let Err(denied) = self.authorize_tool("compile_macro_demonstration") {
             return denied;
@@ -2900,7 +2975,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 63);
+        assert_eq!(server.tool_router.list_all().len(), 65);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -2974,6 +3049,42 @@ mod tests {
             });
             assert!(combat_res.contains("\"ok\":true"));
 
+            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/fixtures/game_packs");
+            let pack_dir = fixtures.join("pet-dance");
+            let gates: serde_json::Value = serde_json::from_str(
+                &server.check_offline_pack_gates_sync(&CheckOfflinePackGatesArgs {
+                    pack_dir: pack_dir.to_string_lossy().into_owned(),
+                    expected_path: None,
+                }),
+            )
+            .unwrap();
+            assert_eq!(gates["ok"], true, "{gates}");
+            assert_eq!(gates["stages"].as_array().unwrap().len(), 4);
+            let missing: serde_json::Value = serde_json::from_str(
+                &server.check_offline_pack_gates_sync(&CheckOfflinePackGatesArgs {
+                    pack_dir: fixtures.join("no-such-pack").to_string_lossy().into_owned(),
+                    expected_path: None,
+                }),
+            )
+            .unwrap();
+            assert_eq!(missing["ok"], false);
+            let replay: serde_json::Value = serde_json::from_str(
+                &server.evaluate_offline_game_pack_sync(&EvaluateOfflineGamePackArgs {
+                    pack_path: pack_dir.to_string_lossy().into_owned(),
+                    session_path: fixtures.join("session.json").to_string_lossy().into_owned(),
+                    expected_path: Some(
+                        pack_dir
+                            .join("expected.json")
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                }),
+            )
+            .unwrap();
+            assert_eq!(replay["ok"], true, "{replay}");
+            assert_eq!(replay["report"]["dispatches"], 0);
+
             let potion = |max_displacement: Option<usize>| -> serde_json::Value {
                 let board = [
                     "red blue green red",
@@ -3030,6 +3141,13 @@ mod tests {
                 max_displacement: None,
             });
             assert!(denied.contains("privilege_denied"));
+            assert!(obs
+                .evaluate_offline_game_pack_sync(&EvaluateOfflineGamePackArgs {
+                    pack_path: String::new(),
+                    session_path: String::new(),
+                    expected_path: None,
+                })
+                .contains("privilege_denied"));
 
             let macro_res: serde_json::Value = serde_json::from_str(
                 &server.compile_macro_demonstration_sync(&CompileMacroDemonstrationArgs {
@@ -3117,20 +3235,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 63);
+        assert_eq!(catalog.len(), 65);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            37
+            38
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            25
+            26
         );
         assert_eq!(
             catalog
