@@ -869,6 +869,13 @@ fn audit(repo: &Path, revisions: Option<&str>, include_exempt: bool) -> Result<b
     let revisions = match revisions {
         Some(range) => range.to_string(),
         None => {
+            // A shallow clone makes its oldest commit look like the one that added the hook, which
+            // leaves an empty range that would pass.
+            if git(repo, &["rev-parse", "--is-shallow-repository"])? != "false" {
+                return Err(String::from(
+                    "the audit needs full history; this clone is shallow (CI: fetch-depth: 0)",
+                ));
+            }
             let added = git(
                 repo,
                 &[
@@ -920,6 +927,8 @@ struct Options {
     only: Vec<&'static str>,
     out: Option<PathBuf>,
     report: Option<PathBuf>,
+    /// The repository to check, for a gate binary built somewhere else.
+    repo: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -945,6 +954,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--stamp" => options.stamp = Some(value()?),
             "--out" => options.out = Some(PathBuf::from(value()?)),
             "--report" => options.report = Some(PathBuf::from(value()?)),
+            "--repo" => options.repo = Some(PathBuf::from(value()?)),
             "--only" => {
                 let named = value()?;
                 let mut wanted = BTreeSet::new();
@@ -981,6 +991,7 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// folder, which holds the shared build output and the throwaway checkouts.
 pub fn run(repo: &Path, scratch: &Path, args: &[String]) -> Result<bool, String> {
     let options = parse(args)?;
+    let repo = options.repo.as_deref().unwrap_or(repo);
     if let Some(message) = &options.stamp {
         stamp(repo, message)?;
         return Ok(true);
@@ -1320,6 +1331,35 @@ mod tests {
             [("bbbbbbbb".into(), "B".into(), "bare\twith tab".into())]
         );
         assert_eq!(unstamped(&log, true).len(), 2);
+    }
+
+    #[test]
+    fn a_named_repository_is_checked_and_a_shallow_audit_is_refused() {
+        let fixture = Fixture::new("shallow");
+        let repo = fixture.0.join("repo");
+        fixture.write("repo/.githooks/commit-msg", "hook\n");
+        let run_git = |at: &Path, args: &[&str]| git(at, args).expect("git");
+        run_git(&repo, &["init", "-q"]);
+        run_git(&repo, &["config", "user.name", "f"]);
+        run_git(&repo, &["config", "user.email", "f@localhost"]);
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-qm", "adds the hook"]);
+        fixture.write("repo/a.md", "text\n");
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-qm", "unstamped"]);
+        let named = |at: &Path| {
+            let args = paths(&["--repo", &at.to_string_lossy(), "--audit"]);
+            run(Path::new("not-a-repository"), &fixture.0, &args)
+        };
+        assert_eq!(named(&repo), Ok(false));
+
+        let source = format!("file:///{}", repo.to_string_lossy().replace('\\', "/"));
+        run_git(
+            &fixture.0,
+            &["clone", "-q", "--depth", "1", &source, "shallow"],
+        );
+        let refused = named(&fixture.0.join("shallow")).expect_err("shallow");
+        assert!(refused.contains("shallow"), "{refused}");
     }
 
     #[test]

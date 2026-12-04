@@ -6,7 +6,13 @@ edition = "2021"
 [package.metadata.maelstrom]
 profile = "presentation"
 
+[features]
+default = ["runtime-checks"]
+# The pack and scorecard checks, which load a runtime crate. The commit hooks build without them, so
+# an unfinished or slow-to-build runtime crate never stands between a commit and its gate.
+runtime-checks = ["dep:maelstrom-core"]
+
 [dependencies]
-maelstrom-core = { path = "../maelstrom-core" }
+maelstrom-core = { path = "../maelstrom-core", optional = true }
 serde_json = "1.0"
 toml = "0.8"

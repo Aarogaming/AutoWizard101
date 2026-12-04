@@ -29,19 +29,29 @@ mod claim_checks;
 mod doc_ratchet;
 mod gate;
 mod glassbox;
+#[cfg(feature = "runtime-checks")]
+mod runtime_checks;
+/// Stands in for the checks this build leaves out, so asking for one fails instead of passing.
+#[cfg(not(feature = "runtime-checks"))]
+mod runtime_checks {
+    const ABSENT: &str = "this xtask was built without the runtime checks";
+
+    pub fn verify_packs(_: &std::path::Path) -> Result<usize, String> {
+        Err(String::from(ABSENT))
+    }
+
+    pub fn verify_scorecard(_: &std::path::Path) -> Result<usize, String> {
+        Err(String::from(ABSENT))
+    }
+}
 mod text_checks;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use maelstrom_core::adapter_manifest::AdapterManifest;
-use maelstrom_core::replay_scorecard::{
-    score_replay_report_json, ReplayGateStatus, ReplayScorecardThresholds,
-};
-use maelstrom_core::universal_goal::BuildSpec;
-
 use glassbox::verify_glassbox_baseline;
+use runtime_checks::{verify_packs, verify_scorecard};
 
 fn repo_root() -> Result<PathBuf, String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -50,84 +60,6 @@ fn repo_root() -> Result<PathBuf, String> {
         .and_then(|p| p.parent())
         .map(Path::to_path_buf)
         .ok_or_else(|| String::from("cannot resolve repo root from CARGO_MANIFEST_DIR"))
-}
-
-pub fn verify_packs(root: &Path) -> Result<usize, String> {
-    let games_dir = root.join("games");
-    let entries =
-        fs::read_dir(&games_dir).map_err(|e| format!("read {}: {e}", games_dir.display()))?;
-    let mut verified_workspaces = 0usize;
-
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("dir entry: {e}"))?;
-        let ws = entry.path();
-        if !ws.is_dir() {
-            continue;
-        }
-        let slug = ws
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| String::from("non-utf8 workspace dir"))?;
-        let manifest_path = ws.join("manifest.json");
-        if !manifest_path.exists() {
-            continue;
-        }
-        let manifest_raw = fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-        let manifest = AdapterManifest::from_json(&manifest_raw)
-            .map_err(|e| format!("manifest '{slug}' invalid: {e:?}"))?;
-
-        let mut bound_set: BTreeSet<String> = manifest
-            .requires_functions
-            .keys()
-            .chain(manifest.provides_data.keys())
-            .cloned()
-            .collect();
-        bound_set.extend(manifest.skeleton_slots.keys().cloned());
-        let bound_caps: Vec<String> = bound_set.into_iter().collect();
-
-        let specs_path = ws.join("build-specs.json");
-        if specs_path.exists() {
-            let specs_raw = fs::read_to_string(&specs_path)
-                .map_err(|e| format!("read {}: {e}", specs_path.display()))?;
-            let specs: Vec<BuildSpec> = serde_json::from_str(&specs_raw)
-                .map_err(|e| format!("parse {}: {e}", specs_path.display()))?;
-            for spec in &specs {
-                let rep = spec.validate(&bound_caps);
-                if !rep.ok {
-                    return Err(format!(
-                        "games/{slug}/build-specs.json '{}' invalid: {}",
-                        spec.spec_id,
-                        rep.errors.join("; ")
-                    ));
-                }
-            }
-        }
-
-        let hud_calib_path = ws.join("hud-calib.json");
-        if hud_calib_path.exists() {
-            let calib_raw = fs::read_to_string(&hud_calib_path)
-                .map_err(|e| format!("read {}: {e}", hud_calib_path.display()))?;
-            let calib_val: serde_json::Value = serde_json::from_str(&calib_raw)
-                .map_err(|e| format!("parse {}: {e}", hud_calib_path.display()))?;
-            let Some(hud_obj) = calib_val.get("hud").and_then(|v| v.as_object()) else {
-                return Err(format!(
-                    "games/{slug}/hud-calib.json missing 'hud' object map"
-                ));
-            };
-            if hud_obj.is_empty() {
-                return Err(format!(
-                    "games/{slug}/hud-calib.json has empty 'hud' object map"
-                ));
-            }
-        }
-        verified_workspaces += 1;
-    }
-
-    if verified_workspaces == 0 {
-        return Err(String::from("no game packs verified under games/"));
-    }
-    Ok(verified_workspaces)
 }
 
 pub fn verify_ffi_abi(root: &Path) -> Result<usize, String> {
@@ -196,23 +128,6 @@ pub fn verify_ffi_abi(root: &Path) -> Result<usize, String> {
         ));
     }
     Ok(checked)
-}
-
-pub fn verify_scorecard(root: &Path) -> Result<usize, String> {
-    let fixture = root
-        .join("tools")
-        .join("fixtures")
-        .join("replay_scorecard_baseline.json");
-    let raw =
-        fs::read_to_string(&fixture).map_err(|e| format!("read {}: {e}", fixture.display()))?;
-    let res = score_replay_report_json(&raw, ReplayScorecardThresholds::default())?;
-    if res.status != ReplayGateStatus::Pass {
-        return Err(format!(
-            "baseline scorecard held: {}",
-            res.reasons.join("; ")
-        ));
-    }
-    Ok(res.observed_cases)
 }
 
 fn run_all(root: &Path) -> Result<(), String> {
@@ -465,6 +380,7 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "runtime-checks")]
     #[test]
     fn xtask_all_offline_governance_checks_pass_on_repo() {
         let root = repo_root().expect("repo root");
@@ -479,6 +395,7 @@ mod tests {
         assert!(gb.total_ambient_authority <= 10);
     }
 
+    #[cfg(feature = "runtime-checks")]
     #[test]
     fn xtask_ffi_and_packs_fail_closed_on_injected_defects() {
         let base = std::env::temp_dir().join(format!("xtask-neg-{}", std::process::id()));
