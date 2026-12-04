@@ -484,7 +484,7 @@ impl PotionMotionBoard {
             .filter(|m| !excluded.is_some_and(|set| set.contains(m)))
             .collect();
         // Stable descending sort on Priority preserves ScoringMoves order on ties (matching LINQ OrderByDescending).
-        ranked.sort_by(|a, b| b.priority().cmp(&a.priority()));
+        ranked.sort_by_key(|candidate| core::cmp::Reverse(candidate.priority()));
 
         let mut first: Option<PotionMotionMove> = None;
         let mut backup: Option<PotionMotionMove> = None;
@@ -547,7 +547,10 @@ impl PotionMotionBoard {
     }
 
     /// Exhaustively simulates all non-zero single row and column shifts and returns the top
-    /// `limit` proposals matching Python `tools/potion_motion_board.py::find_best_moves`.
+    /// `limit` proposals in the order of Python `tools/potion_motion_board.py::find_best_moves`.
+    ///
+    /// As in C#, a `max_displacement` of zero yields nothing and a larger one is clamped to the line
+    /// length minus one. Python reads zero as unlimited and does not clamp.
     pub fn find_best_moves(
         &self,
         allow_wrapping: bool,
@@ -555,12 +558,12 @@ impl PotionMotionBoard {
         max_displacement: Option<usize>,
     ) -> Vec<PotionMotionProposal> {
         let mut proposals = Vec::new();
-        let max_row_disp = max_displacement
-            .filter(|&d| d > 0)
-            .unwrap_or_else(|| self.cols.saturating_sub(1)) as i32;
-        let max_col_disp = max_displacement
-            .filter(|&d| d > 0)
-            .unwrap_or_else(|| self.rows.saturating_sub(1)) as i32;
+        let cap = |line: usize| {
+            let longest = line.saturating_sub(1);
+            max_displacement.map_or(longest, |wanted| wanted.min(longest)) as i32
+        };
+        let max_row_disp = cap(self.cols);
+        let max_col_disp = cap(self.rows);
 
         // 1. Row moves
         for r in 0..self.rows {
@@ -1151,6 +1154,7 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = parsed["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 4);
+        let (mut grouped, mut wrapped) = (0, 0);
         for case in cases {
             let grid: Vec<Vec<String>> = case["grid"]
                 .as_array()
@@ -1184,6 +1188,7 @@ mod tests {
                         coords
                     })
                     .collect();
+                grouped += 1;
                 let (score, groups) = b.evaluate_board(3);
                 assert_eq!(groups, expected, "case {}", case["id"]);
                 let min_score = case["expected_min_score"].as_i64().unwrap() as i32;
@@ -1214,7 +1219,21 @@ mod tests {
                 assert_eq!(with_wrap[0].move_type, PotionMotionMoveAxis::Row);
                 assert_eq!(with_wrap[0].index, 0);
                 assert_eq!(with_wrap[0].displacement, -3);
+                wrapped += 1;
             }
+        }
+        // Without this, a renamed fixture key would skip every assertion above.
+        assert_eq!((grouped, wrapped), (3, 1));
+    }
+
+    #[test]
+    fn proposal_displacement_limits_are_honoured_and_bounded() {
+        let board = PotionMotionBoard::from_compact_rows("??gy/rbby/bgy?").unwrap();
+        assert!(board.find_best_moves(true, 50, Some(0)).is_empty());
+        let all = board.find_best_moves(true, 50, None);
+        assert!(!all.is_empty());
+        for limit in [3, i32::MAX as usize + 1, usize::MAX] {
+            assert_eq!(board.find_best_moves(true, 50, Some(limit)), all, "{limit}");
         }
     }
 }

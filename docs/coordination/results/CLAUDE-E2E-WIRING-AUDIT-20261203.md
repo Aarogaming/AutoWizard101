@@ -407,3 +407,11 @@ cases would also have failed with those guards removed, because the files did no
 wrong size; the cases now use real files and assert the reason, and add a junction escape and a
 duplicate target. The offline observer pack's manifest hashes CRLF bytes that nothing pinned;
 `.gitattributes` pins them now. Offline only.
+
+## E-029 — Potion proposal planner read a zero limit as unlimited and did not bound large ones
+
+Gemini's `0a78db7b` adds a Rust Potion Motion solver. `find_best_moves` copied the Python tool's
+`max_displacement or ...`, so a limit of zero searched every shift, and the unsigned limit was cast
+to `i32` unchecked: large values wrapped negative or set a search of billions of shifts. Zero now
+yields nothing and larger limits clamp to the line length, as the C# planner does. The shared fixture
+test now also fails if its assertions are skipped. The solver has no production caller. Offline only.
