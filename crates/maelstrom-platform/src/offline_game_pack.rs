@@ -2221,6 +2221,16 @@ pub fn compare_dodge_runs(first_path: &Path, second_path: &Path) -> Result<Value
     })))
 }
 
+/// A resolved path as an operator would type it. `fs::canonicalize` returns Windows' extended
+/// `\\?\` form, which then appears in the printed path and the suggested next command.
+pub fn operator_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    }
+}
+
 /// Default pack library for `--pack-authoring-flow new` (`pack_authoring_flow.py --library` default).
 pub const DEFAULT_AUTHORING_LIBRARY: &str = ".local/game-packs";
 
@@ -2601,6 +2611,17 @@ mod tests {
                 .is_err()
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn operator_paths_drop_the_extended_prefix() {
+        for (resolved, shown) in [
+            (r"\\?\C:\packs\p\0.1.0", r"C:\packs\p\0.1.0"),
+            (r"\\?\UNC\server\share\p", r"\\server\share\p"),
+            ("packs/p", "packs/p"),
+        ] {
+            assert_eq!(operator_path(Path::new(resolved)), shown);
+        }
     }
 
     #[test]

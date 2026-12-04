@@ -999,8 +999,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--game-pack") {
         use maelstrom_platform::offline_game_pack::{
             check_core_pack_contract_gates, compare_pack_versions, evaluate_game_pack,
-            format_session_replay_summary, new_pack, parse_game_pack_args, save_pack,
-            write_evaluation_report_checked, GamePackCliCommand,
+            format_session_replay_summary, new_pack, operator_path, parse_game_pack_args,
+            save_pack, write_evaluation_report_checked, GamePackCliCommand,
         };
         let cmd = match parse_game_pack_args(&args) {
             Ok(cmd) => cmd,
@@ -1019,7 +1019,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .and_then(|pack| save_pack(&pack, &library, None))
             {
                 Ok(path) => {
-                    println!("Created draft pack: {}", path.display());
+                    println!("Created draft pack: {}", operator_path(&path));
                     return Ok(());
                 }
                 Err(err) => {
@@ -1131,7 +1131,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--pack-authoring-flow") {
         use maelstrom_platform::offline_game_pack::{
             authoring_check_footer, check_core_pack_contract_gates, format_authoring_guide,
-            new_pack, parse_pack_authoring_flow_args, save_pack, PackAuthoringFlowCommand,
+            new_pack, operator_path, parse_pack_authoring_flow_args, save_pack,
+            PackAuthoringFlowCommand,
         };
         match parse_pack_authoring_flow_args(&args) {
             Err(err) => {
@@ -1151,14 +1152,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .and_then(|pack| save_pack(&pack, &library, None))
             {
                 Ok(path) => {
-                    println!("Draft saved: {}", path.display());
+                    let path = operator_path(&path);
+                    println!("Draft saved: {path}");
                     println!(
                         "Next: add actions/skills in the Workshop (data only), attach a recorded session,"
                     );
-                    println!(
-                        "then run: maelstrom-runner --pack-authoring-flow check \"{}\"",
-                        path.display()
-                    );
+                    println!("then run: maelstrom-runner --pack-authoring-flow check \"{path}\"");
                     return Ok(());
                 }
                 Err(err) => {
