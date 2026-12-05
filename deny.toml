@@ -30,8 +30,15 @@ allow = [
     "Unicode-DFS-2016",
     "MPL-2.0",
     "Unlicense",
+    # No conditions on use; owner allowed 2026-12-05.
+    "0BSD",
 ]
 private = { ignore = true }
+# Fonts embedded by the Rust GUI; owner allowed these for this package only, 2026-12-05.
+# Distributing the GUI means shipping the font license texts with it.
+exceptions = [
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "LicenseRef-UFL-1.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
