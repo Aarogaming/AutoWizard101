@@ -9,7 +9,10 @@
 //!   arrow silhouette inside the lower-center HUD crop and returns a **relative screen angle**
 //!   in radians (`clockwise from up`, `[-pi, pi]`). Converting a screen angle to a world bearing
 //!   is a separate calibrated step; this detector never emits steering commands or world headings.
-//! - **Exact C# Parity Geometry & HSV Thresholds:**
+//! - **Geometry & HSV Thresholds Taken From the C# Detector:** contour tracing and
+//!   simplification are local code, not OpenCV, and every 4-connected blob is considered (C#
+//!   reads external contours only). Tested on synthetic frames; parity on recorded frames has
+//!   not been shown.
 //!   - Crop region: `x in [0.455, 0.545]`, `y in [0.860, 0.935]` (rejects crops `< 10 px` wide/tall).
 //!   - OpenCV 8-bit HSV yellow mask: `H in [20, 40]`, `S in [125, 255]`, `V in [65, 255]`.
 //!   - Contour area fraction strictly in `(0.07, 0.45)` of the crop rectangle.
@@ -166,8 +169,8 @@ pub fn bgr_to_opencv_hsv(b: u8, g: u8, r: u8) -> (u8, u8, u8) {
     (h_cv, s, v)
 }
 
-/// Detects the Wizard101 Quest Helper yellow arrow candidate inside a BGRA frame using the exact
-/// lower-center crop, HSV yellow threshold, area fraction, and 7-vertex reflex-notch geometry of
+/// Detects the Wizard101 Quest Helper yellow arrow candidate inside a BGRA frame using the
+/// lower-center crop, HSV yellow threshold, area fraction, and 7-vertex reflex-notch test of
 /// `W101QuestGuidanceFacts.cs`.
 #[must_use]
 pub fn detect_quest_arrow_candidate(
@@ -563,7 +566,8 @@ fn rdp_open_indices(pts: &[(f64, f64)], chain: &[usize], eps: f64, out: &mut Vec
     }
 }
 
-/// Closed Douglas-Peucker polygon simplification matching OpenCV `approxPolyDP(..., closed=true)`.
+/// Closed Douglas-Peucker polygon simplification, standing in for OpenCV
+/// `approxPolyDP(..., closed=true)`; the two have not been compared vertex for vertex.
 fn approx_poly_dp_closed(pts: &[(f64, f64)], eps: f64) -> Vec<(f64, f64)> {
     let n = pts.len();
     if n <= 3 {
