@@ -182,6 +182,56 @@ pub struct ObservedQuestJournal {
     pub source: Option<String>,
 }
 
+/// One observed container. Omitted slots are unknown; an included slot without an item is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventoryObservation {
+    pub container_id: String,
+    pub capacity: u16,
+    pub selected_slot: Option<u16>,
+    pub slots: Vec<InventorySlotObservation>,
+}
+
+/// One slot the provider actually observed; `item: None` means observed empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventorySlotObservation {
+    pub index: u16,
+    pub item: Option<ObservedInventoryItem>,
+}
+
+/// The item recognized in an occupied slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedInventoryItem {
+    pub item_id: String,
+    /// None when the identity was recognized but the stack count was unreadable.
+    pub count: Option<u32>,
+}
+
+impl InventoryObservation {
+    fn validate(&self) -> Result<(), String> {
+        if self.container_id.trim().is_empty()
+            || self.capacity == 0
+            || self
+                .selected_slot
+                .is_some_and(|index| index >= self.capacity)
+            || self.slots.len() > self.capacity as usize
+        {
+            return Err("invalid inventory container bounds".into());
+        }
+        let mut seen = alloc::collections::BTreeSet::new();
+        for slot in &self.slots {
+            if slot.index >= self.capacity
+                || !seen.insert(slot.index)
+                || slot
+                    .item
+                    .as_ref()
+                    .is_some_and(|item| item.item_id.trim().is_empty() || item.count == Some(0))
+            {
+                return Err("invalid inventory slot or stack".into());
+            }
+        }
+        Ok(())
+    }
+}
 /// Fail-closed invariants enforced by [`AdapterInternalSnapshot::validate`]:
 /// - `identity` must pass [`ObservationIdentity::validate`] (non-blank IDs and `captured_ms > 0`).
 /// - When `identity.provider_present == false`, all `booleans` MUST remain `None` (unknown),
@@ -204,6 +254,8 @@ pub struct AdapterInternalSnapshot {
     /// Optional provenance-tagged tracked quest/journal observation (`None` when unobserved).
     #[serde(default)]
     pub tracked_quest: Option<ObservedQuestJournal>,
+    #[serde(default)]
+    pub inventory: Option<InventoryObservation>,
     /// Optional tri-state observed HUD vitals bound to `self.identity` (`None` when this
     /// provider does not observe vitals).
     #[serde(default)]
@@ -239,6 +291,7 @@ impl AdapterInternalSnapshot {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         }
     }
@@ -263,6 +316,9 @@ impl AdapterInternalSnapshot {
                 self.ui_node_count,
                 self.ui_tree_nodes.len()
             ));
+        }
+        if let Some(inv) = &self.inventory {
+            inv.validate()?;
         }
         if let Some(quest) = &self.tracked_quest {
             if quest.observed_ms > self.identity.captured_ms {
@@ -302,6 +358,7 @@ impl AdapterInternalSnapshot {
                 || self.position.is_some()
                 || self.yaw_rad.is_some()
                 || self.active_ui_prompt.is_some()
+                || self.inventory.is_some()
                 || self.tracked_quest.is_some()
                 || self.observed_vitals.is_some()
             {
@@ -395,6 +452,10 @@ pub struct ContextDomainState {
     /// Most recent provenance-tagged tracked quest/journal observation (`None` when unobserved).
     #[serde(default)]
     pub tracked_quest: Option<ObservedQuestJournal>,
+    #[serde(default)]
+    pub inventory: Option<InventoryObservation>,
+    #[serde(default)]
+    pub inventory_source: Option<ObservationIdentity>,
 }
 
 impl Default for ContextDomainState {
@@ -425,6 +486,8 @@ impl Default for ContextDomainState {
             ui_node_count: 0,
             observed_yaw_rad: None,
             tracked_quest: None,
+            inventory: None,
+            inventory_source: None,
         }
     }
 }
@@ -901,6 +964,11 @@ impl CategorizedDataStore {
         next.observation_identity = Some(snapshot.identity.clone());
         next.observed_booleans = snapshot.booleans;
         next.ui_node_count = snapshot.ui_node_count;
+        next.inventory = snapshot.inventory.clone();
+        next.inventory_source = snapshot
+            .inventory
+            .as_ref()
+            .map(|_| snapshot.identity.clone());
 
         if snapshot.identity.provider_present {
             next.zone = snapshot
@@ -1186,6 +1254,10 @@ impl CategorizedDataStore {
             }
             if let Some(prompt) = &src.active_ui_prompt {
                 next.active_ui_prompt = Some(prompt.clone());
+            }
+            if let Some(inv) = &src.inventory {
+                next.inventory = Some(inv.clone());
+                next.inventory_source = Some(src.identity.clone());
             }
             if let Some(quest) = &src.tracked_quest {
                 // Choose eligible same-target journal strictly by its own `observed_ms` (never
@@ -1543,6 +1615,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn observed_inventory_distinguishes_empty_unknown_and_invalid() {
+        let mut inv = InventoryObservation {
+            container_id: "hotbar".into(),
+            capacity: 9,
+            selected_slot: None,
+            slots: alloc::vec![InventorySlotObservation {
+                index: 0,
+                item: None
+            }],
+        };
+        assert!(inv.validate().is_ok());
+        inv.slots.push(inv.slots[0].clone());
+        assert!(inv.validate().is_err());
+        inv.slots.pop();
+        inv.slots[0].item = Some(ObservedInventoryItem {
+            item_id: "minecraft:crafting_table".into(),
+            count: Some(0),
+        });
+        assert!(inv.validate().is_err());
+        inv.slots[0].item.as_mut().unwrap().count = None;
+        assert!(inv.validate().is_ok());
+        inv.selected_slot = Some(9);
+        assert!(inv.validate().is_err());
+        inv.selected_slot = None;
+        let mut absent =
+            AdapterInternalSnapshot::absent_provider("obs", "minecraft", "fixture", None, None, 1);
+        assert!(absent.validate().is_ok());
+        absent.inventory = Some(inv);
+        assert!(absent.validate().is_err());
+    }
+    #[test]
     fn absent_provider_snapshot_preserves_unknown_booleans_and_clears_stale_context() {
         let mut store = CategorizedDataStore::new();
 
@@ -1573,6 +1676,7 @@ mod tests {
                 visible: Some(true),
             }],
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         let rev1 = store.ingest_adapter_snapshot(&live).expect("live snapshot");
@@ -1733,6 +1837,7 @@ mod tests {
             ui_node_count: nodes,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         let mut store = CategorizedDataStore::new();
@@ -1875,6 +1980,7 @@ mod tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         store.ingest_provider_patch(&pose).expect("pose patch");
@@ -1898,6 +2004,7 @@ mod tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         store.ingest_provider_patch(&ocr).expect("ocr patch");

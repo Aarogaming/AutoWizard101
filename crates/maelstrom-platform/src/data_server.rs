@@ -1232,6 +1232,7 @@ mod adapter_snapshot_tests {
                 },
             ],
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
 
@@ -1293,6 +1294,7 @@ mod adapter_snapshot_tests {
                 visible: Some(true),
             }],
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         let _ = srv.ingest_adapter_snapshot(present).expect("present");
@@ -1413,6 +1415,7 @@ mod adapter_snapshot_tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         srv.ingest_provider_patch(pose).expect("pose");
@@ -1437,6 +1440,7 @@ mod adapter_snapshot_tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            inventory: None,
             observed_vitals: None,
         };
         srv.ingest_provider_patch(prompt).expect("prompt");

@@ -1310,6 +1310,7 @@ impl RustJobDeckHost {
                 active_ui_prompt: active_prompt,
                 ui_node_count: 0,
                 ui_tree_nodes: Vec::new(),
+                inventory: None,
                 tracked_quest,
                 observed_vitals: None,
             }
@@ -5987,6 +5988,8 @@ impl RustJobDeckHost {
                             "zone": ctx.zone,
                             "observation_id": ctx.observation_identity.as_ref().map(|id| id.observation_id.as_str()),
                             "tracked_quest": ctx.tracked_quest,
+                            "inventory": ctx.inventory,
+                            "inventory_source": ctx.inventory_source,
                         })
                     });
                     let resources_summary = snap.resources.as_ref().map(|res| {
@@ -7745,6 +7748,40 @@ mod tests {
     use std::io::Cursor;
 
     #[cfg(windows)]
+    #[test]
+    fn inventory_reaches_context_subscriber_and_disappears_with_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 0).unwrap();
+        let mut call = |cmd: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(&cmd.to_string(), 10)).unwrap()
+        };
+        let poll =
+            serde_json::json!({"command":"data-poll-subscriber","subscriber_id":"inventory"});
+        call(
+            serde_json::json!({"command":"data-subscribe","subscriber_id":"inventory","topic_mask":1}),
+        );
+        call(poll.clone());
+        let inventory = serde_json::json!({"container_id":"bag","capacity":3,"selected_slot":1,
+            "slots":[{"index":0,"item":null},{"index":1,"item":{"item_id":"table","count":1}}]});
+        let mut request = serde_json::json!({"command":"data-ingest-adapter-snapshot",
+            "snapshot":{"identity":{"game_id":"fixture","observation_id":"a","provider_id":"bag-reader",
+            "provider_present":true,"captured_ms":1},"inventory":inventory}});
+        assert_eq!(call(request.clone())["ok"], true);
+        let delivered = call(poll.clone());
+        assert_eq!(delivered["delivered_count"], 1);
+        let context = &delivered["notifications"][0]["context"];
+        assert_eq!(context["inventory"], inventory);
+        assert_eq!(context["inventory_source"]["observation_id"], "a");
+        let snap = &mut request["snapshot"];
+        snap["identity"]["provider_present"] = false.into();
+        snap["identity"]["captured_ms"] = 2.into();
+        snap["identity"]["observation_id"] = "b".into();
+        snap.as_object_mut().unwrap().remove("inventory");
+        assert_eq!(call(request)["ok"], true);
+        let cleared = call(poll);
+        assert_eq!(cleared["delivered_count"], 1);
+        assert!(cleared["notifications"][0]["context"]["inventory"].is_null());
+    }
     #[test]
     fn switch_disposable_windows_reacquires_scaled_continue_and_clears_facts() {
         use serde_json::{json, Value};
