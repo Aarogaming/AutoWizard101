@@ -58,10 +58,22 @@ jobs:
           cargo test -p maelstrom-platform --features w101-builtin --locked --test pure_rust_host_e2e
           cargo check -p maelstrom-platform --bin maelstrom-runner --features w101-builtin --locked
 
+  # Its own job so a new advisory does not read as a test failure. cargo-deny is run directly
+  # because its GitHub action is a Linux-only container; this is the same command used locally.
+  supply-chain:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Built with stable: the tool may need a newer compiler than rust-toolchain.toml pins.
+      - name: Install cargo-deny
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install cargo-deny --version 0.20.2 --locked
+
       - name: Supply-chain license & advisory check (deny.toml)
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check licenses bans sources advisories
+        run: cargo deny check licenses bans sources advisories
 
   node-tests:
     runs-on: windows-latest
