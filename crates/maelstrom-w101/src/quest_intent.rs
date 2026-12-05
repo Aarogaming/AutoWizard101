@@ -576,13 +576,17 @@ fn has_count_prefix(target: &str) -> bool {
         .any(|w| first.eq_ignore_ascii_case(w))
 }
 
+/// Stricter than the C# `Name` check in two places: non-ASCII digits are refused, and the only
+/// combining marks accepted are U+0300..U+036F.
 fn is_valid_name(value: &str) -> bool {
-    let has_letter = value.chars().any(char::is_alphabetic);
-    if !has_letter {
+    // `char::is_numeric` also covers superscripts, fractions and numeral signs, which C# refuses.
+    let letter = |c: char| c.is_alphabetic() && !c.is_numeric();
+    if !value.chars().any(letter) {
         return false;
     }
     let chars_ok = value.chars().all(|c| {
-        c.is_alphanumeric()
+        letter(c)
+            || c.is_ascii_digit()
             || matches!(c, ' ' | '\'' | '\u{2019}' | '-' | '.')
             || ('\u{0300}'..='\u{036F}').contains(&c)
     });
@@ -720,6 +724,17 @@ mod tests {
                 .as_deref(),
             Some("unsupported-name-or-compound-objective")
         );
+        // Superscripts and Roman-numeral signs are not letters or digits to the C# parser.
+        for odd in [
+            "Talk To Ambrose\u{00B2} in The Commons",
+            "Go To \u{2163} in Olde Town",
+        ] {
+            assert_eq!(
+                W101QuestIntent::parse(odd).unsupported_reason.as_deref(),
+                Some("unsupported-name-or-compound-objective"),
+                "{odd}"
+            );
+        }
     }
 
     #[test]
