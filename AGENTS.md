@@ -51,15 +51,16 @@ Do not escalate for ordinary engineering, schema, refactor, or routine dependenc
 ## How to run the project
 Run from this repository root in PowerShell. Routine dependency additions inside a claimed task follow the 4-Vector Dependency Admission Rubric below.
 
-- Native build: `$env:DOTNET_PROCESSOR_COUNT='2'; dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror`
-- Native tests: `$env:DOTNET_PROCESSOR_COUNT='2'; dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror` (use a relevant `--filter` during implementation; the coordinator runs the complete suite).
-- Native formatting: `dotnet format whitespace ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj --no-restore --include <owned changed C# paths>`; repeat with `--verify-no-changes`.
-- Native lint: `dotnet format analyzers ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj --no-restore --verify-no-changes --include <owned changed C# paths>` plus the warnings-as-errors build above.
+- Rust build: `cargo build --workspace --locked`
+- Rust tests: `cargo test --workspace --locked` (use `-p <crate>` during implementation; the coordinator runs the complete suite).
+- Rust formatting: `rustfmt --edition 2021 --check <owned changed Rust paths>`.
+- Rust lint: `cargo clippy -p <crate> --all-targets --locked`.
+- The C# application was removed on 2026-12-05 (`docs/CSHARP_RETIREMENT_20261205.md`). Write new code and tools in Rust, not C# or Python.
 - Python tests: `python -m unittest discover -s tools/tests -p test_<component>.py` (stdlib tests; optional vision tools use existing isolated environments).
 - Python formatting: `python -m black --check <owned changed Python paths>`; syntax: `python -m compileall -q <owned changed Python paths>`. Run any component-specific lint/checker too; do not claim a linter ran if it was unavailable.
 - Project-board check: `cargo xtask verify-board`.
 - Response-format check: `cargo xtask verify-response --strict`.
-- Offline routine replay: native executable `--replay-routine <routine.json> <session.json> <new-report.json>`; no desktop input is available in this mode. See `docs/ROUTINE_GRAPHS.md`.
+- Offline routine replay: `cargo run -p maelstrom-fallback --bin maelstrom-replay -- --replay-routine <routine.json> <session.json> <new-report.json>`; no desktop input is available in this mode. See `docs/ROUTINE_GRAPHS.md`.
 - Packaging/installation: follow `PACKAGING.md` only when assigned. An offline task does not authorize live gameplay or installation.
 
 ## Runtime boundaries

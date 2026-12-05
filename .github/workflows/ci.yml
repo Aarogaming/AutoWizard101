@@ -8,38 +8,6 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-and-test:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 9.0.x
-
-      - name: Install pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - name: Build native FFI DLL
-        run: cargo build --release --locked -p maelstrom-ffi
-
-      - name: Restore
-        run: dotnet restore ProjectMaelstrom/ProjectMaelstrom.sln
-
-      - name: Build (Release, warnings as errors)
-        run: dotnet build ProjectMaelstrom/ProjectMaelstrom.sln -c Release --no-restore -warnaserror
-
-      - name: Test (Release)
-        run: dotnet test ProjectMaelstrom/ProjectMaelstrom.sln -c Release --no-build --verbosity normal
-
-      - name: Installer tests (Release, warnings as errors)
-        run: dotnet test Installer.Tests/Installer.Tests.csproj -c Release -warnaserror --verbosity normal
-
-      - name: Toolkit selftest
-        run: dotnet run --project MaelstromToolkit/MaelstromToolkit.csproj -- selftest
-
   python-tests:
     runs-on: windows-latest
     steps:
@@ -81,7 +49,7 @@ jobs:
         run: cargo test --workspace --locked
 
       # The only CI run of the project-board, claim-evidence, response-format and text-encoding gates.
-      - name: Pure-Rust xtask governance (board, claims, response, encoding, GlassBox, docs, packs, ABI, scorecard)
+      - name: Pure-Rust xtask governance (board, claims, response, encoding, GlassBox, docs, packs, scorecard)
         run: cargo xtask check
 
       - name: Rust optional legacy W101 feature tests (--features w101-builtin)

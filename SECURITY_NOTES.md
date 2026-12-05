@@ -6,4 +6,4 @@
 
 ## Maintenance Mode
 - Gold freeze is active; default profile is Public and `ALLOW_LIVE_AUTOMATION=false`.
-- Before merging to release branches, run `scripts/scan_for_secrets.ps1` and `scripts/final_verify.ps1`.
+- Before merging to release branches, run `scripts/scan_for_secrets.ps1` and `cargo xtask gate --head --full`.

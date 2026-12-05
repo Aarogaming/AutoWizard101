@@ -24,29 +24,22 @@ This is the AutoWizard101 repository; existing code is the starting material.
 
 ## What exists today
 
-The repository has a C# WinForms desktop host with the packaged runtime path, a
-Rust workspace with the main native engines, and an offline-first Python/tooling
-layer. Navigation is consolidated under `MaelstromNavigation/` with a single Rust
-core and compatibility bridges. The Game Pack Workshop, routine replay, visual
-teaching and bounded W101 adapters exist, but this is not a finished generic
-game player. A unified multi-game execution runtime remains in development, and
-live connection checks do not establish successful autonomous gameplay.
+The repository has a Rust workspace with the native engines and runtime, and a
+Python tooling layer that is being retired. The C# desktop host was
+[removed](docs/CSHARP_RETIREMENT_20261205.md); not everything it did has a Rust
+replacement, and nothing in the replacement is qualified live. Several guides under
+`docs/` still describe it. This is not a finished generic game player, and live
+connection checks do not establish successful autonomous gameplay.
 
 Existing entry points:
 
-- **`Maelstrom.exe`** in a portable release: normal Windows home window with a supervised Workshop, host lifecycle & analysis recording controls, and private runtimes. Build with `scripts/build_desktop.ps1`; see [packaging](PACKAGING.md).
-- **`Maelstrom.exe --deck-tray <data-root> <stop-file>`**: single-owner taskbar tray host (`MaelstromTrayApplicationContext`) with live lifecycle status, one-click analysis recording, Spellbook access, and emergency stop (no Windows Task Scheduler).
-- **`Maelstrom.exe --cli help` / `--help`**: CLI quick reference (`preflight`, `lifecycle`, `record-start`, `record-stop`, and bounded observation/qualification commands).
-- **`MaelstromSetup.exe`**: per-user installation/update, Windows shortcuts and uninstall registration. Packs and reports are kept during update/uninstall. Build with `scripts/build_installer.ps1 -Payload <portable.zip>`.
-
+- **`maelstrom-runner`**: the Rust CLI and host (`cargo run -p maelstrom-platform --bin maelstrom-runner -- --help`); see [packaging](PACKAGING.md).
 - **`Launch Game Pack Workshop.cmd`**: create/edit draft rules, save/reload versions and evaluate offline sessions. [Quick guide](docs/WORKSHOP_USER_GUIDE.md).
-
-- `Launch Tools.cmd`: current tools and guided activity launcher.
 - `tools/replay_session.py`: validate and summarize an offline schema-v1 session.
 - `tools/create_game_pack.py`: create a data-only draft pack in `.local/game-packs/`.
 - `tools/fixtures/game_packs/`: two sample pack definitions and a synthetic session.
 - `tools/evaluate_game_pack.py`: hash-bound offline replay evidence, with no dispatch.
-- Native `--replay-routine`: [rehearse reusable transitions](docs/ROUTINE_GRAPHS.md) against saved session events, with zero desktop input.
+- `maelstrom-replay --replay-routine` (`maelstrom-fallback`): [rehearse reusable transitions](docs/ROUTINE_GRAPHS.md) against saved session events, with zero desktop input.
 - `tools/check_project_board.py`: validate task dependencies, status and evidence links.
 - `Launch Diego Observer.cmd`: offline observer; not an autonomous player.
 - [Setup and usage](docs/TOOLS_USER_GUIDE.md), [guided activities](docs/GUIDED_ACTIVITIES.md),
@@ -60,8 +53,8 @@ loop. A game pack supplies controls, detectors, skills, fixtures and outcome che
 
 ## Source map today
 
-- `ProjectMaelstrom/` — C# WinForms host, UI, capture/input adapters, scheduler, capability router, and packaged desktop runtime.
-- `MaelstromNavigation/` — canonical navigation Rust crate (`src/`), pure core modules, saved-fixture tests, C ABI, and thin C#/Python compatibility bridges.
+- `ProjectMaelstrom/` — data assets the Rust crates still read (parity tables, goal cards, routines, icon). The C# source is gone.
+- `MaelstromNavigation/` — canonical navigation Rust crate (`src/`), pure core modules, saved-fixture tests, C ABI, and a thin Python compatibility bridge.
 - `crates/` — Rust workspace systems: core primitives, W101 domain logic, reflex/vision, platform host, fallback CLIs, IDE tooling, and the large `maelstrom-ffi` JSON ABI.
 - `tools/` — stdlib Python tools, offline replay/evaluation scripts, adapters, layout shims, and their tests.
 - `games/` and `tools/fixtures/game_packs/` — game packs, candidates, and saved evidence.
@@ -85,13 +78,11 @@ comparison with simpler policies.
 
 ## Development
 
-Keep the current .NET 9 Windows / Python foundation. Do not replace the application
-or import a host framework merely to reuse a component. Aaroneous, Merlin and
-Devtools are optional sources of reusable ideas, not runtime prerequisites.
+New code and tools are written in Rust; the C# application has been removed and the
+remaining Python is being retired. Aaroneous, Merlin and Devtools are optional sources
+of reusable ideas, not runtime prerequisites.
 
 ```powershell
-dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj
-dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj
 cargo test --workspace --offline
 python -m unittest discover -s tools/tests
 cargo xtask gate --only board,claims,response,encoding
@@ -104,6 +95,5 @@ planned. See the standalone profile for dependencies and publishing. Live execut
 stays subject to the existing local policy controls.
 
 Reference clones under `.local/reference-repos/` are ignored source material, not
-production dependencies. Earlier server, tray and handoff utilities are retained;
-[historical documentation](docs/history/) explains them without making them part of
-the new player architecture.
+production dependencies. [Historical documentation](docs/history/) describes the earlier
+server, tray and handoff utilities, which have been removed.

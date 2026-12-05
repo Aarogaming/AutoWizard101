@@ -14,7 +14,7 @@ class PropertyInvariantTests(unittest.TestCase):
     def test_default_seed_passes_all_properties(self):
         result = run_all(20261126, 100)
         self.assertEqual(
-            [r["property"] for r in result["results"]], ["registry", "catalog", "route"]
+            [r["property"] for r in result["results"]], ["registry", "route"]
         )
         for item in result["results"]:
             self.assertGreater(item["checks"], 0)

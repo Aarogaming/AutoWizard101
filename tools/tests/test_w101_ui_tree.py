@@ -1071,7 +1071,7 @@ class TreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.classify(tree)["interactionPrompt"])
         self.assertIsNone(ui.classify(tree)["nativeIdle"])
 
-    def test_review_pins_match_native_host_and_workers(self):
+    def test_review_pins_match_workers(self):
         repo = Path(__file__).resolve().parents[2]
         review = json.loads(
             (repo / "tools/fixtures/w101_ui_tree_review.json").read_text()
@@ -1079,14 +1079,8 @@ class TreeTests(unittest.IsolatedAsyncioTestCase):
         worker = repo / "tools/w101_ui_tree.py"
         digest = hashlib.sha256(worker.read_bytes()).hexdigest()
         self.assertEqual(digest, review["workerSha256"])
-        native = (
-            repo / "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
-        ).read_text()
-        self.assertIn(f'WorkerSha256 = "{digest}";', native)
         self.assertEqual(ui.COMMON_HELPER, review["commonHelper"])
-        self.assertIn(f'CommonHelperFileName = "{ui.COMMON_HELPER}";', native)
         self.assertEqual(ui.COMMON_SHA256, review["commonHelperSha256"])
-        self.assertIn(f'CommonHelperSha256 = "{ui.COMMON_SHA256}";', native)
         self.assertEqual(
             ui.COMMON_SHA256,
             hashlib.sha256(worker.with_name(ui.COMMON_HELPER).read_bytes()).hexdigest(),

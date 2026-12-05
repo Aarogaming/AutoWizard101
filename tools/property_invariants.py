@@ -49,24 +49,6 @@ def registry_properties(seed: int, cases: int = 200) -> dict:
     return {"property": "registry", "cases": cases, "checks": checks}
 
 
-def catalog_properties(seed: int, cases: int = 50) -> dict:
-    """Derived catalog map always matches its sources; aliases resolve to canonical IDs."""
-    from catalog_parity_map import build_map
-
-    mapping = build_map()
-    ids = set(mapping["native_fact_ids"])
-    assert ids, "catalog has no native IDs"
-    assert len(ids) == len(mapping["native_fact_ids"]), "duplicate native IDs"
-    for alias, target in mapping["native_aliases"].items():
-        assert target in ids and alias != target
-    for name in mapping["unwired_mcp_tools"]:
-        assert name in mapping["mcp_tools"]
-    checks = cases  # source-derived checks are deterministic; cases exercise repeat stability
-    for _ in range(cases):
-        assert build_map()["native_fact_ids"] == mapping["native_fact_ids"]
-    return {"property": "catalog", "cases": cases, "checks": checks}
-
-
 def route_properties(seed: int, cases: int = 100) -> dict:
     """Plans over random small graphs never invent nodes/edges and are deterministic."""
     from w101_zone_route import ALIASES, plan
@@ -101,7 +83,6 @@ def run_all(seed: int = 20261126, cases: int = 100) -> dict:
         "seed": seed,
         "results": [
             registry_properties(seed, cases),
-            catalog_properties(seed, max(10, cases // 2)),
             route_properties(seed, cases),
         ],
     }

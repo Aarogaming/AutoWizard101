@@ -2,7 +2,7 @@
 # <slug> <card> <source file naming it, or - when nothing defines it>
 # See `cargo xtask verify-pack-references`. Update a line when its card moves or is ported.
 
-w101 w101.travel ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TravelCard.cs
-w101 w101.autopilot ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AutopilotOperation.cs
-w101 w101.interact ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs
-w101 w101.fishing ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FishingOperation.cs
+w101 w101.travel -
+w101 w101.autopilot -
+w101 w101.interact -
+w101 w101.fishing -

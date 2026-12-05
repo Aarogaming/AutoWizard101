@@ -54,7 +54,7 @@ Both defects were resolved, independently verified against the installed binary,
   - Updated `WorkerSha256` constant to `c95ce587855186a13bdb23783e7ab2ea37a8cbe022f2802f22f0a552da745d34`.
 - **`tools/tests/test_w101_ui_tree.py`**:
   - Added assertion in `ContractTests` verifying `profile_for(REVIEWED_BUILD_20261118_SHA256)` returns `("r13-current", CURRENT_ROOT_ENTRY, 4100)`.
-  - Verified `test_review_pins_match_native_host_and_workers` passes.
+  - Verified the review pin test passed (renamed `test_review_pins_match_workers` on 2026-12-05, when its C# half was removed).
 - **`ProjectMaelstrom/ProjectMaelstrom.Tests/W101ForegroundAdmissionTests.cs`**:
   - Added assertion `Assert.True(W101UiTreeOperation.SupportsClientImage("818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"))`.
   - Result: 6/6 tests passed in 22 ms.

@@ -497,7 +497,7 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adapter.validate_request(request() | {"timeoutSeconds": value})
 
-    def test_source_pin_matches_review_and_native_constant(self):
+    def test_source_pin_matches_review(self):
         root = Path(__file__).resolve().parents[2]
         review = json.loads(
             (root / "tools/fixtures/wizwalker_review.json").read_text(encoding="utf-8")
@@ -505,14 +505,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(
             review["sourceSha256"], adapter.source_digest(root / review["sourceRoot"])
         )
-        native = (
-            root / "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerOperation.cs"
-        ).read_text(encoding="utf-8")
-        self.assertIn(review["sourceSha256"], native)
-        worker_hash = hashlib.sha256(
-            (root / "tools/wizwalker_adapter.py").read_bytes()
-        ).hexdigest()
-        self.assertIn(worker_hash, native)
 
     def test_source_change_detected_and_bytecode_not_copied(self):
         with tempfile.TemporaryDirectory() as folder:

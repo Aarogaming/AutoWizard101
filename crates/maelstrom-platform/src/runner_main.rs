@@ -78,8 +78,6 @@ OPTIONS:
                                Read-only KnowledgeDb query (Rust counterpart to tools/game_knowledge_query.py; exit 2 on error).
     --verify-fixture-manifest <MANIFEST>
                                Read-only offline fixture manifest integrity check (exit 0=pass, 1=fail).
-    --check-desktop-package [--script <PATH>] [--root <PATH>]
-                               Read-only audit of scripts/build_desktop.ps1 tools/$name list (exit 0=pass, 1=gaps, 2=error).
     --game-pack <create|replay|evaluate|compare|compare-runs|check-gates> ...
                                Pure-Rust offline data-only game-pack engine (counterpart to create_game_pack.py, replay_session.py, evaluate_game_pack.py, compare_pack_versions.py, check_core_pack_contract_gates.py).
     --loop-timing [DIR] [--limit N] [--json]
@@ -90,7 +88,7 @@ OPTIONS:
     --macro <compile|inspect> ...
                                Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
-    --probe-user-lease         Acquire and release the per-user input lease shared with the C# app; fails while another owner holds it.
+    --probe-user-lease         Acquire and release the per-user input lease; fails while another owner holds it.
                                Optional --hold-ms <N> (max 30000) keeps it before releasing.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
@@ -1018,29 +1016,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     })
                 );
                 std::process::exit(1);
-            }
-        }
-    }
-
-    if args.iter().any(|a| a == "--check-desktop-package") {
-        use maelstrom_platform::desktop_package_audit::{
-            audit_desktop_package, parse_desktop_package_audit_args, resolve_default_repo_root,
-        };
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let exe_path = std::env::current_exe().ok();
-        let default_root = resolve_default_repo_root(&cwd, exe_path.as_deref());
-        let parsed = parse_desktop_package_audit_args(&args, &default_root);
-        match parsed.and_then(|cfg| audit_desktop_package(&cfg.repo_root, &cfg.script_path)) {
-            Ok(report) => {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.passed() {
-                    std::process::exit(1);
-                }
-                return Ok(());
-            }
-            Err(err) => {
-                eprintln!("ERROR: {err}");
-                std::process::exit(2);
             }
         }
     }
