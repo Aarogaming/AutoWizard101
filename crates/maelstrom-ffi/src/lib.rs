@@ -1346,9 +1346,14 @@ fn step_dispatch_supervisor_from_json(raw: &str) -> Result<String, String> {
         .as_object()
         .ok_or_else(|| "request must be a JSON object".to_string())?;
 
-    let default_mode = match obj.get("mode").and_then(|v| v.as_str()) {
-        Some(s) if s.eq_ignore_ascii_case("Safe") => OperatingMode::Safe,
-        _ => OperatingMode::Normal,
+    // NORMAL is the product default, but a mode that is stated and unrecognised is not NORMAL.
+    let default_mode = match obj.get("mode").filter(|v| !v.is_null()) {
+        None => OperatingMode::Normal,
+        Some(v) => match v.as_str() {
+            Some(s) if s.eq_ignore_ascii_case("Normal") => OperatingMode::Normal,
+            Some(s) if s.eq_ignore_ascii_case("Safe") => OperatingMode::Safe,
+            _ => return Err("mode must be Normal or Safe".to_string()),
+        },
     };
 
     let mut supervisor: DispatchSupervisor = match obj.get("supervisor").filter(|v| !v.is_null()) {
@@ -1356,19 +1361,23 @@ fn step_dispatch_supervisor_from_json(raw: &str) -> Result<String, String> {
         None => DispatchSupervisor::new(default_mode),
     };
 
-    let now_ms = obj.get("now_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let now_ms = obj
+        .get("now_ms")
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| "now_ms is required".to_string())?;
+    // A safety fact the caller did not state counts against dispatch.
     let is_verified = obj
         .get("is_verified")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(false);
     let recovery_required = obj
         .get("recovery_required")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let event = obj
-        .get("event")
-        .and_then(|v| v.as_str())
-        .unwrap_or("observe");
+        .unwrap_or(true);
+    let event = match obj.get("event").filter(|v| !v.is_null()) {
+        None => "observe",
+        Some(v) => v.as_str().ok_or_else(|| "event must be text".to_string())?,
+    };
 
     match event {
         "start" => supervisor.start(now_ms),
@@ -1381,7 +1390,8 @@ fn step_dispatch_supervisor_from_json(raw: &str) -> Result<String, String> {
         "resume" => {
             let _ = supervisor.resume(now_ms, is_verified, recovery_required);
         }
-        _ => supervisor.observe(now_ms, is_verified, recovery_required),
+        "observe" => supervisor.observe(now_ms, is_verified, recovery_required),
+        other => return Err(format!("unknown supervisor event '{other}'")),
     }
 
     let snap = supervisor.snapshot(now_ms, is_verified, recovery_required);
@@ -2755,6 +2765,38 @@ pub unsafe extern "C" fn maelstrom_destroy(handle: *mut MaelstromHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervisor_step_assumes_nothing_a_request_leaves_out() {
+        let step = |req: serde_json::Value| step_dispatch_supervisor_from_json(&req.to_string());
+        let parsed = |req| -> serde_json::Value {
+            serde_json::from_str(&step(req).expect("step")).expect("json")
+        };
+        let paused = parsed(serde_json::json!({"event": "focus_lost", "now_ms": 1000.0}))
+            ["supervisor"]
+            .clone();
+
+        // Long past the quiet window: without the safety facts the pause must hold.
+        let quiet = parsed(serde_json::json!({"supervisor": paused, "now_ms": 60_000.0}));
+        assert_eq!(quiet["snapshot"]["may_dispatch"], false);
+        let later =
+            parsed(serde_json::json!({"supervisor": quiet["supervisor"], "now_ms": 120_000.0}));
+        assert_eq!(later["snapshot"]["may_dispatch"], false);
+
+        // With both facts stated, NORMAL mode still resumes after quiet and countdown.
+        let facts = |sv: &serde_json::Value, now: f64| {
+            parsed(serde_json::json!({"supervisor": sv, "now_ms": now,
+                "is_verified": true, "recovery_required": false}))
+        };
+        let pending = facts(&paused, 60_000.0);
+        let running = facts(&pending["supervisor"], 120_000.0);
+        assert_eq!(running["snapshot"]["may_dispatch"], true, "{running}");
+
+        // A misspelt pause or mode, or no clock, is an error and not a guess.
+        assert!(step(serde_json::json!({"event": "explict_pause", "now_ms": 1.0})).is_err());
+        assert!(step(serde_json::json!({"mode": "Saef", "now_ms": 1.0})).is_err());
+        assert!(step(serde_json::json!({"event": "start"})).is_err());
+    }
 
     #[test]
     fn test_ffi_lifecycle_and_cli_execution() {
