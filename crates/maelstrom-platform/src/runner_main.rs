@@ -757,8 +757,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         };
+        // Windows reserves F12 for debuggers, so registration can fail; say so rather than
+        // letting the operator count on a stop key that is not there.
         let f12_guard =
-            maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B).ok();
+            maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B)
+                .map_err(|why| eprintln!("hard_stop_hotkey: F12 unavailable: {why}"))
+                .ok();
         let rois = std::collections::BTreeMap::new();
         for i in 0..ticks {
             let now_ms = (i + 1) * tick_ms;
