@@ -3,8 +3,13 @@
 ## Current portable desktop build
 
 Run `scripts/build_desktop.ps1` from PowerShell. Add `-Zip` to create a ZIP alongside
-its output. Each build creates a fresh folder under `.local/releases/`; it never
-cleans an existing folder that might contain user packs.
+its output. Each build creates a fresh folder under `.local/releases/`.
+
+After a successful build, `scripts/prune_releases.ps1` removes older generated builds. It keeps the
+newest three of each kind, anything under a day old, builds named in tracked files or in
+`.local/releases/KEEP.txt`, zips listed by the legacy teacher inventory, running builds, and any folder
+with files under `Data`. Pass `-KeepAllReleases` to a build script to skip it, or run the pruning
+script with `-DryRun` to preview.
 
 Open **Maelstrom.exe**. It is the normal Windows application entry point, with an
 icon and home window. Choose **Open Game Pack Workshop**. The app starts and

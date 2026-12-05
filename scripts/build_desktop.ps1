@@ -3,7 +3,8 @@ param(
     [string]$FFmpegHome,
     [switch]$Zip,
     [switch]$NoRestore,
-    [switch]$IncludeRustPreview
+    [switch]$IncludeRustPreview,
+    [switch]$KeepAllReleases
 )
 
 Set-StrictMode -Version Latest
@@ -151,4 +152,8 @@ Open Wizard101 Card collection & Routine Deck to configure cards and deal only t
 No installation, system Python, or system .NET runtime is required.
 '@ | Set-Content -LiteralPath (Join-Path $release 'START HERE.txt')
 if ($Zip) { Compress-Archive -Path (Join-Path $release '*') -DestinationPath ($release + '.zip') }
+# Only after a successful build, and never a reason to fail one.
+if (-not $KeepAllReleases) {
+    try { & (Join-Path $PSScriptRoot 'prune_releases.ps1') -Repo $repo } catch { Write-Warning "Old releases were not pruned: $($_.Exception.Message)" }
+}
 Write-Output "Portable app: $(Join-Path $release 'Maelstrom.exe')"

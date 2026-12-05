@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Payload,
-    [switch]$NoRestore
+    [switch]$NoRestore,
+    [switch]$KeepAllReleases
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -14,4 +15,7 @@ $restoreArgs = @(if ($NoRestore) { '--no-restore' })
 if ($LASTEXITCODE -ne 0) { throw 'Installer publish failed.' }
 $exe = Join-Path $output 'MaelstromSetup.exe'
 Get-FileHash -LiteralPath $exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  MaelstromSetup.exe" } | Set-Content -LiteralPath (Join-Path $output 'SHA256.txt')
+if (-not $KeepAllReleases) {
+    try { & (Join-Path $PSScriptRoot 'prune_releases.ps1') -Repo $repo -Protect $payloadPath } catch { Write-Warning "Old releases were not pruned: $($_.Exception.Message)" }
+}
 Write-Output "Installer: $exe"
