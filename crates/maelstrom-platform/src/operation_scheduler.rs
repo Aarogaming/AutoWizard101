@@ -291,7 +291,24 @@ impl DurableOperationScheduler {
                 }
             }
         }
+        // The slot is given back whether or not the journal could be written.
         self.pending_count += 1;
+        let outcome = self.run_journaled(operation_id, kind, cancel, now_ms, work);
+        self.pending_count = self.pending_count.saturating_sub(1);
+        outcome
+    }
+
+    fn run_journaled<F>(
+        &self,
+        operation_id: &str,
+        kind: &str,
+        cancel: &Arc<AtomicBool>,
+        now_ms: u64,
+        work: F,
+    ) -> Result<OperationState, String>
+    where
+        F: FnOnce(&Arc<AtomicBool>) -> Result<String, String>,
+    {
         self.append_journal(operation_id, kind, OperationState::Queued, now_ms, "queued")?;
 
         let final_state = if cancel.load(Ordering::Acquire) {
@@ -344,7 +361,6 @@ impl DurableOperationScheduler {
             }
         };
 
-        self.pending_count = self.pending_count.saturating_sub(1);
         Ok(final_state)
     }
 
@@ -1191,6 +1207,27 @@ mod tests {
         assert!(
             !fresh_id_same_key_err.contains("allocate a fresh ID"),
             "{fresh_id_same_key_err}"
+        );
+    }
+
+    #[test]
+    fn journal_write_failures_do_not_use_up_the_queue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut sched = DurableOperationScheduler::open(dir.path(), 10).expect("open");
+        // A file where the operation directory belongs makes the first journal write fail.
+        fs::write(dir.path().join("operations").join("blocked"), "x").expect("block");
+        for _ in 0..=MAX_QUEUE_CAPACITY {
+            let why = sched
+                .run_sequential("blocked", "deck.step", &cancel, 11, |_| {
+                    panic!("must not run unjournaled work")
+                })
+                .expect_err("journal cannot be written");
+            assert!(why.contains("create op dir"), "{why}");
+        }
+        assert_eq!(
+            sched.run_sequential("step-1", "deck.step", &cancel, 12, |_| Ok("ok".into())),
+            Ok(OperationState::Succeeded)
         );
     }
 
