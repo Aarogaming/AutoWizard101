@@ -90,6 +90,8 @@ OPTIONS:
     --macro <compile|inspect> ...
                                Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
+    --probe-user-lease         Acquire and release the per-user input lease shared with the C# app; fails while another owner holds it.
+                               Optional --hold-ms <N> (max 30000) keeps it before releasing.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
     --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --slug <WORKSPACE>, --hwnd <HWND>, --with-ll-hooks.
@@ -564,6 +566,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             dir.display(),
             armed
         );
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    if args.iter().any(|a| a == "--probe-user-lease") {
+        let dir = maelstrom_platform::user_input_lease::user_lease_dir(
+            &maelstrom_platform::user_input_lease::known_local_app_data()?,
+        );
+        // Holding it briefly lets the other runtime be checked for refusal. Capped so a typo
+        // cannot block the app for long.
+        let hold_ms = match args.iter().position(|a| a == "--hold-ms") {
+            Some(i) => args
+                .get(i + 1)
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|ms| *ms <= 30_000)
+                .ok_or("--hold-ms needs 0..=30000")?,
+            None => 0,
+        };
+        let lease = maelstrom_platform::input_lease::OsGameInputLease::acquire(
+            "maelstrom-runner-probe",
+            &dir,
+        )?;
+        println!("user_lease_probe: ok=true dir={}", dir.display());
+        std::thread::sleep(std::time::Duration::from_millis(hold_ms));
+        lease.release()?;
         return Ok(());
     }
 
@@ -1707,13 +1734,15 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
 
     #[cfg(windows)]
     {
-        // A live run is an input owner: it takes the same byte-0 lease as the resident host, so two
-        // controllers cannot drive one client. Declared first, so it is released after the runner.
+        // A live run is an input owner: it takes the data-directory lease the resident host locks
+        // and the per-user lease the C# app locks, so neither can drive the client alongside
+        // it. Declared first, so both are released after the runner.
         let lease_dir = data_dir.ok_or(
-            "Live runs require --data-dir <DIR> (the input owner's lease directory); use --dry-run for offline runs.",
+            "Live runs require --data-dir <DIR> (the resident host's lease directory); use --dry-run for offline runs.",
         )?;
-        let _input_lease = maelstrom_platform::input_lease::OsGameInputLease::acquire(
+        let _input_lease = maelstrom_platform::user_input_lease::UserInputLease::acquire(
             "maelstrom-runner",
+            &maelstrom_platform::user_input_lease::known_local_app_data()?,
             &lease_dir,
         )?;
         // E-005e: install global WH_KEYBOARD_LL / WH_MOUSE_LL hooks so physical Escape and user

@@ -42,6 +42,14 @@ So unless someone passes that exact directory to Rust, a C# routine and a Rust h
 and the data root stops deciding it. Test: C# holds the lease, Rust acquisition fails, and the
 reverse. **Until then, do not run both for live testing.**
 
+**Update 2026-12-05, partly fixed.** Live `maelstrom-runner` runs now take the per-user lease
+(`user_input_lease.rs`) as well as the `--data-dir` lease. Checked offline against a locally built
+C# assembly from 2026-11-28: while the C# lease class held the lock, `--probe-user-lease` failed;
+while the probe held it, the C# class was refused; each acquired it after the other let go. The live
+run path itself was not executed. **The resident host's `lease-acquire` still locks only its data
+root** (`deck_pipe_server.rs`, which carries Codex's claimed uncommitted work), so do not run a C#
+routine beside a Rust host for live testing.
+
 ### 2. Two schedulers that cannot see each other
 - C# holds `<root>\operations\scheduler.lock` (`OperationScheduler.cs:70`); Rust holds
   `<root>\scheduler.lock` (`operation_scheduler.rs`). Different files, so both can run on one root.
@@ -123,7 +131,7 @@ For live work:
 - Build the runner with `cargo build --release -p maelstrom-platform --features w101-builtin --bin
   maelstrom-runner`. A plain build of the package alone lacks the live W101 loop.
   `target\release\maelstrom-runner.exe` on this PC is now that variant, from `3b4d41f9`.
-- Until blocker 1 is fixed, give a live runner `--data-dir` set to
-  `%LOCALAPPDATA%\Maelstrom\session-locks`, so it asks for the same lock file as the C# app. This
-  follows from the two implementations' code; I have not tested one refusing the other.
+- At `3b4d41f9` a live runner interlocks with the C# app only if `--data-dir` is
+  `%LOCALAPPDATA%\Maelstrom\session-locks`. Later builds take that lease themselves (blocker 1
+  update); the resident host does not yet.
 - Passing these checks qualifies nothing in a game.

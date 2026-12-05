@@ -56,6 +56,7 @@ pub mod session_lifecycle;
 pub mod soak_harness;
 pub mod telemetry_oracle;
 pub mod tray_host;
+pub mod user_input_lease;
 pub mod wasapi_loopback;
 pub mod wasm_adapter;
 pub mod wgc_capture;
