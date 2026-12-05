@@ -25,7 +25,9 @@
 //!   see [`capability_checks`].
 //! - `cargo xtask verify-integration-map [--root <dir>]`: The Wizard101 integration plan's coverage
 //!   and references, see [`integration_map_checks`].
-//! - `cargo xtask check`: Runs all eleven checks, the board and claim gates as strictly as the local
+//! - `cargo xtask verify-pack-references [--root <dir>]`: Intent, deck, build-step and dependent-card
+//!   references inside the game packs resolve, see [`pack_reference_checks`].
+//! - `cargo xtask check`: Runs all twelve checks, the board and claim gates as strictly as the local
 //!   gate does, except that uncommitted owned paths are listed instead of failed.
 //! - `cargo xtask gate [options]`: The local commit gate, see [`gate`]. The git hooks run it from a
 //!   build of the committed `HEAD`.
@@ -39,6 +41,7 @@ mod glassbox;
 mod integration_map_checks;
 #[cfg(feature = "runtime-checks")]
 mod minecraft_inspect;
+mod pack_reference_checks;
 mod retired;
 #[cfg(feature = "runtime-checks")]
 mod runtime_checks;
@@ -152,10 +155,11 @@ fn run_all(root: &Path) -> Result<(), String> {
     let docs = doc_ratchet::verify(root)?;
     run_encoding(root, true)?;
     run_response(root, true)?;
+    let pack_refs = pack_reference_checks::verify(root)?.references;
     let capabilities = capability_checks::verify(root)?;
     let operations = integration_map_checks::verify(root)?.operations;
     println!(
-        "xtask check: PASS (capabilities={capabilities}, planned_operations={operations}, undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
+        "xtask check: PASS (capabilities={capabilities}, planned_operations={operations}, pack_references={pack_refs}, undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
         docs[0],
         docs[1],
         gb.crate_count,
@@ -377,6 +381,20 @@ fn main() {
                 println!("Planning only: no jobs registered, programs executed or game inputs sent.");
             })
         }),
+        "verify-pack-references" => options(&root, &args[2..], []).and_then(|(root, [])| {
+            pack_reference_checks::verify(&root).map(|found| {
+                for call in &found.unverified {
+                    println!("unverified binding: {call}");
+                }
+                for card in &found.undefined {
+                    println!("card defined nowhere: {card}");
+                }
+                println!(
+                    "verify-pack-references: PASS ({} packs, {} references; names only, nothing is run)",
+                    found.packs, found.references
+                )
+            })
+        }),
         "verify-docs" => doc_ratchet::verify(&root).map(|n| {
             println!("verify-docs: PASS (undocumented_pub_types={}, missing_module_header={})", n[0], n[1])
         }),
@@ -398,7 +416,7 @@ fn main() {
             Err(why) => Err(why),
         },
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | verify-capabilities | verify-integration-map | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | verify-capabilities | verify-integration-map | verify-pack-references | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
         )),
     });
     if let Err(err) = res {

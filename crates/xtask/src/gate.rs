@@ -20,11 +20,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::text_checks::isolated;
-use crate::{board_checks, claim_checks, text_checks};
+use crate::{board_checks, claim_checks, pack_reference_checks, text_checks};
 
-pub const CHECKS: [&str; 8] = [
-    "rust", "dotnet", "python", "abi", "board", "claims", "response", "encoding",
+pub const CHECKS: [&str; 9] = [
+    "rust", "dotnet", "python", "abi", "board", "claims", "response", "packs", "encoding",
 ];
+/// Where the C# cards that pack manifests depend on live.
+const CARD_SOURCES: &str = "ProjectMaelstrom/ProjectMaelstrom/Utilities/";
 /// The C# side of the bridge whose imports the `abi` check reads.
 const BRIDGE_SOURCE: &str = "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromRustBridge.cs";
 /// Checks that share a build folder between runs and so take a lock.
@@ -279,6 +281,13 @@ pub fn area_checks(changed: &[String]) -> Vec<&'static str> {
             || p.starts_with("docs/coordination/results/")
     }) {
         checks.extend(["board", "claims", "response"]);
+    }
+    if any(&|p| {
+        p.starts_with("games/")
+            || p.starts_with(CARD_SOURCES)
+            || p == pack_reference_checks::REGISTER
+    }) {
+        checks.push("packs");
     }
     checks.push("encoding");
     checks
@@ -673,6 +682,7 @@ fn inspect(check: &str, root: &Path) -> Result<Vec<String>, String> {
             Ok(found)
         }
         "response" => text_checks::check_responses(root).map(|(_, warnings)| warnings),
+        "packs" => pack_reference_checks::verify(root).map(|_| Vec::new()),
         "encoding" => {
             let names = text_checks::tracked_files(root)?;
             let report = text_checks::scan_encoding(root, &names);
@@ -1138,8 +1148,15 @@ mod tests {
                 &["crates/maelstrom-ffi/src/lib.rs"],
                 &["rust", "dotnet", "abi", "encoding"],
             ),
-            (&[BRIDGE_SOURCE], &["dotnet", "abi", "encoding"]),
-            (&["games/w101/manifest.json"], &["dotnet", "encoding"]),
+            (&[BRIDGE_SOURCE], &["dotnet", "abi", "packs", "encoding"]),
+            (
+                &["games/w101/manifest.json"],
+                &["dotnet", "packs", "encoding"],
+            ),
+            (
+                &[pack_reference_checks::REGISTER],
+                &["rust", "packs", "encoding"],
+            ),
             (&["tools/x.py"], &["python", "encoding"]),
             (
                 &["docs/coordination/results/R.md"],
