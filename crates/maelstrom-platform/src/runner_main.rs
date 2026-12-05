@@ -162,6 +162,34 @@ fn main() {
     }
 }
 
+/// The `games/<slug>/manifest.json` files `--install-user` stages. The root is relative to the
+/// working directory, so finding none is refused rather than installing a runner with no games.
+fn game_manifest_sources(games_root: &Path) -> Result<Vec<(std::path::PathBuf, String)>, String> {
+    let fail = |e: std::io::Error| {
+        format!(
+            "cannot read game manifests under '{}' (run from the repository root): {e}",
+            games_root.display()
+        )
+    };
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(games_root).map_err(fail)? {
+        let entry = entry.map_err(fail)?;
+        let manifest = entry.path().join("manifest.json");
+        if manifest.is_file() {
+            let slug = entry.file_name().to_string_lossy().to_string();
+            found.push((manifest, format!("games/{slug}/manifest.json")));
+        }
+    }
+    if found.is_empty() {
+        return Err(format!(
+            "no */manifest.json under '{}' (run from the repository root)",
+            games_root.display()
+        ));
+    }
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(found)
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
 
@@ -829,20 +857,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 owned_sources.push((preview_exe, "bin/maelstrom-rust-preview.exe".to_string()));
             }
         }
-        let games_root = Path::new("games");
-        if games_root.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(games_root) {
-                for entry in entries.flatten() {
-                    if entry.path().is_dir() {
-                        let slug = entry.file_name().to_string_lossy().to_string();
-                        let manifest = entry.path().join("manifest.json");
-                        if manifest.is_file() {
-                            owned_sources.push((manifest, format!("games/{slug}/manifest.json")));
-                        }
-                    }
-                }
-            }
-        }
+        owned_sources.extend(game_manifest_sources(Path::new("games"))?);
         let refs: Vec<(&Path, &str)> = owned_sources
             .iter()
             .map(|(p, rel)| (p.as_path(), rel.as_str()))
@@ -2983,6 +2998,20 @@ mod tests {
         assert_eq!(parsed_updated.fields["Duel::round_number"].offset, 80);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_refuses_to_stage_without_game_manifests() {
+        let root = std::env::temp_dir().join(format!("maelstrom-games-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(super::game_manifest_sources(&root).is_err(), "missing dir");
+        std::fs::create_dir_all(root.join("empty")).expect("dirs");
+        assert!(super::game_manifest_sources(&root).is_err(), "no manifests");
+        std::fs::write(root.join("empty").join("manifest.json"), "{}").expect("write");
+        let found = super::game_manifest_sources(&root).expect("one manifest");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, "games/empty/manifest.json");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(all(windows, feature = "w101-builtin"))]

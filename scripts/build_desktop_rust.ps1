@@ -22,7 +22,9 @@ try {
     if (-not $SkipBuild) {
         Write-Host "[1/4] Building maelstrom-runner and maelstrom-rust-preview (Release)..."
         cargo build --release -p maelstrom-platform --bin maelstrom-runner
+        if ($LASTEXITCODE -ne 0) { throw "building maelstrom-platform failed with exit code $LASTEXITCODE" }
         cargo build --release -p maelstrom-ide --bin maelstrom-rust-preview
+        if ($LASTEXITCODE -ne 0) { throw "building maelstrom-ide failed with exit code $LASTEXITCODE" }
     }
 
     $runnerExe = Join-Path $repoRoot "target/release/maelstrom-runner.exe"
