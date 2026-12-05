@@ -14,6 +14,7 @@ core pack types, and the pack JSON under `games/`.
 
 - `crates/xtask/src/pack_reference_checks.rs`, `crates/xtask/pack_external_cards.txt`
 - `crates/xtask/src/main.rs`, `crates/xtask/src/gate.rs` (registration of this check)
+- `games/w101/manifest.json` (removing the three undefined card names, by owner direction)
 - this brief
 
 ## Result
@@ -26,8 +27,11 @@ gate 1 of Codex's runtime map of commit `971472c4`, for pack files only: 3 packs
 | --- | --- |
 | `mc.craft_recipe` -> `OpenInventory` unresolved | declared as a `Candidate` skeleton slot; reported as unverified |
 | `deck.dodge_start` -> `StartRound` unresolved | the same |
-| six dependent-card rows outside the deck index | `travel`, `autopilot`, `interact`, `fishing` are named in C#; `crown-guard` is defined nowhere |
-| not in the map (skeleton slots) | `w101.spellbook` and `w101.fetch_quest` are defined nowhere |
+| six dependent-card rows outside the deck index | `travel`, `autopilot`, `interact`, `fishing` are named in C#; `crown-guard` was defined nowhere |
+| not in the map (skeleton slots) | `w101.spellbook` and `w101.fetch_quest` were defined nowhere |
+
+The owner directed on 2026-12-05 that the three undefined names be deleted as prototyping leftovers;
+they are gone from `games/w101/manifest.json` and the register.
 
 Not covered: provider replacement tests, revision and provenance pinning, runtime receipts (gates
 2 to 5), observation providers Minecraft does not declare, and references outside `games/`.

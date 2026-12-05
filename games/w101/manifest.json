@@ -62,7 +62,7 @@
       "revision": 1,
       "status": "Verified",
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.crown-guard"]
+      "dependent_cards": []
     }
   },
   "skeleton_slots": {
@@ -72,21 +72,21 @@
       "active_revision": 1,
       "active_trigger": { "Key": 80 },
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.spellbook"]
+      "dependent_cards": []
     },
     "NavigateToAnchor": {
       "slot_kind": "planner_intent",
       "status": "Candidate",
       "active_revision": 1,
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.fetch_quest"]
+      "dependent_cards": []
     },
     "FollowQuestArrow": {
       "slot_kind": "planner_intent",
       "status": "Candidate",
       "active_revision": 1,
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.fetch_quest"]
+      "dependent_cards": []
     },
     "AdvanceDialoguePage": {
       "slot_kind": "control_binding",
@@ -94,21 +94,21 @@
       "active_revision": 1,
       "active_trigger": { "Key": 32 },
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.fetch_quest"]
+      "dependent_cards": []
     },
     "CompleteQuestTurnIn": {
       "slot_kind": "planner_intent",
       "status": "Candidate",
       "active_revision": 1,
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.fetch_quest"]
+      "dependent_cards": []
     },
     "AcceptQuestOffer": {
       "slot_kind": "planner_intent",
       "status": "Candidate",
       "active_revision": 1,
       "provenance": "ManualSeed",
-      "dependent_cards": ["w101.fetch_quest"]
+      "dependent_cards": []
     }
   }
 }
