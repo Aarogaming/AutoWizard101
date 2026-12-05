@@ -3,6 +3,8 @@
 //!
 //! Subcommands:
 //! - `cargo xtask verify-packs`: Validates `games/*/manifest.json`, `build-specs.json`, and `hud-calib.json`.
+//! - `cargo xtask minecraft-inspect <SAVE_DIR> [--options <PATH>] [--output <JSON>]`:
+//!   Tooling-only read of Minecraft save artifacts; no runtime crate, game process or save write.
 //! - `cargo xtask verify-board [--root <dir>] [--allow-missing-local] [--strict-claims]`: The
 //!   project-board gate, see [`board_checks`].
 //! - `cargo xtask verify-claims [--root <dir>] [--strict]`: The claim-evidence gate, see
@@ -35,6 +37,8 @@ mod doc_ratchet;
 mod gate;
 mod glassbox;
 mod integration_map_checks;
+#[cfg(feature = "runtime-checks")]
+mod minecraft_inspect;
 mod retired;
 #[cfg(feature = "runtime-checks")]
 mod runtime_checks;
@@ -349,6 +353,8 @@ fn main() {
     let res = repo_root().and_then(|root| match sub {
         "check" => run_all(&root),
         "verify-packs" => verify_packs(&root).map(|n| println!("verify-packs: PASS ({n} packs)")),
+        #[cfg(feature = "runtime-checks")]
+        "minecraft-inspect" => minecraft_inspect::run(&args[1..]),
         "verify-board" => options(&root, &args[2..], ["--allow-missing-local", "--strict-claims"])
             .and_then(|(root, [local, strict])| run_board(&root, local, strict).map(drop)),
         "verify-claims" => options(&root, &args[2..], ["--strict"])

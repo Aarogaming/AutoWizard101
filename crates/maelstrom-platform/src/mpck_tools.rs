@@ -29,6 +29,65 @@ use serde::{Deserialize, Serialize};
 use crate::audit_chain::{verify_audit_chain, AUDIT_CHAIN_GENESIS};
 use crate::wasm_adapter::WasmAdapterHost;
 
+/// Manifest-declared data tables from `games/<slug>/pack-tables.json`, falling back to the
+/// historical fixed list when a pack does not declare one. Names are validated as plain
+/// `.json` basenames so a workspace cannot add paths outside its own root.
+fn pack_table_names(ws_dir: &Path) -> Result<Vec<String>, String> {
+    const FALLBACK: [&str; 12] = [
+        "navigation-destinations.json",
+        "primitives.json",
+        "intents.json",
+        "combat_knowledge.json",
+        "world_topology.json",
+        "quest_anchors.json",
+        "activity_catalog.json",
+        "fishing_catalog.json",
+        "pet_and_chest_catalog.json",
+        "gardening_and_bazaar_catalog.json",
+        "decks.json",
+        "manifest.json",
+    ];
+    const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+    const MAX_TABLES: usize = 64;
+    const MAX_NAME_BYTES: usize = 128;
+
+    let path = ws_dir.join("pack-tables.json");
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(FALLBACK.iter().map(|s| (*s).to_string()).collect());
+    };
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err("pack-tables.json exceeds 64 KiB".into());
+    }
+    let raw = String::from_utf8(bytes).map_err(|_| "pack-tables.json is not UTF-8".to_string())?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("pack-tables.json parse: {e}"))?;
+    let tables = manifest
+        .get("tables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("pack-tables.json missing tables array")?;
+    if tables.len() > MAX_TABLES {
+        return Err("pack-tables.json exceeds 64 tables".into());
+    }
+    let mut out = Vec::with_capacity(tables.len());
+    for value in tables {
+        let name = value
+            .as_str()
+            .ok_or("pack-tables.json table name must be a string")?;
+        let stem = name.strip_suffix(".json").unwrap_or("");
+        if name.is_empty()
+            || name.len() > MAX_NAME_BYTES
+            || stem.is_empty()
+            || !stem
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(format!("invalid pack table name: {name}"));
+        }
+        out.push(name.to_string());
+    }
+    Ok(out)
+}
+
 /// External sidecar declaration bound by SHA-256 into an `.mpck` manifest (`PROP-MPCK-CARTRIDGE-01` Build 5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSidecarInput {
@@ -317,26 +376,10 @@ pub fn compile_workspace_to_mpck_file(
     }
 
     let mut data_table_digests = BTreeMap::new();
-    for table_file in [
-        "navigation-destinations.json",
-        "primitives.json",
-        "intents.json",
-        "combat_knowledge.json",
-        "world_topology.json",
-        "quest_anchors.json",
-        "crafting.json",
-        "entities.json",
-        "blocks.json",
-        "farming.json",
-        "world_observations.json",
-        "activity_catalog.json",
-        "fishing_catalog.json",
-        "pet_and_chest_catalog.json",
-        "gardening_and_bazaar_catalog.json",
-    ] {
-        let p = ws_dir.join(table_file);
+    for table_file in pack_table_names(&ws_dir)? {
+        let p = ws_dir.join(&table_file);
         if let Ok(bytes) = fs::read(&p) {
-            data_table_digests.insert(String::from(table_file), sha256_hex(&bytes));
+            data_table_digests.insert(table_file, sha256_hex(&bytes));
         }
     }
 

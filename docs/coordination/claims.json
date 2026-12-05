@@ -8417,6 +8417,8 @@
         "docs/coordination/drafts/PROP-MC-ACHIEVEMENT-OPERATIONS-01.md"
       ],
       "notes": "Proposal-only lane: prepare PROP-MC-ACHIEVEMENT-OPERATIONS-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, mod install, download, build, live, capture, input or game action."
-    }
+    },
+    {"task_id":"CORE-MC-BACKEND-ADAPTER-01","workstream_id":"CORE-DELIVERY","owner":"local-agent","state":"released","release_note":"Backend adapter committed at 9736a2ae with Local-Gate passed (rust, dotnet, encoding). cargo xtask verify-packs PASS; focused minecraft_save tests 4/4. No live process, capture, input, install or game action.","owned_paths":["docs/coordination/drafts/PROP-MC-ACHIEVEMENT-OPERATIONS-01.md"],"notes":"Committed implementation is in 9736a2ae; claim retained for provenance only."},
+    {"task_id":"CORE-MC-ADAPTER-SEPARATION-01","workstream_id":"CORE-DELIVERY","owner":"local-agent","state":"active","owned_paths":["crates/xtask/src/minecraft_inspect.rs","crates/xtask/src/main.rs","crates/xtask/Cargo.toml","crates/maelstrom-platform/src/lib.rs","crates/maelstrom-platform/src/runner_main.rs","crates/maelstrom-platform/Cargo.toml","crates/maelstrom-platform/src/mpck_tools.rs","games/minecraft/pack-tables.json","docs/coordination/PROPOSED_CHANGES.md"],"notes":"Move the Minecraft save decoder and inspect command out of the runtime into cargo xtask, and make .mpck table discovery manifest-driven. No live process, input, capture, install, mod, save write or game action."}
   ]
 }

@@ -875,6 +875,7 @@ Per `AGENTS.md`, every candidate third-party crate or model runtime is scored `0
 | `faer` (pure-Rust SIMD linear algebra) | `control` (`maelstrom-reflex`, `PROP-CLASSIC-ML-01`, `PROP-RUST-ECOSYSTEM-01`) | 2 | 0 | 0 | 1 | **Admit with conditions** | Profile-gated pure-Rust SIMD math when EKF/`CMA-ES`/SOM outgrows small fixed arrays; never inside `/// hot_path` allocations. |
 | `Eclipse Zenoh` (P2P SHM/telemetry) | `control` (`PROP-M2M-BUS-01`, `PROP-RUST-ECOSYSTEM-01`) | 2 | 2 | 0 | 0 | **Admit with conditions** | Parked until multi-host `Target VM ↔ LAN GPU Box ↔ Studio` mesh is actually scheduled; unnecessary on single-host `WinSta0\Default`. |
 | `Bevy` + `Rapier` (physics digital twin) | Offline capstone (`PROP-DISTILL-01`, `PROP-RUST-ECOSYSTEM-01`) | 4 | 2 | 1 | 0 | **Admit with conditions** | Strictly separate offline digital-twin playtest workspace (fixed-$\Delta t$ seeded); never linked into live runtime host. |
+| `flate2` `1.1` | Tooling (`xtask`, `CORE-MC-ADAPTER-SEPARATION-01`) | 2 | 0 | 0 | 1 | **Admit with conditions** | Already in `Cargo.lock`. Optional dependency behind `runtime-checks`; bounded gzip NBT inflation only in the offline `cargo xtask minecraft-inspect`, never in `maelstrom-core` or a live hot path. |
 
 ## G. Next audit
 

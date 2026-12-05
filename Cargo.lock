@@ -2596,7 +2596,6 @@ name = "maelstrom-platform"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "flate2",
  "maelstrom-core",
  "maelstrom-fallback",
  "maelstrom-reflex",
@@ -5967,7 +5966,9 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "maelstrom-core",
+ "serde",
  "serde_json",
  "toml",
 ]
