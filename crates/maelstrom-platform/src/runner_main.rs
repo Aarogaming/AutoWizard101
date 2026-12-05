@@ -2296,6 +2296,50 @@ fn run_replay_recording_harness(
     Ok(receipt)
 }
 
+/// Where a path lands on disk, so that `a/x`, `a/b/../x` and (on Windows) `A/X` compare equal.
+/// A file that does not exist yet is placed under its resolved parent.
+fn path_identity(path: &Path) -> Result<String, String> {
+    let absolute =
+        std::path::absolute(path).map_err(|e| format!("resolve path '{}': {e}", path.display()))?;
+    let resolved = std::fs::canonicalize(&absolute).unwrap_or_else(|_| {
+        match (absolute.parent(), absolute.file_name()) {
+            (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+                .map_or_else(|_| absolute.clone(), |parent| parent.join(name)),
+            _ => absolute.clone(),
+        }
+    });
+    let text = resolved.to_string_lossy().into_owned();
+    Ok(if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    })
+}
+
+/// Fails before anything is written if an output would land on an input or on another output.
+/// Hard links are not detected.
+fn refuse_colliding_outputs(
+    inputs: &[(&str, &Path)],
+    outputs: &[(&str, Option<&Path>)],
+) -> Result<(), String> {
+    let mut taken: Vec<(&str, String)> = Vec::new();
+    for (flag, path) in inputs {
+        taken.push((flag, path_identity(path)?));
+    }
+    for (flag, path) in outputs {
+        let Some(path) = path else { continue };
+        let identity = path_identity(path)?;
+        if let Some((other, _)) = taken.iter().find(|(_, seen)| *seen == identity) {
+            return Err(format!(
+                "{flag} must differ from {other}; never overwrite an input or another output: '{}'",
+                path.display()
+            ));
+        }
+        taken.push((flag, identity));
+    }
+    Ok(())
+}
+
 /// Offline CLI handler for `--build-diff`: loads old/new decompile exports with CRLF→LF
 /// normalization, generates an [`maelstrom_platform::build_diff::UpdateHashReport`], and
 /// optionally appends findings into a [`maelstrom_core::hypothesis_ledger::HypothesisLedger`]
@@ -2314,6 +2358,10 @@ fn run_build_diff_command(
     if new_hash.trim().is_empty() || reviewed_hash.trim().is_empty() {
         return Err("new_hash and reviewed_hash must not be empty".to_string());
     }
+    refuse_colliding_outputs(
+        &[("--old", old_path), ("--new", new_path)],
+        &[("--ledger-out", ledger_out), ("--out", report_out)],
+    )?;
 
     let report = build_update_hash_report_from_files(
         new_hash.trim(),
@@ -2397,6 +2445,15 @@ fn run_layout_candidate_command(
     use maelstrom_core::virtual_patch::ReviewSelection;
     use maelstrom_w101::layout_candidate::{apply_approved_layout_patch, propose_layout_candidate};
 
+    let mut inputs = vec![("--layout", layout_path), ("--dump", dump_path)];
+    if let Some(selection) = selection_path {
+        inputs.push(("--apply-selection", selection));
+    }
+    refuse_colliding_outputs(
+        &inputs,
+        &[("--out-layout", out_layout_path), ("--out", proposal_out)],
+    )?;
+
     let reviewed_raw = std::fs::read_to_string(layout_path)
         .map_err(|e| format!("read layout '{}': {e}", layout_path.display()))?;
     let dump_raw = std::fs::read_to_string(dump_path)
@@ -2427,12 +2484,6 @@ fn run_layout_candidate_command(
         let out_path = out_layout_path.ok_or_else(|| {
             "--out-layout <OUT_JSON> is required when --apply-selection is provided".to_string()
         })?;
-        if out_path == layout_path {
-            return Err(
-                "--out-layout must differ from --layout; never overwrite the reviewed layout in place"
-                    .to_string(),
-            );
-        }
         let sel_raw = std::fs::read_to_string(sel_path)
             .map_err(|e| format!("read selection '{}': {e}", sel_path.display()))?;
         let selection: ReviewSelection = serde_json::from_str(&sel_raw)
@@ -2738,6 +2789,20 @@ mod tests {
         assert!(ledger_path.is_file());
         assert!(report_path.is_file());
 
+        // Neither output may replace a decompile being compared, or the other output.
+        let before = std::fs::read(&old_c).expect("old");
+        for (ledger, out) in [
+            (None, Some(old_c.as_path())),
+            (Some(new_c.as_path()), None),
+            (Some(report_path.as_path()), Some(report_path.as_path())),
+        ] {
+            let why =
+                run_build_diff_command(&old_c, &new_c, "newbuild1234", "old5678", ledger, out)
+                    .expect_err("colliding output");
+            assert!(why.contains("never overwrite"), "{why}");
+            assert_eq!(std::fs::read(&old_c).expect("kept"), before);
+        }
+
         // Fail-closed on empty decompile files.
         let empty_c = dir.join("empty.c");
         std::fs::write(&empty_c, "").expect("empty");
@@ -2837,6 +2902,32 @@ mod tests {
             None,
         )
         .is_err());
+
+        // Another spelling of the input, or the proposal output, may not overwrite it either.
+        let reviewed_before = std::fs::read(&layout_path).expect("reviewed");
+        let name = layout_path.file_name().expect("name");
+        let respelled = dir.join("sub").join("..").join(name);
+        std::fs::create_dir_all(dir.join("sub")).expect("sub");
+        let shared = dir.join("shared.json");
+        for (out, proposal) in [
+            (respelled.as_path(), None),
+            (shared.as_path(), Some(layout_path.as_path())),
+            (shared.as_path(), Some(sel_path.as_path())),
+            (shared.as_path(), Some(shared.as_path())),
+        ] {
+            let why = run_layout_candidate_command(
+                &layout_path,
+                &dump_path,
+                "aabbccdd",
+                Some(&sel_path),
+                Some(out),
+                proposal,
+            )
+            .expect_err("colliding output");
+            assert!(why.contains("never overwrite"), "{why}");
+            assert_eq!(std::fs::read(&layout_path).expect("kept"), reviewed_before);
+            assert!(!shared.exists());
+        }
 
         // Succeeds writing to a distinct output file.
         let out_layout = dir.join("candidate_layout.json");
