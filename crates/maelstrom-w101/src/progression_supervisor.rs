@@ -48,6 +48,8 @@ pub struct ProgressionContext {
     pub dialogue_open: bool,
     pub in_combat: bool,
     pub in_dungeon_instance: bool,
+    /// A request that leaves this out is not safe: detours and deck swaps need it stated.
+    #[serde(default)]
     pub is_safe_from_mobs: bool,
     /// Observed health ratio in `0.0..=1.0`, or `None` when unread/stale.
     /// Owner 2026-12-03 rule: unread vitals may roam, never engage; never default to full (`1.0`).
@@ -940,6 +942,22 @@ mod tests {
         assert!(matches!(
             sup.evaluate(&ready_ctx).action,
             ProgressionAction::EngageQuestMobs { .. }
+        ));
+    }
+
+    #[test]
+    fn a_request_that_omits_safety_is_not_treated_as_safe() {
+        let parse = |json: &str| -> ProgressionContext { serde_json::from_str(json).expect("ctx") };
+        let omitted = parse(r#"{"level":55,"backpack_used":79,"backpack_max":80}"#);
+        assert!(!omitted.is_safe_from_mobs);
+        assert_eq!(
+            ProgressionSupervisor::default().evaluate(&omitted).action,
+            ProgressionAction::IdleAwaitQuest
+        );
+        let stated = parse(r#"{"level":55,"backpack_used":79,"is_safe_from_mobs":true}"#);
+        assert!(matches!(
+            ProgressionSupervisor::default().evaluate(&stated).action,
+            ProgressionAction::DivertToInventoryCleanup { .. }
         ));
     }
 }
