@@ -12,7 +12,13 @@ all-features = false
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
-ignore = []
+# Unmaintained notices with no safe upgrade of the flagged crate; owner accepted 2026-12-05.
+# Remove each entry once nothing depends on the crate.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono: used by maelstrom-platform and by rmcp" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: reached through the egui 0.29 GUI libraries" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: reached through the egui 0.29 GUI libraries" },
+]
 
 [licenses]
 confidence-threshold = 0.8
