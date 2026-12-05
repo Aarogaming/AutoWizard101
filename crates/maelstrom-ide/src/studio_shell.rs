@@ -190,7 +190,7 @@ impl Default for RuntimeHealthTelemetry {
             tick_slack_us: 0,
             late_discards: 0,
             multiview_status: "Unknown".into(),
-            drift_verdict: "Stable".into(),
+            drift_verdict: "Unknown".into(),
             pool_reuses: 0,
             pool_dropped_frames: 0,
             pool_high_water_bytes: 0,

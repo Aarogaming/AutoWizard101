@@ -535,10 +535,12 @@ impl ReplayIndexStore {
             .map_err(|e| format!("sqlite purge recorded_encounters: {e}"))
     }
 
-    /// Exports a unified, deterministic, timestamp-sorted JSONL episode timeline uniting
-    /// `episodes` (`/episode/provenance`), `evidence_links` (`/evidence/chain`), and
-    /// `shadow_bookmarks` (`/shadow/disagreement`) for MCAP/Rerun offline scrubbing
-    /// (`PROP-REPLAY-IDX-01`, `AUDIT.md` Increment #4).
+    /// Exports a deterministic JSONL timeline for one stored episode: its provenance header
+    /// (`/episode/provenance`, stamped with the row's last access time) and its shadow bookmarks
+    /// (`/shadow/disagreement`) in timestamp order, then the workspace's evidence chains
+    /// (`/evidence/chain`). Evidence rows record neither an episode nor a time, so they are marked
+    /// workspace-scoped, ordered by fact revision, and carry neither (`PROP-REPLAY-IDX-01`).
+    /// An episode that is not stored is an error.
     pub fn export_episode_timeline_jsonl(
         &self,
         workspace_slug: &str,
@@ -583,23 +585,13 @@ impl ReplayIndexStore {
             records.push((ts, "/episode/provenance", val));
         }
 
-        // 2. Evidence chains for this workspace
-        for ev in self.query_evidence_chain(workspace_slug, None)? {
-            records.push((
-                ev.chain.fact_revision,
-                "/evidence/chain",
-                serde_json::json!({
-                    "channel": "/evidence/chain",
-                    "timestamp_ms": ev.chain.fact_revision,
-                    "workspace_slug": workspace_slug,
-                    "episode_id": episode_id,
-                    "decision_id": ev.decision_id,
-                    "chain": ev.chain,
-                }),
+        if records.is_empty() {
+            return Err(format!(
+                "episode '{episode_id}' is not stored in workspace '{workspace_slug}'"
             ));
         }
 
-        // 3. Shadow disagreement bookmarks for this episode
+        // 2. Shadow disagreement bookmarks for this episode
         for bm in self.query_shadow_bookmarks(workspace_slug, Some(episode_id))? {
             let ts = bm.bookmark.timestamp_ms.max(0.0) as u64;
             records.push((
@@ -617,7 +609,25 @@ impl ReplayIndexStore {
         }
 
         records.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        let lines: Vec<String> = records.into_iter().map(|(_, _, v)| v.to_string()).collect();
+        let mut lines: Vec<String> = records.into_iter().map(|(_, _, v)| v.to_string()).collect();
+
+        // 3. Evidence chains: workspace-wide, after the timed records (the query is newest first).
+        for ev in self
+            .query_evidence_chain(workspace_slug, None)?
+            .into_iter()
+            .rev()
+        {
+            lines.push(
+                serde_json::json!({
+                    "channel": "/evidence/chain",
+                    "scope": "workspace",
+                    "workspace_slug": workspace_slug,
+                    "decision_id": ev.decision_id,
+                    "chain": ev.chain,
+                })
+                .to_string(),
+            );
+        }
         Ok(lines.join("\n"))
     }
 }
@@ -689,6 +699,23 @@ mod tests {
             .expect("query shadow");
         assert_eq!(bms.len(), 1);
         assert_eq!(bms[0].bookmark, bm);
+
+        let timeline = store
+            .export_episode_timeline_jsonl("minecraft", "ep_1")
+            .expect("export");
+        let records: Vec<serde_json::Value> = timeline
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json line"))
+            .collect();
+        assert_eq!(records.len(), 3);
+        let evidence = &records[2];
+        assert_eq!(evidence["channel"], "/evidence/chain");
+        assert_eq!(evidence["scope"], "workspace");
+        assert!(evidence.get("episode_id").is_none());
+        assert!(evidence.get("timestamp_ms").is_none());
+        assert!(store
+            .export_episode_timeline_jsonl("minecraft", "ep_missing")
+            .is_err());
     }
 
     #[test]
