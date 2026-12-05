@@ -97,7 +97,8 @@ establish human-input coverage or calibrate sub-frame timing. In that run the
 first callback offset was about 113 ms and the capture averaged about 17 fps.
 
 For an offline comparison, the source checkout includes
-`tools/compare_game_inputs.py`. It accepts an input log and a prediction JSON
+`cargo run -p maelstrom-fallback --bin maelstrom-input-compare -- <input_log>
+<predictions>`. It accepts an input log and a prediction JSON
 with `video_sha256`, `coverage_start_ms`, `coverage_end_ms`, and an `events`
 array containing `time_ms`, `type` (`key_down` or `mouse_down`) and `control`.
 The prediction producer must calculate the hash from the same video and set

@@ -5,10 +5,12 @@ pub mod bazaar_bot;
 pub mod combat_decision_check;
 pub mod combat_receipt_audit;
 pub mod deck_rehearsal;
+pub mod input_comparison;
 pub mod maelstrom_bridge;
 pub mod pet_dance;
 pub mod player_controller;
 pub mod routine_replay;
+pub mod sha256;
 pub mod turn_calibration;
 pub mod wad_reader;
 

@@ -27,3 +27,5 @@ tools/verify_combat_decision.py => crates/maelstrom-fallback/src/combat_decision
 tools/tests/test_verify_combat_decision.py => crates/maelstrom-fallback/src/combat_decision_check.rs
 tools/turn_calibration.py => crates/maelstrom-fallback/src/turn_calibration.rs
 tools/tests/test_turn_calibration.py => crates/maelstrom-fallback/src/turn_calibration.rs
+tools/compare_game_inputs.py => crates/maelstrom-fallback/src/input_comparison.rs
+tools/tests/test_compare_game_inputs.py => crates/maelstrom-fallback/src/input_comparison.rs

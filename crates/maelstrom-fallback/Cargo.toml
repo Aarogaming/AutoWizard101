@@ -14,4 +14,5 @@ flate2 = "1.0"
 thiserror = "2.0"
 uuid = { version = "1.10", features = ["v4"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# float_roundtrip: recorded clock values must parse exactly, or a bound equal to one is refused.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

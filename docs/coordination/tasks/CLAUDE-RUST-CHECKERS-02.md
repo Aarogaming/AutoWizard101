@@ -38,7 +38,11 @@ Also owned: `crates/maelstrom-fallback/src/combat_receipt_audit.rs`,
 `crates/maelstrom-fallback/src/turn_calibration.rs`,
 `crates/maelstrom-fallback/src/bin/maelstrom-turn-calibration.rs`,
 `tools/turn_calibration.py`, `tools/tests/test_turn_calibration.py` and
-`docs/coordination/results/TURN-OBSERVATION-CALIBRATION-01.md` (the instruction naming the tool).
+`docs/coordination/results/TURN-OBSERVATION-CALIBRATION-01.md` (the instruction naming the tool);
+`crates/maelstrom-fallback/src/input_comparison.rs`, `src/sha256.rs`,
+`src/bin/maelstrom-input-compare.rs`, `routine_replay.rs` (the hash moving out), `Cargo.toml`,
+`tools/compare_game_inputs.py`, `tools/tests/test_compare_game_inputs.py` and
+`docs/GAME_WORKSPACES.md` (the instruction naming the tool).
 
 Packaging, with the owner's approval of 2026-12-04: `scripts/build_desktop.ps1` and
 `desktop_package_audit.rs` stop listing `tools/check_project_board.py`. The package carries no
@@ -64,3 +68,4 @@ failures, then delete the Python entry point and record it in `retired_paths.txt
 | Combat turn receipt audit | `cargo run -p maelstrom-fallback --bin maelstrom-combat-audit -- <run folder>... --output <new.json>` | 29 saved receipts one at a time and one combined run: same reports, and the same exit codes | reasons are listed in sorted order; output uses LF and writes non-ASCII as itself |
 | Combat decision join | `cargo run -p maelstrom-fallback --bin maelstrom-combat-decision -- --observation <json> --decision <json>` | 84 observation and decision pairs: same exit codes, and the same output once odd values in a detail string are written as JSON (`true`, `null`) instead of Python's `True`, `None` | not in those pairs, Rust is stricter: two cards claiming one slot, a non-number `controlIndex`, or names with no letters or digits fail; files over 1 MB are refused; `ß` is not expanded to `ss` |
 | Turn observation coverage | `cargo run -p maelstrom-fallback --bin maelstrom-turn-calibration -- <encounter folder>` | 37 saved recordings under `.local`: identical output apart from line endings | not seen in those: errors exit 2; trace paths are listed in byte order; directory links are not followed; files over 512 MiB are refused |
+| Input prediction comparison | `cargo run -p maelstrom-fallback --bin maelstrom-input-compare -- <input_log> <predictions>` | 52 saved recordings, with and without `--include-injected`: 98 runs with matching reports and 6 refused by both | timing means and coverage compared within 0.000001 ms; errors exit 2 with a shorter message; a non-list `Events` or `KeyAllowlist` is refused |
