@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::capability_checks::load_bounded_json;
+use crate::retired::retired_paths;
 
 /// Where the audited plan lives, relative to the repository root.
 pub const PLAN: &str = "research/w101-integration-map.json";
@@ -84,7 +85,10 @@ fn local_files(root: &Path, list: &Value, otherwise: &str) -> Result<(), String>
     let Some(list) = list.as_array().filter(|list| !list.is_empty()) else {
         return Err(otherwise.to_string());
     };
+    // A deliberately removed file stays nameable as past evidence.
+    let retired = retired_paths(root)?;
     list.iter()
+        .filter(|path| !path.as_str().is_some_and(|name| retired.contains(name)))
         .try_for_each(|path| local_file(root, path).map(drop))
 }
 

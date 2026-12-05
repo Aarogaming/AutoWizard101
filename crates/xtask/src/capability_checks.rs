@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::board_checks::duplicate_key;
+use crate::retired::retired_paths;
 
 /// Where the audited inventory lives, relative to the repository root.
 pub const INVENTORY: &str = "research/maelstrom-capabilities.json";
@@ -127,6 +128,8 @@ struct Audit<'a> {
     /// Canonical repository root.
     root: &'a Path,
     budget: ReadBudget,
+    /// Deliberately removed files that older records may still name.
+    retired: BTreeSet<String>,
     errors: Vec<String>,
     /// `None` marks a file that was too large or not UTF-8, reported once.
     sources: BTreeMap<PathBuf, Option<String>>,
@@ -175,6 +178,7 @@ impl Audit<'_> {
             }
             Ok(found) if !found.is_file() => self.fail(format!("{label}: path is not a file")),
             Ok(found) => return Some(found),
+            Err(_) if self.retired.contains(value) => {}
             Err(_) => self.fail(format!("{label}: missing or invalid reference: {value}")),
         }
         None
@@ -382,6 +386,7 @@ pub fn validate(inventory: &Value, root: &Path, budget: ReadBudget) -> Result<Ve
     let mut audit = Audit {
         root: &root,
         budget,
+        retired: retired_paths(&root)?,
         errors: Vec::new(),
         sources: BTreeMap::new(),
         source_bytes: 0,

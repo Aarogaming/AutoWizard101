@@ -128,6 +128,8 @@ struct Validator<'a> {
     /// Canonical repository root.
     root: &'a Path,
     allow_missing_local: bool,
+    /// Deliberately removed files that older evidence may still name.
+    retired: BTreeSet<String>,
     errors: Vec<String>,
 }
 
@@ -159,6 +161,9 @@ impl Validator<'_> {
                 self.fail(format!("{label}: path escapes repository"));
             }
             Ok(found) if existing && !found.is_file() => {
+                if self.retired.contains(value) {
+                    return None;
+                }
                 // Git-ignored workspace evidence is absent on clean checkouts.
                 if !(self.allow_missing_local && value.starts_with(".local/")) {
                     self.fail(format!("{label}: existing evidence is missing: {value}"));
@@ -580,6 +585,7 @@ fn validate(board: &Value, root: &Path, allow_missing_local: bool) -> Result<Vec
     let mut validator = Validator {
         root: &root,
         allow_missing_local,
+        retired: retired_paths(&root)?,
         errors: Vec::new(),
     };
     validator.board(board);

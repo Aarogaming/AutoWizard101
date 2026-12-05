@@ -22,22 +22,13 @@ use serde_json::{json, Value};
 use crate::text_checks::isolated;
 use crate::{board_checks, claim_checks, pack_reference_checks, text_checks};
 
-pub const CHECKS: [&str; 9] = [
-    "rust", "dotnet", "python", "abi", "board", "claims", "response", "packs", "encoding",
+pub const CHECKS: [&str; 7] = [
+    "rust", "python", "board", "claims", "response", "packs", "encoding",
 ];
-/// Where the C# cards that pack manifests depend on live.
-const CARD_SOURCES: &str = "ProjectMaelstrom/ProjectMaelstrom/Utilities/";
-/// The C# side of the bridge whose imports the `abi` check reads.
-const BRIDGE_SOURCE: &str = "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromRustBridge.cs";
 /// Checks that share a build folder between runs and so take a lock.
-const SHARED_BUILD_CHECKS: [&str; 2] = ["rust", "dotnet"];
-const TEST_PROJECT: &str = "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj";
-const TESTS_PREFIX: &str = "ProjectMaelstrom/ProjectMaelstrom.Tests/";
+const SHARED_BUILD_CHECKS: [&str; 1] = ["rust"];
 /// A change to one of these can affect every crate.
 const WORKSPACE_FILES: [&str; 3] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
-/// Above this many C# test classes a filter is no cheaper than the whole suite.
-const MAX_TEST_CLASSES: usize = 80;
-const CLI_TEST_CLASSES: [&str; 2] = ["MaelstromCliTests", "W101HeadingCliTests"];
 /// How long a run waits for another run to release a shared build folder.
 const LOCK_WAIT: Duration = Duration::from_secs(1800);
 const LOCK_POLL: Duration = Duration::from_secs(1);
@@ -67,11 +58,6 @@ pub enum Tests {
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Run(Vec<String>),
-    /// Copies a built library into the checkout, where the C# tests load it.
-    Copy {
-        from: PathBuf,
-        to: &'static str,
-    },
 }
 
 type Environment = Vec<(&'static str, String)>;
@@ -81,13 +67,7 @@ fn run_step(words: &[&str]) -> Step {
 }
 
 /// The steps and extra environment of a build check; `None` for a check run in this process.
-/// `restore` is set for a fresh checkout, which has no C# restore output yet.
-fn commands(
-    check: &str,
-    tests: &Tests,
-    out_dir: &Path,
-    restore: bool,
-) -> Option<(Vec<Step>, Environment)> {
+fn commands(check: &str, tests: &Tests, out_dir: &Path) -> Option<(Vec<Step>, Environment)> {
     let out = |name: &str| out_dir.join(name).to_string_lossy().into_owned();
     match check {
         "rust" => {
@@ -133,67 +113,6 @@ fn commands(
                 ("CARGO_BUILD_JOBS", String::from("2")),
                 ("CARGO_TARGET_DIR", out("cargo-target")),
             ];
-            Some((steps, env))
-        }
-        "dotnet" => {
-            let output = format!(
-                "-p:BaseOutputPath={}{}",
-                out("dotnet-bin"),
-                std::path::MAIN_SEPARATOR
-            );
-            let mut common: Vec<String> = [
-                "-c",
-                "Release",
-                "--no-restore",
-                "-m:1",
-                "-p:UseSharedCompilation=false",
-                "-warnaserror",
-            ]
-            .map(String::from)
-            .to_vec();
-            common.push(output);
-            let run_tests = match tests {
-                Tests::All => true,
-                Tests::Only(classes) if !classes.is_empty() => {
-                    let filter: Vec<String> = classes
-                        .iter()
-                        .map(|class| format!("FullyQualifiedName~.{class}."))
-                        .collect();
-                    common.extend([String::from("--filter"), filter.join("|")]);
-                    true
-                }
-                _ => false,
-            };
-            let mut env = vec![("DOTNET_PROCESSOR_COUNT", String::from("2"))];
-            let mut steps = Vec::new();
-            if restore {
-                steps.push(run_step(&["dotnet", "restore", TEST_PROJECT]));
-            }
-            if run_tests {
-                // The FFI tests load the library from target/release; without it they cannot run.
-                steps.push(run_step(&[
-                    "cargo",
-                    "build",
-                    "-p",
-                    "maelstrom-ffi",
-                    "--release",
-                    "--offline",
-                ]));
-                steps.push(Step::Copy {
-                    from: out_dir.join("ffi-target/release/maelstrom_ffi.dll"),
-                    to: "target/release/maelstrom_ffi.dll",
-                });
-                env.push(("CARGO_BUILD_JOBS", String::from("2")));
-                env.push(("CARGO_TARGET_DIR", out("ffi-target")));
-            }
-            let verb = if run_tests { "test" } else { "build" };
-            let mut last = vec![
-                String::from("dotnet"),
-                verb.into(),
-                String::from(TEST_PROJECT),
-            ];
-            last.extend(common);
-            steps.push(Step::Run(last));
             Some((steps, env))
         }
         "python" => {
@@ -250,15 +169,6 @@ fn is_rust_area(path: &str) -> bool {
         .contains(&path)
 }
 
-fn is_dotnet_area(path: &str) -> bool {
-    ["ProjectMaelstrom/", "MaelstromNavigation/", "games/"]
-        .iter()
-        .any(|prefix| path.starts_with(prefix))
-        || [".cs", ".csproj", ".props", ".targets"]
-            .iter()
-            .any(|suffix| path.ends_with(suffix))
-}
-
 /// The checks a change to these repository paths needs (encoding always).
 pub fn area_checks(changed: &[String]) -> Vec<&'static str> {
     let any = |test: &dyn Fn(&str) -> bool| changed.iter().any(|path| test(path));
@@ -266,14 +176,8 @@ pub fn area_checks(changed: &[String]) -> Vec<&'static str> {
     if any(&is_rust_area) {
         checks.push("rust");
     }
-    if any(&|p| is_dotnet_area(p) || p.starts_with("crates/maelstrom-ffi/")) {
-        checks.push("dotnet");
-    }
     if any(&|p| p.starts_with("tools/") || p.ends_with(".py")) {
         checks.push("python");
-    }
-    if any(&|p| p == BRIDGE_SOURCE || p.starts_with("crates/maelstrom-ffi/")) {
-        checks.push("abi");
     }
     if any(&|p| {
         p == "docs/coordination/claims.json"
@@ -282,11 +186,7 @@ pub fn area_checks(changed: &[String]) -> Vec<&'static str> {
     }) {
         checks.extend(["board", "claims", "response"]);
     }
-    if any(&|p| {
-        p.starts_with("games/")
-            || p.starts_with(CARD_SOURCES)
-            || p == pack_reference_checks::REGISTER
-    }) {
+    if any(&|p| p.starts_with("games/") || p == pack_reference_checks::REGISTER) {
         checks.push("packs");
     }
     checks.push("encoding");
@@ -459,104 +359,10 @@ fn affected_python(changed: &[String], root: &Path) -> Result<Tests, String> {
     Ok(Tests::Only(chosen.into_iter().collect()))
 }
 
-fn identifiers(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split(|c: char| !is_word(c))
-        .filter(|word| !word.is_empty())
-        .map(move |word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
-}
-
-/// Names declared after one of the keywords: `class Foo`, `record Bar`.
-fn declared<'t>(text: &'t str, keywords: &[&str]) -> BTreeSet<&'t str> {
-    let words: Vec<(usize, &str)> = identifiers(text).collect();
-    words
-        .windows(2)
-        .filter(|pair| {
-            let (at, keyword) = pair[0];
-            let (next, name) = pair[1];
-            keywords.contains(&keyword)
-                && text[at + keyword.len()..next].trim().is_empty()
-                && name.starts_with(|c: char| c.is_ascii_uppercase())
-        })
-        .map(|pair| pair[1].1)
-        .collect()
-}
-
-fn csharp_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))? {
-        let path = entry.map_err(|e| format!("dir entry: {e}"))?.path();
-        if path.is_dir() {
-            if !path.ends_with("bin") && !path.ends_with("obj") {
-                csharp_files(&path, out)?;
-            }
-        } else if path.extension().is_some_and(|e| e == "cs") {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn read_lossy(path: &Path) -> Result<String, String> {
-    let raw = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    Ok(String::from_utf8_lossy(&raw).into_owned())
-}
-
-/// Test classes to run: changed test files plus test files that mention a type declared in a changed
-/// source file.
-fn affected_dotnet(changed: &[String], root: &Path) -> Result<Tests, String> {
-    let sources: Vec<&String> = changed.iter().filter(|p| p.ends_with(".cs")).collect();
-    // A project file, resource or deletion can affect any test.
-    let dotnet_first = changed
-        .iter()
-        .filter(|p| !is_rust_area(p) && is_dotnet_area(p))
-        .count();
-    if sources.len() != dotnet_first {
-        return Ok(Tests::All);
-    }
-    let mut chosen: BTreeSet<String> = BTreeSet::new();
-    if changed
-        .iter()
-        .any(|p| p == "ProjectMaelstrom/ProjectMaelstrom/Program.cs")
-    {
-        chosen.extend(CLI_TEST_CLASSES.map(String::from));
-    }
-    let mut types: BTreeSet<String> = BTreeSet::new();
-    for path in sources {
-        let source = root.join(path);
-        if !source.exists() {
-            return Ok(Tests::All);
-        }
-        let text = read_lossy(&source)?;
-        if path.starts_with(TESTS_PREFIX) {
-            chosen.extend(declared(&text, &["class"]).into_iter().map(String::from));
-        } else {
-            let kinds = ["class", "record", "struct", "enum", "interface"];
-            types.extend(declared(&text, &kinds).into_iter().map(String::from));
-        }
-    }
-    if !types.is_empty() {
-        let mut files = Vec::new();
-        csharp_files(&root.join(TESTS_PREFIX), &mut files)?;
-        for file in files {
-            let text = read_lossy(&file)?;
-            if identifiers(&text).any(|(_, word)| types.contains(word)) {
-                chosen.extend(declared(&text, &["class"]).into_iter().map(String::from));
-            }
-        }
-    }
-    if chosen.len() > MAX_TEST_CLASSES {
-        return Ok(Tests::All);
-    }
-    Ok(Tests::Only(chosen.into_iter().collect()))
-}
-
 fn affected(check: &str, changed: &[String], root: &Path) -> Result<Option<Tests>, String> {
     match check {
         "rust" => affected_rust(changed, root).map(Some),
         "python" => affected_python(changed, root).map(Some),
-        "dotnet" => affected_dotnet(changed, root).map(Some),
         _ => Ok(None),
     }
 }
@@ -634,32 +440,19 @@ fn step_command(program: &str, args: &[String], env: &Environment, cwd: &Path) -
 fn run_steps(steps: &[Step], env: &Environment, cwd: &Path) -> (bool, String) {
     let mut tail = String::new();
     for step in steps {
-        match step {
-            Step::Run(words) => {
-                let Some((program, args)) = words.split_first() else {
-                    return (false, String::from("empty command"));
-                };
-                let done = match step_command(program, args, env, cwd).output() {
-                    Ok(done) => done,
-                    Err(e) => return (false, format!("cannot run {program}: {e}")),
-                };
-                let mut output = String::from_utf8_lossy(&done.stdout).into_owned();
-                output.push_str(&String::from_utf8_lossy(&done.stderr));
-                tail = tail_of(&output);
-                if !done.status.success() {
-                    return (false, tail);
-                }
-            }
-            Step::Copy { from, to } => {
-                let target = cwd.join(to);
-                let copied = target
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::copy(from, &target));
-                if let Err(e) = copied {
-                    return (false, format!("copy {}: {e}", from.display()));
-                }
-            }
+        let Step::Run(words) = step;
+        let Some((program, args)) = words.split_first() else {
+            return (false, String::from("empty command"));
+        };
+        let done = match step_command(program, args, env, cwd).output() {
+            Ok(done) => done,
+            Err(e) => return (false, format!("cannot run {program}: {e}")),
+        };
+        let mut output = String::from_utf8_lossy(&done.stdout).into_owned();
+        output.push_str(&String::from_utf8_lossy(&done.stderr));
+        tail = tail_of(&output);
+        if !done.status.success() {
+            return (false, tail);
         }
     }
     (true, tail)
@@ -668,7 +461,6 @@ fn run_steps(steps: &[Step], env: &Environment, cwd: &Path) -> (bool, String) {
 /// The checks run in this process against `root`.
 fn inspect(check: &str, root: &Path) -> Result<Vec<String>, String> {
     match check {
-        "abi" => crate::verify_ffi_abi(root).map(|_| Vec::new()),
         "board" => {
             let board = root.join(board_checks::DEFAULT_BOARD);
             let report = board_checks::check_board(root, &board, true)?;
@@ -701,14 +493,13 @@ fn run_check(
     tests: &Tests,
     cwd: &Path,
     out_dir: &Path,
-    fresh: bool,
 ) -> Result<Outcome, String> {
     let _held = SHARED_BUILD_CHECKS
         .contains(&check)
         .then(|| lock(out_dir, check))
         .transpose()?;
     let started = Instant::now(); // ALLOWED_AMBIENT: reports how long the check took.
-    let (ok, tail) = match commands(check, tests, out_dir, fresh) {
+    let (ok, tail) = match commands(check, tests, out_dir) {
         Some((steps, env)) => run_steps(&steps, &env, cwd),
         None => match inspect(check, cwd) {
             Ok(found) => (found.is_empty(), found.join("\n")),
@@ -1067,7 +858,7 @@ pub fn run(repo: &Path, scratch: &Path, args: &[String]) -> Result<bool, String>
                 tests = narrowed;
             }
         }
-        results.push(run_check(check, &tests, cwd, &out_dir, checkout.is_some())?);
+        results.push(run_check(check, &tests, cwd, &out_dir)?);
     }
     drop(checkout);
     for result in &results {
@@ -1144,15 +935,8 @@ mod tests {
         for (changed, expected) in [
             (&["README.md"][..], &["encoding"][..]),
             (&["crates/maelstrom-core/src/a.rs"], &["rust", "encoding"]),
-            (
-                &["crates/maelstrom-ffi/src/lib.rs"],
-                &["rust", "dotnet", "abi", "encoding"],
-            ),
-            (&[BRIDGE_SOURCE], &["dotnet", "abi", "packs", "encoding"]),
-            (
-                &["games/w101/manifest.json"],
-                &["dotnet", "packs", "encoding"],
-            ),
+            (&["crates/maelstrom-ffi/src/lib.rs"], &["rust", "encoding"]),
+            (&["games/w101/manifest.json"], &["packs", "encoding"]),
             (
                 &[pack_reference_checks::REGISTER],
                 &["rust", "packs", "encoding"],
@@ -1218,47 +1002,13 @@ mod tests {
     }
 
     #[test]
-    fn csharp_tests_follow_declared_types() {
-        let fixture = Fixture::new("dotnet");
-        let source = "ProjectMaelstrom/ProjectMaelstrom/Widget.cs";
-        fixture.write(
-            source,
-            "public sealed record  Widget(int Id);\n// class of its own\n",
-        );
-        fixture.write(
-            &format!("{TESTS_PREFIX}WidgetTests.cs"),
-            "class WidgetTests { Widget w; }",
-        );
-        fixture.write(
-            &format!("{TESTS_PREFIX}OtherTests.cs"),
-            "class OtherTests { Widgets w; }",
-        );
-        fixture.write(
-            &format!("{TESTS_PREFIX}obj/Generated.cs"),
-            "class Generated { Widget w; }",
-        );
-        let run =
-            |changed: &[&str]| affected_dotnet(&paths(changed), &fixture.0).expect("affected");
-        assert_eq!(run(&[source]), only(&["WidgetTests"]));
-        assert_eq!(
-            run(&["ProjectMaelstrom/ProjectMaelstrom/Gone.cs"]),
-            Tests::All
-        );
-        assert_eq!(run(&[source, "ProjectMaelstrom/x.csproj"]), Tests::All);
-        assert_eq!(run(&["MaelstromNavigation/x.cs"]), Tests::All);
-    }
-
-    #[test]
     fn narrowing_decides_whether_tests_run() {
         let out = Path::new("out");
         let words = |check: &str, tests: &Tests| {
-            let (steps, _) = commands(check, tests, out, false).expect("build check");
+            let (steps, _) = commands(check, tests, out).expect("build check");
             steps
                 .iter()
-                .map(|step| match step {
-                    Step::Run(words) => words.join(" "),
-                    Step::Copy { to, .. } => format!("copy {to}"),
-                })
+                .map(|Step::Run(words)| words.join(" "))
                 .collect::<Vec<_>>()
         };
         let build = words("rust", &only(&[]));
@@ -1270,14 +1020,10 @@ mod tests {
             "cargo test --offline --no-fail-fast -p a -p b"
         );
         assert_eq!(words("rust", &Tests::All).len(), 3);
-        assert!(words("dotnet", &Tests::Default)[0].starts_with("dotnet build"));
-        let some = words("dotnet", &only(&["A"]));
-        assert_eq!(some[1], "copy target/release/maelstrom_ffi.dll");
-        assert!(some[2].ends_with("--filter FullyQualifiedName~.A."));
         assert_eq!(words("python", &only(&[])).len(), 1);
         assert!(words("python", &Tests::Default)[1].ends_with("-p test_*.py"));
         assert_eq!(words("python", &Tests::All).len(), 3);
-        assert!(commands("board", &Tests::All, out, false).is_none());
+        assert!(commands("board", &Tests::All, out).is_none());
     }
 
     #[test]
@@ -1298,11 +1044,6 @@ mod tests {
         ];
         let (ok, tail) = run_steps(&failing, &Vec::new(), &here);
         assert!(!ok && tail.contains("no-such-subcommand"), "{tail}");
-        let copy = [Step::Copy {
-            from: here.join("no-such-library"),
-            to: "x",
-        }];
-        assert!(!run_steps(&copy, &Vec::new(), &here).0);
     }
 
     #[test]

@@ -9,7 +9,6 @@
 //!   project-board gate, see [`board_checks`].
 //! - `cargo xtask verify-claims [--root <dir>] [--strict]`: The claim-evidence gate, see
 //!   [`claim_checks`].
-//! - `cargo xtask verify-ffi-abi`: Verifies `MaelstromRustBridge.cs` `[DllImport]` parity with `crates/maelstrom-ffi/src/lib.rs`.
 //! - `cargo xtask scorecard`: Evaluates `tools/fixtures/replay_scorecard_baseline.json`.
 //! - `cargo xtask verify-glassbox [--root <dir>] [--baseline <file>] [--exact-baseline]`: The
 //!   GlassBox gate, see [`glassbox`].
@@ -60,8 +59,6 @@ mod runtime_checks {
 }
 mod text_checks;
 
-use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassbox::verify_glassbox_baseline;
@@ -76,80 +73,10 @@ fn repo_root() -> Result<PathBuf, String> {
         .ok_or_else(|| String::from("cannot resolve repo root from CARGO_MANIFEST_DIR"))
 }
 
-pub fn verify_ffi_abi(root: &Path) -> Result<usize, String> {
-    let cs_path = root
-        .join("ProjectMaelstrom")
-        .join("ProjectMaelstrom")
-        .join("Utilities")
-        .join("MaelstromRustBridge.cs");
-    let ffi_path = root
-        .join("crates")
-        .join("maelstrom-ffi")
-        .join("src")
-        .join("lib.rs");
-    // A missing bridge fails here: retiring the C# bridge has to retire this check with it.
-    let cs_raw =
-        fs::read_to_string(&cs_path).map_err(|e| format!("read {}: {e}", cs_path.display()))?;
-    let ffi_raw =
-        fs::read_to_string(&ffi_path).map_err(|e| format!("read {}: {e}", ffi_path.display()))?;
-
-    let mut exports = BTreeSet::new();
-    // Only a `pub` item is part of the library's surface; this also skips commented-out lines.
-    for line in ffi_raw
-        .lines()
-        .filter(|l| l.trim_start().starts_with("pub "))
-    {
-        if let Some(idx) = line.find("extern \"C\" fn ") {
-            let rest = &line[idx + "extern \"C\" fn ".len()..];
-            if let Some(end) = rest.find('(') {
-                let sym = rest[..end].trim();
-                if !sym.is_empty() {
-                    exports.insert(sym.to_string());
-                }
-            }
-        }
-    }
-
-    let mut checked = 0usize;
-    let lines: Vec<&str> = cs_raw.lines().collect();
-    for (i, line) in lines.iter().enumerate() {
-        if line.trim_start().starts_with("//") || !line.contains("[DllImport(") {
-            continue;
-        }
-        // The declaration may share the attribute's line or follow within a few lines.
-        let symbol = lines
-            .iter()
-            .skip(i)
-            .take(7)
-            .find_map(|candidate| candidate.split_once("static extern "))
-            .and_then(|(_, declaration)| declaration.split_once('('))
-            .and_then(|(before, _)| before.split_whitespace().last())
-            .ok_or_else(|| {
-                format!(
-                    "FFI ABI check cannot read the DllImport at C# line {}",
-                    i + 1
-                )
-            })?;
-        checked += 1;
-        if !exports.contains(symbol) {
-            return Err(format!(
-                "FFI ABI parity failed: C# DllImport '{symbol}' missing in crates/maelstrom-ffi/src/lib.rs"
-            ));
-        }
-    }
-    if checked == 0 {
-        return Err(String::from(
-            "FFI ABI check found no DllImport declarations",
-        ));
-    }
-    Ok(checked)
-}
-
 fn run_all(root: &Path) -> Result<(), String> {
     let packs = verify_packs(root)?;
     let ws = run_board(root, true, true)?;
     run_claims(root, true, true)?;
-    let ffi = verify_ffi_abi(root)?;
     let cases = verify_scorecard(root)?;
     let gb = verify_glassbox_baseline(root)?;
     let docs = doc_ratchet::verify(root)?;
@@ -159,7 +86,7 @@ fn run_all(root: &Path) -> Result<(), String> {
     let capabilities = capability_checks::verify(root)?;
     let operations = integration_map_checks::verify(root)?.operations;
     println!(
-        "xtask check: PASS (capabilities={capabilities}, planned_operations={operations}, pack_references={pack_refs}, undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
+        "xtask check: PASS (capabilities={capabilities}, planned_operations={operations}, pack_references={pack_refs}, undocumented_pub_types={}, missing_module_header={}, packs={packs}, workstreams={ws}, scorecard_cases={cases}, glassbox_crates={}, unwrap_expect={}, undocumented_unsafe={}, ambient={})",
         docs[0],
         docs[1],
         gb.crate_count,
@@ -363,9 +290,6 @@ fn main() {
             .and_then(|(root, [local, strict])| run_board(&root, local, strict).map(drop)),
         "verify-claims" => options(&root, &args[2..], ["--strict"])
             .and_then(|(root, [strict])| run_claims(&root, strict, false)),
-        "verify-ffi-abi" => {
-            verify_ffi_abi(&root).map(|n| println!("verify-ffi-abi: PASS ({n} imports)"))
-        }
         "verify-capabilities" => options(&root, &args[2..], []).and_then(|(root, [])| {
             capability_checks::verify(&root).map(|n| {
                 println!("verify-capabilities: PASS ({n} records; source references only)")
@@ -416,7 +340,7 @@ fn main() {
             Err(why) => Err(why),
         },
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-ffi-abi | verify-capabilities | verify-integration-map | verify-pack-references | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-capabilities | verify-integration-map | verify-pack-references | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
         )),
     });
     if let Err(err) = res {
@@ -428,13 +352,13 @@ fn main() {
 #[cfg(all(test, feature = "runtime-checks"))]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn xtask_all_offline_governance_checks_pass_on_repo() {
         let root = repo_root().expect("repo root");
         assert!(verify_packs(&root).expect("packs") >= 3);
         assert!(run_board(&root, true, false).expect("board") >= 20);
-        assert!(verify_ffi_abi(&root).expect("ffi") >= 50);
         assert!(verify_scorecard(&root).expect("scorecard") >= 20);
         let gb = verify_glassbox_baseline(&root).expect("glassbox");
         assert_eq!(gb.crate_count, 9);
@@ -444,58 +368,10 @@ mod tests {
     }
 
     #[test]
-    fn xtask_ffi_and_packs_fail_closed_on_injected_defects() {
+    fn xtask_packs_fail_closed_on_injected_defects() {
         let base = std::env::temp_dir().join(format!("xtask-neg-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("games/bad")).expect("mkdir games");
-        fs::create_dir_all(base.join("crates/maelstrom-ffi/src")).expect("mkdir ffi");
-        fs::create_dir_all(base.join("ProjectMaelstrom/ProjectMaelstrom/Utilities"))
-            .expect("mkdir cs");
-
-        // Missing FFI symbol in lib.rs fails verify_ffi_abi.
-        fs::write(
-            base.join("crates/maelstrom-ffi/src/lib.rs"),
-            "pub extern \"C\" fn maelstrom_ok() {}\n",
-        )
-        .expect("write ffi");
-        fs::write(
-            base.join("ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromRustBridge.cs"),
-            "[DllImport(\"maelstrom_ffi\")]\nprivate static extern void maelstrom_missing();\n",
-        )
-        .expect("write cs");
-        assert!(verify_ffi_abi(&base).is_err());
-        let bridge =
-            base.join("ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromRustBridge.cs");
-        // Same-line declarations are read, an export in a comment does not count, and a bridge
-        // with nothing to check or no bridge at all is a failure.
-        fs::write(
-            &bridge,
-            "[DllImport(\"m\")] static extern void maelstrom_missing();\n",
-        )
-        .expect("write cs");
-        assert!(verify_ffi_abi(&base).is_err());
-        fs::write(
-            &bridge,
-            "[DllImport(\"m\")] static extern void maelstrom_ok();\n",
-        )
-        .expect("write cs");
-        assert_eq!(verify_ffi_abi(&base), Ok(1));
-        fs::write(
-            base.join("crates/maelstrom-ffi/src/lib.rs"),
-            "// pub extern \"C\" fn maelstrom_ok() {}\n",
-        )
-        .expect("write ffi");
-        assert!(verify_ffi_abi(&base).is_err());
-        fs::write(
-            base.join("crates/maelstrom-ffi/src/lib.rs"),
-            "extern \"C\" fn maelstrom_ok() {}\n",
-        )
-        .expect("write ffi");
-        assert!(verify_ffi_abi(&base).is_err());
-        fs::write(&bridge, "class Empty {}\n").expect("write cs");
-        assert!(verify_ffi_abi(&base).is_err());
-        fs::remove_file(&bridge).expect("remove cs");
-        assert!(verify_ffi_abi(&base).is_err());
 
         // Empty hud-calib.json fails verify_packs.
         fs::write(
