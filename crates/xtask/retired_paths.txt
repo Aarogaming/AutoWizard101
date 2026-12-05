@@ -29,3 +29,4 @@ tools/turn_calibration.py => crates/maelstrom-fallback/src/turn_calibration.rs
 tools/tests/test_turn_calibration.py => crates/maelstrom-fallback/src/turn_calibration.rs
 tools/compare_game_inputs.py => crates/maelstrom-fallback/src/input_comparison.rs
 tools/tests/test_compare_game_inputs.py => crates/maelstrom-fallback/src/input_comparison.rs
+tools/pet_talent_calculator.py => crates/maelstrom-w101/src/pet_talent_calculator.rs
