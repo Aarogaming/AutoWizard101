@@ -192,8 +192,8 @@ pub struct PostconditionSpec {
     pub rule: PostconditionRule,
 }
 
-/// Evaluates whether `after` confirms `spec` relative to `before`, failing closed on `Unknown`
-/// or missing facts.
+/// Evaluates whether `after` confirms `spec` relative to `before`. Every rule needs the fact
+/// readable on both sides and a difference between them; anything else fails closed.
 pub fn evaluate_leaf_postcondition(
     before: &BTreeMap<String, SensorFactValue>,
     after: &BTreeMap<String, SensorFactValue>,
@@ -202,13 +202,19 @@ pub fn evaluate_leaf_postcondition(
     let after_val = after
         .get(&spec.fact_id)
         .ok_or_else(|| format!("missing-after-fact:{}", spec.fact_id))?;
+    let before_val = before
+        .get(&spec.fact_id)
+        .ok_or_else(|| format!("missing-before-fact:{}", spec.fact_id))?;
     match &spec.rule {
         PostconditionRule::RatioChanged { min_abs_delta } => {
-            let before_val = before
-                .get(&spec.fact_id)
-                .ok_or_else(|| format!("missing-before-fact:{}", spec.fact_id))?;
+            // A zero or negative threshold would be met by an unchanged reading.
+            if !(min_abs_delta.is_finite() && *min_abs_delta > 0.0) {
+                return Err("invalid-min-abs-delta".into());
+            }
             match (before_val, after_val) {
-                (SensorFactValue::Ratio(b), SensorFactValue::Ratio(a)) => {
+                (SensorFactValue::Ratio(b), SensorFactValue::Ratio(a))
+                    if a.is_finite() && b.is_finite() =>
+                {
                     let delta = (a - b).abs();
                     if delta >= *min_abs_delta {
                         Ok(format!("verified-ratio-delta:{delta:.4}"))
@@ -221,18 +227,20 @@ pub fn evaluate_leaf_postcondition(
                 _ => Err("non-ratio-fact".into()),
             }
         }
-        PostconditionRule::TextChanged => match (before.get(&spec.fact_id), after_val) {
-            (Some(SensorFactValue::Text(b)), SensorFactValue::Text(a)) if b != a => {
+        PostconditionRule::TextChanged => match (before_val, after_val) {
+            (SensorFactValue::Text(b), SensorFactValue::Text(a)) if b != a => {
                 Ok(format!("verified-text-changed:{a}"))
-            }
-            (None, SensorFactValue::Text(a)) if !a.is_empty() => {
-                Ok(format!("verified-text-appeared:{a}"))
             }
             _ => Err("text-unchanged-or-unknown".into()),
         },
-        PostconditionRule::TextContains { needle } => match after_val {
-            SensorFactValue::Text(a) if a.contains(needle.as_str()) => {
-                Ok(format!("verified-text-contains:{needle}"))
+        PostconditionRule::TextContains { needle } => match (before_val, after_val) {
+            _ if needle.is_empty() => Err("empty-needle".into()),
+            (SensorFactValue::Text(b), SensorFactValue::Text(a)) if a.contains(needle.as_str()) => {
+                if b.contains(needle.as_str()) {
+                    Err(format!("needle-present-before:{needle}"))
+                } else {
+                    Ok(format!("verified-text-contains:{needle}"))
+                }
             }
             _ => Err(format!("text-missing-needle:{needle}")),
         },
@@ -241,6 +249,10 @@ pub fn evaluate_leaf_postcondition(
 
 /// Executes a leaf intent and only promotes `Dispatched` -> `VerifiedOutcome` when
 /// `evaluate_leaf_postcondition` confirms the expected sensor transition.
+///
+/// Both fact maps are the caller's, taken before this call dispatches, so this function cannot
+/// tell whether `after_facts` was observed after the input. No non-test caller passes a
+/// postcondition yet; one must not until `after_facts` is read after dispatch.
 pub fn execute_verified_leaf_step(
     manifest: &AdapterManifest,
     intent: LeafIntent<'_>,
@@ -525,6 +537,50 @@ mod tests {
         assert_eq!(receipts.len(), 2);
         assert_eq!(receipts[0].outcome, ReceiptOutcome::Simulated);
         assert_eq!(receipts[1].outcome, ReceiptOutcome::Rejected);
+    }
+
+    #[test]
+    fn postconditions_refuse_results_that_show_no_observed_change() {
+        use SensorFactValue::{Ratio, Text, Unknown};
+        let check = |before: Option<SensorFactValue>, after: SensorFactValue, rule| {
+            let map = |v: Option<SensorFactValue>| -> BTreeMap<String, SensorFactValue> {
+                v.into_iter().map(|v| ("f".to_string(), v)).collect()
+            };
+            let spec = PostconditionSpec {
+                fact_id: "f".into(),
+                rule,
+            };
+            evaluate_leaf_postcondition(&map(before), &map(Some(after)), &spec)
+        };
+        let text = |s: &str| Text(s.into());
+        let contains = |s: &str| PostconditionRule::TextContains { needle: s.into() };
+        let ratio = |d| PostconditionRule::RatioChanged { min_abs_delta: d };
+
+        // Nothing was read beforehand, so nothing can be shown to have changed.
+        assert!(check(None, text("Done"), PostconditionRule::TextChanged).is_err());
+        assert!(check(
+            Some(Unknown("unread".into())),
+            text("Done"),
+            PostconditionRule::TextChanged
+        )
+        .is_err());
+        assert!(check(None, text("Done"), contains("Done")).is_err());
+        // Already true before the action.
+        assert!(check(Some(text("Done")), text("Done"), contains("Done")).is_err());
+        assert!(check(Some(text("")), text("Done"), contains("")).is_err());
+        // Thresholds an unchanged reading would satisfy.
+        for bad in [0.0, -1.0, f64::NAN] {
+            assert!(check(Some(Ratio(0.4)), Ratio(0.4), ratio(bad)).is_err());
+        }
+        assert!(check(Some(Ratio(0.4)), Ratio(f64::INFINITY), ratio(0.1)).is_err());
+
+        assert!(check(Some(text("Go")), text("Done"), contains("Done")).is_ok());
+        assert!(check(
+            Some(text("Go")),
+            text("Done"),
+            PostconditionRule::TextChanged
+        )
+        .is_ok());
     }
 
     #[test]
