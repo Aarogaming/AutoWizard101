@@ -69,6 +69,8 @@ impl Default for GardenHarvestStrategy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SideActivityContext {
+    /// A request that leaves this out is not safe.
+    #[serde(default)]
     pub is_safe_from_mobs: bool,
     pub in_dungeon_instance: bool,
     pub in_combat: bool,
@@ -584,5 +586,19 @@ fn select_authorized_snack(
     match best {
         Some((s, xp)) => (Some(s.name.clone()), xp),
         None => (None, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_omitted_safety_flag_does_not_read_as_safe() {
+        let omitted: SideActivityContext = serde_json::from_str("{}").expect("json");
+        assert!(!omitted.is_safe_from_mobs);
+        let stated: SideActivityContext =
+            serde_json::from_str(r#"{"is_safe_from_mobs":true}"#).expect("json");
+        assert!(stated.is_safe_from_mobs);
     }
 }
