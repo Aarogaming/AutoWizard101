@@ -341,7 +341,7 @@ pub struct CardScanEvaluation {
     pub card_id: String,
     /// Whether [`ScanMachine::tick`] committed (`Ok(committed_cycles)`) or rolled back (`Err(reason)`).
     pub committed_cycle: Result<u64, ScanAbortReason>,
-    /// Snapshot of committed [`CardScanOutput`] after the tick (or prior committed output on rollback).
+    /// [`CardScanOutput`] committed by this tick; all-false when the tick rolled back.
     pub committed_output: CardScanOutput,
     /// 3-phase ladder dry-run report including blocked contacts and coil deltas.
     pub dry_run: PlcScanDryRunReport,
@@ -523,7 +523,12 @@ impl CardScanSupervisor {
         CardScanEvaluation {
             card_id: req.card_id.to_string(),
             committed_cycle,
-            committed_output: *self.scan_machine.output(),
+            // The machine keeps the last committed latch across a rollback. Reporting it here would
+            // show a vetoed scan (hard stop, pause, open breaker) as still authorized.
+            committed_output: match committed_cycle {
+                Ok(_) => *self.scan_machine.output(),
+                Err(_) => CardScanOutput::default(),
+            },
             dry_run,
             watchdog_verdict,
             breaker_state,
@@ -628,6 +633,8 @@ mod tests {
             Err(ScanAbortReason::HardStopOrTakeover)
         );
         assert_eq!(sup.committed_cycles(), 1);
+        // The authorization committed by cycle 1 must not be reported for the vetoed cycle.
+        assert_eq!(veto_eval.committed_output, CardScanOutput::default());
 
         // 3. Three consecutive timeouts diagnose GeometrySnag and trip 3-strike CircuitBreaker Open.
         for step in 0..3u64 {

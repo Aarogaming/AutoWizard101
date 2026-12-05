@@ -72,7 +72,11 @@ impl LadderContact {
     pub fn evaluate(&self, tags: &BTreeMap<String, f64>) -> bool {
         match self {
             Self::Xic { tag } => tags.get(tag).copied().unwrap_or(0.0) > 0.5,
-            Self::Xio { tag } => tags.get(tag).copied().unwrap_or(0.0) <= 0.5,
+            Self::Xio { tag } => match tags.get(tag) {
+                Some(val) => *val <= 0.5,
+                // As below: an unobserved vital satisfies no contact.
+                None => !crate::tag_db::is_vital_tag(tag),
+            },
             Self::Compare { tag, op, threshold } => match tags.get(tag) {
                 Some(val) => op.evaluate(*val, *threshold),
                 // An unobserved vital is not zero: neither a low nor a high rung may fire on it.
@@ -219,6 +223,19 @@ pub fn scan_cycle_3_phase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unobserved_vital_does_not_close_an_xio_contact() {
+        let tags = BTreeMap::new();
+        for tag in [
+            crate::tag_db::TAG_SYS_HEALTH_PCT,
+            crate::tag_db::TAG_SYS_MANA_PCT,
+        ] {
+            assert!(!LadderContact::Xio { tag: tag.into() }.evaluate(&tags));
+        }
+        // Other absent flags keep the normally-closed PLC reading.
+        assert!(LadderContact::Xio { tag: "FLAG".into() }.evaluate(&tags));
+    }
 
     #[test]
     fn three_phase_scan_reads_frozen_input_image_before_flushing_outputs() {
