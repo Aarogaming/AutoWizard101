@@ -54,6 +54,7 @@ pub mod navigation_session_orchestrator;
 pub mod normalized_combat_layout;
 pub mod pet_and_cantrip_arbiter;
 pub mod pet_pavilion_orchestrator;
+pub mod pet_talent_calculator;
 pub mod player_mimicry_card_synthesizer;
 pub mod potion_motion_board;
 pub mod progression_supervisor;

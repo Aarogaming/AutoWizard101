@@ -21,6 +21,11 @@ deck_codec = ["flate2", "base64", "thiserror", "std"]
 [dev-dependencies]
 serde_json = { version = "1.0", features = ["alloc"] }
 
+[[bin]]
+name = "maelstrom-pet-talents"
+path = "src/bin/maelstrom-pet-talents.rs"
+required-features = ["std"]
+
 [[test]]
 name = "navigation_parity_tests"
 path = "../../MaelstromNavigation/rust/tests/navigation_parity_tests.rs"

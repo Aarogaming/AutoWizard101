@@ -1,9 +1,8 @@
 """
-Unit tests for the four modernized supplied project components:
+Unit tests for the three modernized supplied project components:
 1. tools/automatus_topology.py (Automatus-v2 55-zone hierarchy & route topology)
-2. tools/pet_talent_calculator.py (Wizard101-Utilities pet stat math)
-3. tools/deck_encoder.py (Deimos zlib + base64 deck serialization token codec)
-4. tools/wizsdk_combat_geometry.py (wizSDK enchant math & targeting geometry)
+2. tools/deck_encoder.py (Deimos zlib + base64 deck serialization token codec)
+3. tools/wizsdk_combat_geometry.py (wizSDK enchant math & targeting geometry)
 """
 
 from __future__ import annotations
@@ -18,11 +17,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from tools.automatus_topology import AutomatusTopologyResolver
 from tools.deck_encoder import DeckEncoderDecoder
-from tools.pet_talent_calculator import (
-    PetAttributes,
-    PetTalentCalculator,
-    PetTalentDefinition,
-)
 from tools.wizsdk_combat_geometry import CombatCardGeometry, WizSDKCombatGeometry
 
 
@@ -48,33 +42,6 @@ class TestSuppliedProjectsDeepIntegrations(unittest.TestCase):
         # Verified Unicorn Way coordinates preserved
         self.assertEqual(len(resolver.UNICORN_WAY_COORDINATES), 6)
         self.assertEqual(resolver.UNICORN_WAY_COORDINATES[0], (27, 27, -27))
-
-    def test_pet_talent_calculator(self):
-        # Max stats pet
-        max_pet = PetAttributes(
-            strength=255, intellect=250, agility=260, will=260, power=250
-        )
-
-        # Spell-Proof (Universal Resist): (2 * (Str + Agi) + Pow) * 2 / 250
-        proof_def = PetTalentCalculator.STANDARD_TALENTS["Spell-Proof"]
-        proof_val = PetTalentCalculator.calculate_talent_value(proof_def, max_pet)
-        # (2 * (255 + 260) + 250) * 0.008 = (1030 + 250) * 0.008 = 1280 * 0.008 = 10.24%
-        self.assertAlmostEqual(proof_val, 10.24, places=2)
-
-        # Fire-Dealer (Fire Damage): (2 * (Str + Will) + Pow) * 3 / 400
-        fire_dealer_def = PetTalentCalculator.STANDARD_TALENTS["Fire-Dealer"]
-        dealer_val = PetTalentCalculator.calculate_talent_value(
-            fire_dealer_def, max_pet
-        )
-        # (2 * (255 + 260) + 250) * 0.0075 = 1280 * 0.0075 = 9.6%
-        self.assertAlmostEqual(dealer_val, 9.60, places=2)
-
-        # Summary pool aggregation
-        pool = ["Spell-Proof", "Spell-Defying", "Fire-Dealer"]
-        summary = PetTalentCalculator.calculate_pool_summary(pool, max_pet)
-        self.assertIn("Resist", summary)
-        self.assertIn("Damage", summary)
-        self.assertAlmostEqual(summary["Damage"]["Fire"], 9.60, places=2)
 
     def test_deck_encoder_decoder(self):
         deck = {
