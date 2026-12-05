@@ -103,3 +103,27 @@ Steps 1 to 3 are small, offline and safety-relevant, and do not require the cut-
 Runtime behaviour of any path; the contents of uncommitted work and of Codex's isolated checkouts;
 `MaelstromNavigation`, `integrations/node-red` and the side programs; whether each of the Rust
 host's pipe commands matches its C# counterpart.
+
+## Addendum: offline readiness of commit `3b4d41f9`
+
+Run after the audit above, once builds resumed. Offline only; no game, window or input.
+
+| Check | Result |
+| --- | --- |
+| `cargo xtask gate --head --full` | passed: rust, dotnet, python, abi, board, claims, response, packs, encoding |
+| Release `maelstrom-runner` from a clean checkout | built |
+| `--status`, `--diagnose-pipes`, `--list-mcp-tools` | ran; no active Maelstrom pipes |
+| `--probe-lease <temp dir>` | acquired and released |
+| `--qualify-pack --slug all` (offline) | dodge and minecraft 6 steps passed, 2 skipped; w101 7 passed, 1 skipped |
+| `--dry-run --ticks 3`, default features | refused: the legacy W101 runner flags need `--features w101-builtin` |
+| the same with `--features w101-builtin` | completed, actuator clean; the cycles printed reported `SupervisorPaused`, which I did not investigate |
+
+For live work:
+
+- Build the runner with `cargo build --release -p maelstrom-platform --features w101-builtin --bin
+  maelstrom-runner`. A plain build of the package alone lacks the live W101 loop.
+  `target\release\maelstrom-runner.exe` on this PC is now that variant, from `3b4d41f9`.
+- Until blocker 1 is fixed, give a live runner `--data-dir` set to
+  `%LOCALAPPDATA%\Maelstrom\session-locks`, so it asks for the same lock file as the C# app. This
+  follows from the two implementations' code; I have not tested one refusing the other.
+- Passing these checks qualifies nothing in a game.
