@@ -1,27 +1,12 @@
-//! Differential parity test: pure-Rust [`maelstrom_core::hypothesis_ledger::HypothesisLedger`]
-//! vs the Python reference oracle (`tools/w101_hypothesis_ledger.py`) for
-//! `PROP-W101-BUILD-REALIGN-01` Slice S2.
-//!
-//! Runs the exact same sequence of diff findings, adversarial transitions, reopenings,
-//! promotion-blocker queries, and tampered-JSON rejections through both implementations and
-//! asserts identical JSON text and blocker parity.
-
-use std::path::Path;
-use std::process::Command;
+//! Regression test: [`maelstrom_core::hypothesis_ledger::HypothesisLedger`] against output
+//! recorded from the retired Python ledger for `PROP-W101-BUILD-REALIGN-01` Slice S2: lifecycle
+//! JSON, promotion blockers, and rejection of tampered JSON.
 
 use maelstrom_core::hypothesis_ledger::{DiffFindingInput, HypothesisLedger};
 use serde_json::Value;
 
-fn repo_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates dir")
-        .parent()
-        .expect("repo root")
-}
-
 #[test]
-fn rust_hypothesis_ledger_matches_python_oracle_lifecycle_and_rejections() {
+fn ledger_matches_recorded_lifecycle_output_and_rejects_tampering() {
     let build_hash = "12fe6958abcdef012345678900112233";
     let findings = vec![
         DiffFindingInput {
@@ -126,70 +111,9 @@ fn rust_hypothesis_ledger_matches_python_oracle_lifecycle_and_rejections() {
     let rust_json_str = rust_ledger.to_json().expect("rust to_json");
     let rust_json_val: Value = serde_json::from_str(&rust_json_str).expect("parse rust json");
 
-    // Execute identical lifecycle in Python oracle (`tools/w101_hypothesis_ledger.py`).
-    let tools_dir = repo_root().join("tools");
-    let py_script = r#"
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from w101_build_diff import DiffFinding
-import w101_hypothesis_ledger as hl
-
-build_hash = "12fe6958abcdef012345678900112233"
-findings = [
-    DiffFinding("matched", "Duel", "GetRound", "0x1000", "0x1000", "identical body"),
-    DiffFinding("candidate", "Duel", "ReadCombatants", "0x2000", "0x2010", "body hash differed (+8 stride)"),
-    DiffFinding("removed", "Window", "LegacyRead", "0x3000", None, "not found in candidate decompile"),
-    DiffFinding("added", "CombatHand", "ReadPipCount", None, "0x4000", "new method in candidate build é — \U0001f600 \x7f \x1b"),
-]
-
-ledger = hl.Ledger()
-empty_blockers = ledger.promotion_blockers(build_hash)
-created = ledger.add_findings(build_hash, findings)
-assert len(created) == 3
-assert ledger.add_findings(build_hash, findings) == []
-
-id_changed, id_removed, id_added = [c.id for c in created]
-ledger.start_investigation(id_changed, "offline-review-2026-12-02")
-ledger.record_falsification_attempt(
-    id_changed,
-    "stride differs from +8 in any caller",
-    "all 3 callers show exact +8 shift",
-)
-ledger.resolve_holds(id_changed, "decompile + offline fixture match")
-
-ledger.start_investigation(id_removed, "offline-review-2026-12-02")
-ledger.resolve_broken(id_removed, "symbol removed from binary")
-
-ledger.start_investigation(id_added, "offline-review-2026-12-02")
-ledger.record_falsification_attempt(
-    id_added,
-    "new method mutates existing pip table offset",
-    "read-only accessor, offset unchanged",
-)
-ledger.resolve_holds(id_added, "verified read-only")
-ledger.reopen(id_added, "needs secondary caller check")
-
-out = {
-    "empty_blockers": empty_blockers,
-    "blockers": ledger.promotion_blockers(build_hash),
-    "ledger_json": json.loads(ledger.to_json()),
-    "raw_json": ledger.to_json(),
-}
-print(json.dumps(out))
-"#;
-
-    let output = Command::new("python")
-        .arg("-c")
-        .arg(py_script)
-        .arg(&tools_dir)
-        .output()
-        .expect("invoke python oracle");
-    assert!(
-        output.status.success(),
-        "python oracle failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let py: Value = serde_json::from_slice(&output.stdout).expect("parse python output");
+    // Output recorded from the Python reference for the same lifecycle before it was retired.
+    let py: Value = serde_json::from_str(include_str!("fixtures/hypothesis_ledger_golden.json"))
+        .expect("parse golden");
 
     let py_empty: Vec<String> =
         serde_json::from_value(py["empty_blockers"].clone()).expect("empty");
@@ -235,19 +159,6 @@ print(json.dumps(out))
         assert!(
             HypothesisLedger::from_json(bad).is_err(),
             "rust failed to reject tampered case {idx}"
-        );
-        let py_check = Command::new("python")
-            .arg("-c")
-            .arg(
-                "import sys; sys.path.insert(0, sys.argv[1]); import w101_hypothesis_ledger as hl; hl.Ledger.from_json(sys.argv[2])",
-            )
-            .arg(&tools_dir)
-            .arg(bad)
-            .output()
-            .expect("invoke python negative check");
-        assert!(
-            !py_check.status.success(),
-            "python unexpectedly accepted tampered case {idx}"
         );
     }
 }

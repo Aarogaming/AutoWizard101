@@ -1,0 +1,75 @@
+{
+  "blockers": [
+    "CombatHand::ReadPipCount [added] is open",
+    "Window::LegacyRead [removed] is broken"
+  ],
+  "empty_blockers": [
+    "no hypotheses recorded for this build (diff not recorded, or nothing to compare)"
+  ],
+  "ledger_json": {
+    "hypotheses": [
+      {
+        "build_hash": "12fe6958abcdef012345678900112233",
+        "evidence": [
+          "verified read-only"
+        ],
+        "falsification_attempts": [],
+        "history": [
+          "opened: new method in candidate build é — 😀  \u001b",
+          "investigating under: offline-review-2026-12-02",
+          "holds: verified read-only",
+          "reopened: needs secondary caller check"
+        ],
+        "id": "6a89d83263e8",
+        "kind": "added",
+        "permission": "",
+        "statement": "CombatHand::ReadPipCount is new in build 12fe6958abcd and does not change the behaviour of anything the reviewed build relied on.",
+        "status": "open",
+        "subject": "CombatHand::ReadPipCount"
+      },
+      {
+        "build_hash": "12fe6958abcdef012345678900112233",
+        "evidence": [
+          "decompile + offline fixture match"
+        ],
+        "falsification_attempts": [
+          {
+            "result": "all 3 callers show exact +8 shift",
+            "would_disprove": "stride differs from +8 in any caller"
+          }
+        ],
+        "history": [
+          "opened: body hash differed (+8 stride)",
+          "investigating under: offline-review-2026-12-02",
+          "holds: decompile + offline fixture match"
+        ],
+        "id": "bc31d22a78fa",
+        "kind": "changed",
+        "permission": "offline-review-2026-12-02",
+        "statement": "Duel::ReadCombatants has a different body in build 12fe6958abcd and still behaves as it did in the reviewed build.",
+        "status": "holds",
+        "subject": "Duel::ReadCombatants"
+      },
+      {
+        "build_hash": "12fe6958abcdef012345678900112233",
+        "evidence": [
+          "symbol removed from binary"
+        ],
+        "falsification_attempts": [],
+        "history": [
+          "opened: not found in candidate decompile",
+          "investigating under: offline-review-2026-12-02",
+          "broken: symbol removed from binary"
+        ],
+        "id": "9df5194257be",
+        "kind": "removed",
+        "permission": "offline-review-2026-12-02",
+        "statement": "Window::LegacyRead is absent from build 12fe6958abcd (renamed, inlined or removed) and nothing the reviewed build relied on from it has been lost.",
+        "status": "broken",
+        "subject": "Window::LegacyRead"
+      }
+    ],
+    "version": "w101-hypothesis-ledger-v1"
+  },
+  "raw_json": "{\n  \"hypotheses\": [\n    {\n      \"build_hash\": \"12fe6958abcdef012345678900112233\",\n      \"evidence\": [\n        \"verified read-only\"\n      ],\n      \"falsification_attempts\": [],\n      \"history\": [\n        \"opened: new method in candidate build \\u00e9 \\u2014 \\ud83d\\ude00 \\u007f \\u001b\",\n        \"investigating under: offline-review-2026-12-02\",\n        \"holds: verified read-only\",\n        \"reopened: needs secondary caller check\"\n      ],\n      \"id\": \"6a89d83263e8\",\n      \"kind\": \"added\",\n      \"permission\": \"\",\n      \"statement\": \"CombatHand::ReadPipCount is new in build 12fe6958abcd and does not change the behaviour of anything the reviewed build relied on.\",\n      \"status\": \"open\",\n      \"subject\": \"CombatHand::ReadPipCount\"\n    },\n    {\n      \"build_hash\": \"12fe6958abcdef012345678900112233\",\n      \"evidence\": [\n        \"decompile + offline fixture match\"\n      ],\n      \"falsification_attempts\": [\n        {\n          \"result\": \"all 3 callers show exact +8 shift\",\n          \"would_disprove\": \"stride differs from +8 in any caller\"\n        }\n      ],\n      \"history\": [\n        \"opened: body hash differed (+8 stride)\",\n        \"investigating under: offline-review-2026-12-02\",\n        \"holds: decompile + offline fixture match\"\n      ],\n      \"id\": \"bc31d22a78fa\",\n      \"kind\": \"changed\",\n      \"permission\": \"offline-review-2026-12-02\",\n      \"statement\": \"Duel::ReadCombatants has a different body in build 12fe6958abcd and still behaves as it did in the reviewed build.\",\n      \"status\": \"holds\",\n      \"subject\": \"Duel::ReadCombatants\"\n    },\n    {\n      \"build_hash\": \"12fe6958abcdef012345678900112233\",\n      \"evidence\": [\n        \"symbol removed from binary\"\n      ],\n      \"falsification_attempts\": [],\n      \"history\": [\n        \"opened: not found in candidate decompile\",\n        \"investigating under: offline-review-2026-12-02\",\n        \"broken: symbol removed from binary\"\n      ],\n      \"id\": \"9df5194257be\",\n      \"kind\": \"removed\",\n      \"permission\": \"offline-review-2026-12-02\",\n      \"statement\": \"Window::LegacyRead is absent from build 12fe6958abcd (renamed, inlined or removed) and nothing the reviewed build relied on from it has been lost.\",\n      \"status\": \"broken\",\n      \"subject\": \"Window::LegacyRead\"\n    }\n  ],\n  \"version\": \"w101-hypothesis-ledger-v1\"\n}\n"
+}

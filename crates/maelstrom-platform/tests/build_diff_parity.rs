@@ -1,23 +1,11 @@
-//! Differential parity test: pure-Rust [`maelstrom_platform::build_diff`] vs the Python
-//! reference oracles (`tools/w101_build_diff.py` and `tools/w101_update_hash_pipeline.py`)
-//! for `PROP-W101-BUILD-REALIGN-01` Slice S2.
-
-use std::path::Path;
-use std::process::Command;
+//! Regression test: [`maelstrom_platform::build_diff`] against output recorded from the retired
+//! Python build-diff and update-hash tools for `PROP-W101-BUILD-REALIGN-01` Slice S2.
 
 use maelstrom_platform::build_diff::{build_update_hash_report, diff_builds};
 use serde_json::Value;
 
-fn repo_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates dir")
-        .parent()
-        .expect("repo root")
-}
-
 #[test]
-fn rust_build_diff_and_update_hash_report_match_python_oracles_exactly() {
+fn build_diff_and_update_hash_report_match_recorded_output() {
     let cases = [
         (
             "mixed-changed-removed-added-matched",
@@ -88,41 +76,9 @@ fn rust_build_diff_and_update_hash_report_match_python_oracles_exactly() {
         ),
     ];
 
-    let tools_dir = repo_root().join("tools");
-    let py_script = r#"
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import w101_build_diff as bd
-import w101_update_hash_pipeline as up
-
-new_hash, ref_hash, old_text, new_text = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-findings = bd.diff_builds(old_text, new_text)
-report = up.build_update_hash_report(new_hash, ref_hash, old_text, new_text)
-
-def ser_finding(f):
-    return {
-        "classification": f.classification,
-        "class_name": f.class_name,
-        "method_name": f.method_name,
-        "old_address": f.old_address,
-        "new_address": f.new_address,
-        "detail": f.detail,
-    }
-
-out = {
-    "findings": [ser_finding(f) for f in findings],
-    "report": {
-        "new_hash": report.new_hash,
-        "reviewed_reference_hash": report.reviewed_reference_hash,
-        "summary": report.summary,
-        "pending": [ser_finding(f) for f in report.pending],
-        "carries_over": sorted([list(k) for k in report.carries_over]),
-        "recommendation": report.recommendation,
-        "safe_to_review": report.safe_to_review,
-    },
-}
-print(json.dumps(out))
-"#;
+    // Output recorded from the Python reference for these inputs before it was retired.
+    let golden: Value = serde_json::from_str(include_str!("fixtures/build_diff_golden.json"))
+        .expect("parse golden");
 
     for (label, new_hash, ref_hash, old_text, new_text) in cases {
         let rust_findings = diff_builds(old_text, new_text);
@@ -133,23 +89,8 @@ print(json.dumps(out))
             "report": rust_report,
         });
 
-        let output = Command::new("python")
-            .arg("-c")
-            .arg(py_script)
-            .arg(&tools_dir)
-            .arg(new_hash)
-            .arg(ref_hash)
-            .arg(old_text)
-            .arg(new_text)
-            .output()
-            .expect("invoke python oracle");
-        assert!(
-            output.status.success(),
-            "case {label} python failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let py_val: Value = serde_json::from_slice(&output.stdout).expect("parse py output");
-        assert_eq!(rust_val, py_val, "parity mismatch on case {label}");
+        let py_val = &golden[label];
+        assert_eq!(&rust_val, py_val, "parity mismatch on case {label}");
         if label.starts_with("msvc-backtick") {
             assert_eq!(rust_report.pending.len(), 1, "{rust_findings:?}");
             assert_eq!(rust_report.summary.get("matched").copied(), Some(1));

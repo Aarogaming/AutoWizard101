@@ -1,0 +1,208 @@
+{
+  "all-matched": {
+    "findings": [
+      {
+        "class_name": "Player",
+        "classification": "matched",
+        "detail": "Body unchanged after address normalization; the existing review carries over for this function.",
+        "method_name": "GetPos",
+        "new_address": "1400ff00",
+        "old_address": "14001100"
+      }
+    ],
+    "report": {
+      "carries_over": [
+        [
+          "Player",
+          "GetPos"
+        ]
+      ],
+      "new_hash": "aaaa1111bbbb",
+      "pending": [],
+      "recommendation": "All 1 tracked function(s) matched the reviewed build (cccc2222dddd) exactly. aaaa1111bbbb is a strong candidate for a human/Claude review to promote -- promotion itself is still a deliberate, separate step, never automatic.",
+      "reviewed_reference_hash": "cccc2222dddd",
+      "safe_to_review": true,
+      "summary": {
+        "matched": 1
+      }
+    }
+  },
+  "duplicate-copies-and-non-ascii-word-boundary": {
+    "findings": [
+      {
+        "class_name": "Spell",
+        "classification": "candidate",
+        "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+        "method_name": "OnPostLoad",
+        "new_address": "14133681",
+        "old_address": "14133681"
+      },
+      {
+        "class_name": "Name",
+        "classification": "candidate",
+        "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+        "method_name": "Label",
+        "new_address": "14004000",
+        "old_address": "14004000"
+      }
+    ],
+    "report": {
+      "carries_over": [],
+      "new_hash": "dup1111",
+      "pending": [
+        {
+          "class_name": "Spell",
+          "classification": "candidate",
+          "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+          "method_name": "OnPostLoad",
+          "new_address": "14133681",
+          "old_address": "14133681"
+        },
+        {
+          "class_name": "Name",
+          "classification": "candidate",
+          "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+          "method_name": "Label",
+          "new_address": "14004000",
+          "old_address": "14004000"
+        }
+      ],
+      "recommendation": "2 function(s) (2 changed, 0 removed) need a fresh Gate-1 pass before dup1111 goes anywhere near a trusted allowlist. 0 function(s) matched the reviewed build exactly and carry their existing review forward without needing another look. Do not add this hash as reviewed until the pending list is empty.",
+      "reviewed_reference_hash": "ref3333",
+      "safe_to_review": true,
+      "summary": {
+        "candidate": 2
+      }
+    }
+  },
+  "empty-unrecognized-fail-closed": {
+    "findings": [],
+    "report": {
+      "carries_over": [],
+      "new_hash": "empty1111",
+      "pending": [],
+      "recommendation": "No tracked functions were found in either decompile -- this almost certainly means the decompile input is empty, wrong, or uses an unrecognized export format, not that the build is clean. Re-run the decompile before trusting this result.",
+      "reviewed_reference_hash": "ref2222",
+      "safe_to_review": false,
+      "summary": {}
+    }
+  },
+  "mixed-changed-removed-added-matched": {
+    "findings": [
+      {
+        "class_name": "ns::Duel",
+        "classification": "matched",
+        "detail": "Body unchanged after address normalization; the existing review carries over for this function.",
+        "method_name": "GetRound",
+        "new_address": "140088f0",
+        "old_address": "140010a0"
+      },
+      {
+        "class_name": "Duel",
+        "classification": "candidate",
+        "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+        "method_name": "ReadCombatants",
+        "new_address": "14009000",
+        "old_address": "14002000"
+      },
+      {
+        "class_name": "Window",
+        "classification": "removed",
+        "detail": "Window::~LegacyWindow is no longer present in the new build's decompile (renamed, inlined, or removed -- needs a look either way).",
+        "method_name": "~LegacyWindow",
+        "new_address": null,
+        "old_address": "14003000"
+      },
+      {
+        "class_name": "CombatHand",
+        "classification": "added",
+        "detail": "CombatHand::ReadPips appears in the new build with no prior review.",
+        "method_name": "ReadPips",
+        "new_address": "1400c000",
+        "old_address": null
+      }
+    ],
+    "report": {
+      "carries_over": [
+        [
+          "ns::Duel",
+          "GetRound"
+        ]
+      ],
+      "new_hash": "12fe6958newbuild",
+      "pending": [
+        {
+          "class_name": "Duel",
+          "classification": "candidate",
+          "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+          "method_name": "ReadCombatants",
+          "new_address": "14009000",
+          "old_address": "14002000"
+        },
+        {
+          "class_name": "Window",
+          "classification": "removed",
+          "detail": "Window::~LegacyWindow is no longer present in the new build's decompile (renamed, inlined, or removed -- needs a look either way).",
+          "method_name": "~LegacyWindow",
+          "new_address": null,
+          "old_address": "14003000"
+        }
+      ],
+      "recommendation": "2 function(s) (1 changed, 1 removed) need a fresh Gate-1 pass before 12fe6958newbuild goes anywhere near a trusted allowlist. 1 function(s) matched the reviewed build exactly and carry their existing review forward without needing another look. Do not add this hash as reviewed until the pending list is empty.",
+      "reviewed_reference_hash": "7c889900reviewed",
+      "safe_to_review": true,
+      "summary": {
+        "added": 1,
+        "candidate": 1,
+        "matched": 1,
+        "removed": 1
+      }
+    }
+  },
+  "msvc-backtick-method-name": {
+    "findings": [
+      {
+        "class_name": "TMPCT",
+        "classification": "matched",
+        "detail": "Body unchanged after address normalization; the existing review carries over for this function.",
+        "method_name": "Init",
+        "new_address": "14009000",
+        "old_address": "14001000"
+      },
+      {
+        "class_name": "TMPCT",
+        "classification": "candidate",
+        "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+        "method_name": "`scalar_deleting_destructor'",
+        "new_address": "1400a000",
+        "old_address": "14002000"
+      }
+    ],
+    "report": {
+      "carries_over": [
+        [
+          "TMPCT",
+          "Init"
+        ]
+      ],
+      "new_hash": "tick1111",
+      "pending": [
+        {
+          "class_name": "TMPCT",
+          "classification": "candidate",
+          "detail": "Body differs from the reviewed build; a candidate for re-qualification, not yet trusted.",
+          "method_name": "`scalar_deleting_destructor'",
+          "new_address": "1400a000",
+          "old_address": "14002000"
+        }
+      ],
+      "recommendation": "1 function(s) (1 changed, 0 removed) need a fresh Gate-1 pass before tick1111 goes anywhere near a trusted allowlist. 1 function(s) matched the reviewed build exactly and carry their existing review forward without needing another look. Do not add this hash as reviewed until the pending list is empty.",
+      "reviewed_reference_hash": "ref4444",
+      "safe_to_review": true,
+      "summary": {
+        "candidate": 1,
+        "matched": 1
+      }
+    }
+  }
+}
