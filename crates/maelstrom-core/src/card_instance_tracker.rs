@@ -390,7 +390,9 @@ impl MultiFrameCardInstanceTracker {
                 if let (Some((best, best_dist)), Some((_, second_dist))) =
                     (by_dist.first(), by_dist.get(1))
                 {
-                    if *best_dist <= self.config.pointer_proximity_max_px
+                    // In the card's column but above or below it is not pointing at it.
+                    if (best.top_y..=best.top_y + best.height_px).contains(&py)
+                        && *best_dist <= self.config.pointer_proximity_max_px
                         && (*second_dist - *best_dist) >= self.config.min_dominance_margin
                     {
                         return HoverResolution::Resolved {
@@ -747,6 +749,21 @@ mod tests {
             ambiguous.hover_resolution,
             HoverResolution::AmbiguousWithheld { .. }
         ));
+
+        // A cursor in B's column but off the card (on an enemy above, or below the hand) is not
+        // evidence about either card.
+        for (ts, y) in [(1_060, 300.0), (1_070, 1_300.0)] {
+            let off_card = tracker.observe(&HandFrameSample {
+                captured_ms: ts,
+                target_prompt_active: false,
+                pointer_xy: Some((1038.0, y)),
+                slots: vec![
+                    slot("A", "Colossal", 0, 900.0, 155.0, 100.0, 0.7, false),
+                    slot("B", "Satyr", 1, 1040.0, 155.0, 101.0, 0.7, false),
+                ],
+            });
+            assert_eq!(off_card.hovered_instance, None, "pointer y {y}");
+        }
 
         // Same equal expansion with cursor directly over slot B -> resolved via PointerProximity.
         let with_pointer = tracker.observe(&HandFrameSample {
