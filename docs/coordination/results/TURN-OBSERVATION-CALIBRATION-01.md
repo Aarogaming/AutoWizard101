@@ -1,7 +1,7 @@
 # Turn observation calibration
 
-Run `python tools/turn_calibration.py <encounter-directory>` on a finalized
-paired recording. The generic pass accepts separate timestamped observation
+Run `cargo run -p maelstrom-fallback --bin maelstrom-turn-calibration -- <encounter-directory>`
+on a finalized paired recording. The generic pass accepts separate timestamped observation
 windows and measures decision-screen coverage, available decision context and
 within-window cadence. The Wizard101 adapter reads the existing tree stream.
 Successive visible hands may belong to the same round. Candidate metadata

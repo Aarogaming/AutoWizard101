@@ -9,6 +9,7 @@ pub mod maelstrom_bridge;
 pub mod pet_dance;
 pub mod player_controller;
 pub mod routine_replay;
+pub mod turn_calibration;
 pub mod wad_reader;
 
 pub use autonomy_replay::{

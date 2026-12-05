@@ -34,7 +34,11 @@ Also owned: `crates/maelstrom-fallback/src/combat_receipt_audit.rs`,
 `tools/audit_combat_turn_receipts.py` and `tools/tests/test_audit_combat_turn_receipts.py`;
 `crates/maelstrom-fallback/src/combat_decision_check.rs`,
 `crates/maelstrom-fallback/src/bin/maelstrom-combat-decision.rs`,
-`tools/verify_combat_decision.py` and `tools/tests/test_verify_combat_decision.py`.
+`tools/verify_combat_decision.py` and `tools/tests/test_verify_combat_decision.py`;
+`crates/maelstrom-fallback/src/turn_calibration.rs`,
+`crates/maelstrom-fallback/src/bin/maelstrom-turn-calibration.rs`,
+`tools/turn_calibration.py`, `tools/tests/test_turn_calibration.py` and
+`docs/coordination/results/TURN-OBSERVATION-CALIBRATION-01.md` (the instruction naming the tool).
 
 Packaging, with the owner's approval of 2026-12-04: `scripts/build_desktop.ps1` and
 `desktop_package_audit.rs` stop listing `tools/check_project_board.py`. The package carries no
@@ -59,3 +63,4 @@ failures, then delete the Python entry point and record it in `retired_paths.txt
 | Loop timing report | `maelstrom-runner --loop-timing` | six synthetic play reports, an empty folder and the default folder: identical table output | JSON stage keys are sorted; a missing named folder is an error; reports over 32 MiB are skipped; a missing percentile shows `-`. No saved report on this PC carried timing yet |
 | Combat turn receipt audit | `cargo run -p maelstrom-fallback --bin maelstrom-combat-audit -- <run folder>... --output <new.json>` | 29 saved receipts one at a time and one combined run: same reports, and the same exit codes | reasons are listed in sorted order; output uses LF and writes non-ASCII as itself |
 | Combat decision join | `cargo run -p maelstrom-fallback --bin maelstrom-combat-decision -- --observation <json> --decision <json>` | 84 observation and decision pairs: same exit codes, and the same output once odd values in a detail string are written as JSON (`true`, `null`) instead of Python's `True`, `None` | not in those pairs, Rust is stricter: two cards claiming one slot, a non-number `controlIndex`, or names with no letters or digits fail; files over 1 MB are refused; `ß` is not expanded to `ss` |
+| Turn observation coverage | `cargo run -p maelstrom-fallback --bin maelstrom-turn-calibration -- <encounter folder>` | 37 saved recordings under `.local`: identical output apart from line endings | not seen in those: errors exit 2; trace paths are listed in byte order; directory links are not followed; files over 512 MiB are refused |
