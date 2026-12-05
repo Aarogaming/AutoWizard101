@@ -31,18 +31,18 @@ owning_adapter = ["maelstrom-reflex"]
 
 [[allowed]]
 name = "wasmtime"
-version = "51.0.0"
-justification = "Sandboxed WebAssembly runtime (`WasmAdapterHost`) isolated in `maelstrom-platform` for capability-bounded game adapter plugins."
+version = "51.0.1"
+justification = "Sandboxed WebAssembly runtime (`WasmAdapterHost`) isolated in `maelstrom-platform` for capability-bounded game adapter plugins. 51.0.1 is the security patch release; manifests change versions only."
 owning_adapter = ["maelstrom-platform"]
 
 [[allowed]]
 name = "wasmtime-internal-fiber"
-version = "51.0.0"
-justification = "Native stack-switching fiber support required internally by `wasmtime` 51.0.0."
+version = "51.0.1"
+justification = "Native stack-switching fiber support required internally by `wasmtime` 51.0.1. Published sources unchanged from 51.0.0."
 owning_adapter = ["maelstrom-platform"]
 
 [[allowed]]
 name = "wasmtime-internal-jit-debug"
-version = "51.0.0"
-justification = "Cranelift JIT debug-registration hooks required internally by `wasmtime` 51.0.0."
+version = "51.0.1"
+justification = "Cranelift JIT debug-registration hooks required internally by `wasmtime` 51.0.1. Published sources unchanged from 51.0.0."
 owning_adapter = ["maelstrom-platform"]
