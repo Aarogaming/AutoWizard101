@@ -141,7 +141,12 @@ pub fn evaluate_multiview_agreement_with_policy(
         if label.is_empty() {
             continue;
         }
-        if let Some(sid) = obs.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(sid) = obs
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             sessions.insert(sid);
         }
         min_rev = Some(min_rev.map_or(obs.revision, |m| m.min(obs.revision)));

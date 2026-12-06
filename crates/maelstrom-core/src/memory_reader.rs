@@ -74,7 +74,13 @@ mod tests {
     fn sparse_mock_memory_reads_written_bytes_and_fails_on_unmapped() {
         let mut mem = SparseMockMemory::default();
         mem.write_u32_le(0x1000, 0xCAFE_BABE);
-        assert_eq!(mem.read_bytes(0x1000, 4).unwrap(), 0xCAFE_BABEu32.to_le_bytes());
-        assert!(mem.read_bytes(0x1004, 1).unwrap_err().contains("unmapped-read"));
+        assert_eq!(
+            mem.read_bytes(0x1000, 4).unwrap(),
+            0xCAFE_BABEu32.to_le_bytes()
+        );
+        assert!(mem
+            .read_bytes(0x1004, 1)
+            .unwrap_err()
+            .contains("unmapped-read"));
     }
 }

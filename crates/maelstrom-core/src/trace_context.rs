@@ -53,8 +53,8 @@ pub struct TraceContext {
 
 fn ids(started_ms: u64) -> (TraceId, SpanId) {
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let a = started_ms.wrapping_mul(0xBF58_476D_1CE4_E5B9)
-        ^ sequence.wrapping_mul(0x9e3779b97f4a7c15);
+    let a =
+        started_ms.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ sequence.wrapping_mul(0x9e3779b97f4a7c15);
     let b = a.rotate_left(29) ^ sequence;
     let mut trace = [0u8; 16];
     trace[..8].copy_from_slice(&a.to_le_bytes());

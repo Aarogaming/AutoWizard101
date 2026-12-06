@@ -135,7 +135,9 @@ impl AdapterManifest {
 
     pub fn from_json(json: &str) -> Result<Self, ManifestError> {
         if json.len() > Self::MAX_JSON_BYTES {
-            return Err(ManifestError::Invalid("Manifest exceeds 64 KiB limit".into()));
+            return Err(ManifestError::Invalid(
+                "Manifest exceeds 64 KiB limit".into(),
+            ));
         }
         let manifest: Self = serde_json::from_str(json)
             .map_err(|e| ManifestError::Invalid(format!("JSON parse error: {e}")))?;
@@ -162,7 +164,9 @@ impl AdapterManifest {
             ));
         }
         if self.pack_revision.trim().is_empty() {
-            return Err(ManifestError::Invalid("pack_revision must be non-empty".into()));
+            return Err(ManifestError::Invalid(
+                "pack_revision must be non-empty".into(),
+            ));
         }
         if let Some(arch) = &self.archetype {
             if !matches!(
@@ -176,7 +180,9 @@ impl AdapterManifest {
         }
         if let Some(compat) = &self.engine_compat {
             if compat.trim().is_empty() {
-                return Err(ManifestError::Invalid("engine_compat cannot be blank".into()));
+                return Err(ManifestError::Invalid(
+                    "engine_compat cannot be blank".into(),
+                ));
             }
         }
         if let Some(fp) = &self.game_build_fingerprint {
@@ -195,12 +201,16 @@ impl AdapterManifest {
         }
         for skill in &self.inherits_skills {
             if skill.trim().is_empty() {
-                return Err(ManifestError::Invalid("inherits_skills cannot contain blank entries".into()));
+                return Err(ManifestError::Invalid(
+                    "inherits_skills cannot contain blank entries".into(),
+                ));
             }
         }
         for (fact_key, sensor) in &self.provides_data {
             if fact_key.trim().is_empty() {
-                return Err(ManifestError::Invalid("provides_data key cannot be empty".into()));
+                return Err(ManifestError::Invalid(
+                    "provides_data key cannot be empty".into(),
+                ));
             }
             if let SensorBinding::TemplateMatch { min_confidence, .. } = sensor {
                 if !min_confidence.is_finite() || *min_confidence <= 0.0 || *min_confidence > 1.0 {
@@ -450,7 +460,10 @@ pub fn archetype_default_keymap(archetype: &str) -> Vec<(&'static str, Canonical
         ("Sprint", CanonicalInputTrigger::KeyName("LSHIFT")),
         ("Sneak", CanonicalInputTrigger::KeyName("LCTRL")),
         ("Attack", CanonicalInputTrigger::MouseButton("MOUSE_LEFT")),
-        ("Interact", CanonicalInputTrigger::MouseButton("MOUSE_RIGHT")),
+        (
+            "Interact",
+            CanonicalInputTrigger::MouseButton("MOUSE_RIGHT")
+        ),
         ("Drop", CanonicalInputTrigger::KeyName("Q")),
         ("OpenInventory", CanonicalInputTrigger::KeyName("E")),
         ("Hotbar1", CanonicalInputTrigger::KeyName("1")),
@@ -480,10 +493,13 @@ pub fn resolve_inherited_skills(skills: &[String]) -> Vec<ResolvedSkillProvider>
         .iter()
         .map(|s| {
             let (resolved, provider) = match s.as_str() {
-                "skill.locomotion.wasd3d" => {
-                    (true, "maelstrom_platform::safe_input_actuator::SendInputScanCodeBackend")
+                "skill.locomotion.wasd3d" => (
+                    true,
+                    "maelstrom_platform::safe_input_actuator::SendInputScanCodeBackend",
+                ),
+                "skill.hud.ocr_prompts" => {
+                    (true, "maelstrom_platform::winrt_ocr::recognize_bgra_text")
                 }
-                "skill.hud.ocr_prompts" => (true, "maelstrom_platform::winrt_ocr::recognize_bgra_text"),
                 "skill.hud.bar_gauges" => (true, "maelstrom_core::signal_cv::HysteresisGate"),
                 "skill.ui.slot_grid" => (true, "maelstrom_reflex::capture_service::CaptureService"),
                 _ => (false, "unresolved"),
@@ -530,7 +546,9 @@ mod tests {
         .unwrap();
         let anomalies = mc.detect_3d_action_keymap_anomalies();
         assert_eq!(anomalies.len(), 2);
-        assert!(anomalies.iter().any(|w| w.contains("Sprint (Key 162/LCtrl)")));
+        assert!(anomalies
+            .iter()
+            .any(|w| w.contains("Sprint (Key 162/LCtrl)")));
         assert!(mc.validate_live_qualification_ready().is_err());
 
         let pinned = mc
@@ -542,15 +560,16 @@ mod tests {
         assert_eq!(pinned, "mc-java-1.21.4-sha256:ba7816bf8f01cfea");
         assert!(mc.validate_live_qualification_ready().is_ok());
 
-        assert_eq!(normalize_input_token("MouseButton", "2"), Some("MOUSE_RIGHT"));
+        assert_eq!(
+            normalize_input_token("MouseButton", "2"),
+            Some("MOUSE_RIGHT")
+        );
         assert_eq!(normalize_input_token("key", "999"), None);
 
         let keymap = archetype_default_keymap("3d-action");
         assert!(keymap.len() >= 20);
-        assert!(keymap
-            .iter()
-            .any(|(intent, trig)| *intent == "TurnCamera"
-                && *trig == CanonicalInputTrigger::RelativeMouseDelta));
+        assert!(keymap.iter().any(|(intent, trig)| *intent == "TurnCamera"
+            && *trig == CanonicalInputTrigger::RelativeMouseDelta));
 
         let skills = resolve_inherited_skills(&[
             "skill.locomotion.wasd3d".into(),

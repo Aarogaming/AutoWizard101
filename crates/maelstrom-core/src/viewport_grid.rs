@@ -50,9 +50,24 @@ pub struct NormalizedPoint {
 
 impl NormalizedPoint {
     pub const fn new_clamped(u: f32, v: f32) -> Self {
-        let u_clamped = if u < 0.0 { 0.0 } else if u > 1.0 { 1.0 } else { u };
-        let v_clamped = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v };
-        Self { u: u_clamped, v: v_clamped }
+        let u_clamped = if u < 0.0 {
+            0.0
+        } else if u > 1.0 {
+            1.0
+        } else {
+            u
+        };
+        let v_clamped = if v < 0.0 {
+            0.0
+        } else if v > 1.0 {
+            1.0
+        } else {
+            v
+        };
+        Self {
+            u: u_clamped,
+            v: v_clamped,
+        }
     }
 
     /// Projects this normalized coordinate to integer pixel coordinates given viewport dimensions.
@@ -87,7 +102,12 @@ pub struct NormalizedRect {
 
 impl NormalizedRect {
     pub const fn new(u_min: f32, v_min: f32, u_max: f32, v_max: f32) -> Self {
-        Self { u_min, v_min, u_max, v_max }
+        Self {
+            u_min,
+            v_min,
+            u_max,
+            v_max,
+        }
     }
 
     pub fn center(&self) -> NormalizedPoint {
@@ -106,12 +126,17 @@ impl NormalizedRect {
     }
 
     pub fn contains(&self, point: NormalizedPoint) -> bool {
-        point.u >= self.u_min && point.u <= self.u_max && point.v >= self.v_min && point.v <= self.v_max
+        point.u >= self.u_min
+            && point.u <= self.u_max
+            && point.v >= self.v_min
+            && point.v <= self.v_max
     }
 
     pub fn intersects(&self, other: &Self) -> bool {
-        self.u_min <= other.u_max && self.u_max >= other.u_min &&
-        self.v_min <= other.v_max && self.v_max >= other.v_min
+        self.u_min <= other.u_max
+            && self.u_max >= other.u_min
+            && self.v_min <= other.v_max
+            && self.v_max >= other.v_min
     }
 
     /// Converts normalized bounds to pixel bounding rectangle `(x, y, width, height)`.
@@ -123,22 +148,27 @@ impl NormalizedRect {
         let y = (self.v_min * height as f32).round() as u32;
         let w = ((self.width() * width as f32).round() as u32).max(1);
         let h = ((self.height() * height as f32).round() as u32).max(1);
-        (x.min(width.saturating_sub(1)), y.min(height.saturating_sub(1)), w.min(width - x.min(width)), h.min(height - y.min(height)))
+        (
+            x.min(width.saturating_sub(1)),
+            y.min(height.saturating_sub(1)),
+            w.min(width - x.min(width)),
+            h.min(height - y.min(height)),
+        )
     }
 }
 
 /// The 3x3 canonical screen partition grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GridPane3x3 {
-    TopLeft,     // Chat, Notifications, Server realm indicator
-    TopCenter,   // Boss nameplates, Dialogue box, Compass header
-    TopRight,    // Minimap, Compass radar, Zone title
-    MidLeft,     // Left sidewalk / Mob patrol lane
-    Center,      // Playfield, Combat circle, Wizard avatar
-    MidRight,    // Right sidewalk / Mob patrol lane / Entity roster
-    BottomLeft,  // Health & Mana orbs, Pet energy, Potion count
-    BottomCenter,// Combat spell deck, Action timer, Interaction prompt (X)
-    BottomRight, // Spellbook menu, Maelstrom grimoire dock
+    TopLeft,      // Chat, Notifications, Server realm indicator
+    TopCenter,    // Boss nameplates, Dialogue box, Compass header
+    TopRight,     // Minimap, Compass radar, Zone title
+    MidLeft,      // Left sidewalk / Mob patrol lane
+    Center,       // Playfield, Combat circle, Wizard avatar
+    MidRight,     // Right sidewalk / Mob patrol lane / Entity roster
+    BottomLeft,   // Health & Mana orbs, Pet energy, Potion count
+    BottomCenter, // Combat spell deck, Action timer, Interaction prompt (X)
+    BottomRight,  // Spellbook menu, Maelstrom grimoire dock
 }
 
 impl GridPane3x3 {
@@ -165,11 +195,15 @@ impl GridPane3x3 {
             GridPane3x3::TopRight => NormalizedRect::new(TWO_THIRDS, 0.0, 1.0, ONE_THIRD),
 
             GridPane3x3::MidLeft => NormalizedRect::new(0.0, ONE_THIRD, ONE_THIRD, TWO_THIRDS),
-            GridPane3x3::Center => NormalizedRect::new(ONE_THIRD, ONE_THIRD, TWO_THIRDS, TWO_THIRDS),
+            GridPane3x3::Center => {
+                NormalizedRect::new(ONE_THIRD, ONE_THIRD, TWO_THIRDS, TWO_THIRDS)
+            }
             GridPane3x3::MidRight => NormalizedRect::new(TWO_THIRDS, ONE_THIRD, 1.0, TWO_THIRDS),
 
             GridPane3x3::BottomLeft => NormalizedRect::new(0.0, TWO_THIRDS, ONE_THIRD, 1.0),
-            GridPane3x3::BottomCenter => NormalizedRect::new(ONE_THIRD, TWO_THIRDS, TWO_THIRDS, 1.0),
+            GridPane3x3::BottomCenter => {
+                NormalizedRect::new(ONE_THIRD, TWO_THIRDS, TWO_THIRDS, 1.0)
+            }
             GridPane3x3::BottomRight => NormalizedRect::new(TWO_THIRDS, TWO_THIRDS, 1.0, 1.0),
         }
     }
@@ -179,8 +213,20 @@ impl GridPane3x3 {
         const ONE_THIRD: f32 = 1.0 / 3.0;
         const TWO_THIRDS: f32 = 2.0 / 3.0;
 
-        let col = if point.u < ONE_THIRD { 0 } else if point.u < TWO_THIRDS { 1 } else { 2 };
-        let row = if point.v < ONE_THIRD { 0 } else if point.v < TWO_THIRDS { 1 } else { 2 };
+        let col = if point.u < ONE_THIRD {
+            0
+        } else if point.u < TWO_THIRDS {
+            1
+        } else {
+            2
+        };
+        let row = if point.v < ONE_THIRD {
+            0
+        } else if point.v < TWO_THIRDS {
+            1
+        } else {
+            2
+        };
 
         match (row, col) {
             (0, 0) => GridPane3x3::TopLeft,
@@ -235,7 +281,10 @@ pub struct ViewportScaler {
 
 impl ViewportScaler {
     pub const fn new(real_size: (u32, u32), reduced_size: (u32, u32)) -> Self {
-        Self { real_size, reduced_size }
+        Self {
+            real_size,
+            reduced_size,
+        }
     }
 
     /// Maps a discrete coordinate from REDUCED view space to physical REAL window coordinates.
@@ -299,7 +348,10 @@ mod tests {
 
         // Bottom-right contains (0.9, 0.9)
         let bottom_right_pt = NormalizedPoint::new_clamped(0.9, 0.9);
-        assert_eq!(GridPane3x3::from_point(bottom_right_pt), GridPane3x3::BottomRight);
+        assert_eq!(
+            GridPane3x3::from_point(bottom_right_pt),
+            GridPane3x3::BottomRight
+        );
     }
 
     #[test]

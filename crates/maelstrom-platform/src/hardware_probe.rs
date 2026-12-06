@@ -6,9 +6,7 @@
 //! Zero external crates; read-only OS queries only; fails closed to safe `Eco` defaults if any
 //! OS query is unavailable.
 
-use maelstrom_core::hardware_profile::{
-    compute_autoscale_plan, AutoScalePlan, HardwareProfile,
-};
+use maelstrom_core::hardware_profile::{compute_autoscale_plan, AutoScalePlan, HardwareProfile};
 
 /// Probes the current host machine's CPU cores, SIMD flags, physical RAM, and highest-VRAM DXGI
 /// hardware adapter (read-only; fails closed to conservative defaults on error).
@@ -51,7 +49,9 @@ pub fn probe_host_autoscale_plan() -> (HardwareProfile, AutoScalePlan) {
 fn probe_ram_mib() -> (u64, u64) {
     #[cfg(windows)]
     {
-        use windows::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+        use windows::Win32::System::ProcessStatus::{
+            K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+        };
 
         let mut info = PERFORMANCE_INFORMATION::default();
         let cb = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;

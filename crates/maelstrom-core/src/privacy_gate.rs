@@ -108,7 +108,10 @@ mod tests {
 
         assert!(is_egress_permitted(EgressPolicy::LocalOnly, "127.0.0.1"));
         assert!(is_egress_permitted(EgressPolicy::LocalOnly, "192.168.1.20"));
-        assert!(!is_egress_permitted(EgressPolicy::LocalOnly, "api.openai.com"));
+        assert!(!is_egress_permitted(
+            EgressPolicy::LocalOnly,
+            "api.openai.com"
+        ));
 
         let receipt = execute_boss_key_teardown(&mut mode);
         assert_eq!(mode, ContentGateMode::SfwStrict);

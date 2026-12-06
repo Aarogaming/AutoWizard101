@@ -181,8 +181,8 @@ mod tests {
                 .collect();
             let wav = encode_wav_pcm16_mono(sr, &pcm);
             let (decoded_sr, decoded) = decode_wav_pcm16_mono(&wav).expect("decode wav");
-            let hit = detect_audio_cue_pack(&decoded, decoded_sr, &cues)
-                .expect("expected cue match");
+            let hit =
+                detect_audio_cue_pack(&decoded, decoded_sr, &cues).expect("expected cue match");
             assert_eq!(hit.cue_id, expected_id);
         }
 

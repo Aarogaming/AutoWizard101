@@ -230,7 +230,10 @@ mod tests {
 
         // Fits in slack and finishes on time -> admitted.
         assert!(tick.evaluate_stage("bytetrack", 1_000, 900));
-        assert_eq!(tick.decisions[1].outcome, AnytimeStageOutcome::AdmittedOnTime);
+        assert_eq!(
+            tick.decisions[1].outcome,
+            AnytimeStageOutcome::AdmittedOnTime
+        );
         assert_eq!(tick.remaining_slack_us(), 7_900);
 
         // Exceeds remaining slack -> deterministically skipped.

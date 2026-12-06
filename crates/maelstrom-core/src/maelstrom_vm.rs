@@ -179,7 +179,9 @@ impl MaelstromLease {
         events: &mut Vec<InputEvent>,
     ) -> Result<MaelstromPermit, LeaseYieldReason> {
         if let Some(veto) = safety_veto {
-            if let SafetyVetoOutcome::Vetoed { dismiss_events, .. } = veto.evaluate_prompt(prompt_text) {
+            if let SafetyVetoOutcome::Vetoed { dismiss_events, .. } =
+                veto.evaluate_prompt(prompt_text)
+            {
                 latches.release_all(events);
                 events.extend(dismiss_events);
                 return Err(LeaseYieldReason::SafetyVetoed);
@@ -393,7 +395,9 @@ impl InterceptLaneKernel {
                 self.agent_x = (self.agent_x + self.config.step_delta_x).min(1.0);
                 c
             }
-            InterceptDirective::Hold => CommandSink::set_exclusive_held_key(permit, latches, events, None),
+            InterceptDirective::Hold => {
+                CommandSink::set_exclusive_held_key(permit, latches, events, None)
+            }
         };
         (dir, changed)
     }
@@ -429,7 +433,13 @@ pub fn is_port_circuit_complete<F>(
 where
     F: Fn(usize, usize) -> u8,
 {
-    if rows == 0 || cols == 0 || source.0 >= rows || source.1 >= cols || sink.0 >= rows || sink.1 >= cols {
+    if rows == 0
+        || cols == 0
+        || source.0 >= rows
+        || source.1 >= cols
+        || sink.0 >= rows
+        || sink.1 >= cols
+    {
         return false;
     }
 
@@ -702,7 +712,7 @@ impl Default for WrapperConfig {
             min_resource_cost: 0,
             action_interval_ms: 120.0,
             timeout_ms: None,
-            enter: WrapperAction::TapKey(0x58),   // VK_X
+            enter: WrapperAction::TapKey(0x58), // VK_X
             select: WrapperAction::None,
             early_exit: WrapperAction::None,
             dismiss: WrapperAction::TapKey(0x20), // VK_SPACE
@@ -835,7 +845,11 @@ impl ActivityWrapper {
         mut run_kernel: F,
     ) -> WrapperStepResult
     where
-        F: FnMut(&MaelstromPermit, &mut InputLatchTracker, &mut Vec<InputEvent>) -> ActiveKernelControl,
+        F: FnMut(
+            &MaelstromPermit,
+            &mut InputLatchTracker,
+            &mut Vec<InputEvent>,
+        ) -> ActiveKernelControl,
     {
         let mut events = Vec::new();
         let mut action_submitted = false;
@@ -1150,12 +1164,21 @@ impl SharedUiLayout {
         }
     }
 
-    pub fn pixel_for(&self, point: NormalizedPoint, viewport_w: u32, viewport_h: u32) -> (i32, i32) {
+    pub fn pixel_for(
+        &self,
+        point: NormalizedPoint,
+        viewport_w: u32,
+        viewport_h: u32,
+    ) -> (i32, i32) {
         let (x, y) = point.to_pixel(viewport_w.max(1), viewport_h.max(1));
         (x as i32, y as i32)
     }
 
-    pub fn wrapper_action_click(point: NormalizedPoint, viewport_w: u32, viewport_h: u32) -> WrapperAction {
+    pub fn wrapper_action_click(
+        point: NormalizedPoint,
+        viewport_w: u32,
+        viewport_h: u32,
+    ) -> WrapperAction {
         let (x, y) = point.to_pixel(viewport_w.max(1), viewport_h.max(1));
         WrapperAction::ClickAt(x as i32, y as i32)
     }
@@ -1291,7 +1314,12 @@ impl RecoveryMonitor {
     }
 
     /// Quarantines a run only if input cleanup or window verification failed fatally.
-    pub fn quarantine(&mut self, reason: impl Into<String>, latches: &mut InputLatchTracker, events: &mut Vec<InputEvent>) {
+    pub fn quarantine(
+        &mut self,
+        reason: impl Into<String>,
+        latches: &mut InputLatchTracker,
+        events: &mut Vec<InputEvent>,
+    ) {
         latches.release_all(events);
         self.drain_reason = Some(reason.into());
         self.phase = RecoveryPhase::Quarantined;
@@ -1308,7 +1336,10 @@ impl RecoveryMonitor {
         human_input_quiet: bool,
         events: &mut Vec<InputEvent>,
     ) -> RecoveryPhase {
-        if matches!(self.phase, RecoveryPhase::DrainingNonIdle | RecoveryPhase::QuietVerification) {
+        if matches!(
+            self.phase,
+            RecoveryPhase::DrainingNonIdle | RecoveryPhase::QuietVerification
+        ) {
             if !latches.is_clean() {
                 latches.release_all(events);
             }
@@ -1381,9 +1412,9 @@ impl<'a> NonIdleStopGuard<'a> {
 
     /// Explicitly marks the run cleanly idle after verification so Drop does not trigger drain.
     pub fn mark_clean_idle(mut self, now_ms: f64, native_idle: bool) -> RecoveryPhase {
-        let phase = self
-            .monitor
-            .step_recovery(now_ms, self.latches, native_idle, true, self.release_log);
+        let phase =
+            self.monitor
+                .step_recovery(now_ms, self.latches, native_idle, true, self.release_log);
         if self.latches.is_clean() && native_idle {
             self.monitor.phase = RecoveryPhase::IdleVerified;
             self.disarmed = true;
@@ -1422,7 +1453,11 @@ impl ActivityWrapper {
         mut run_game_part: F,
     ) -> WrapperCycleOutcome
     where
-        F: FnMut(&MaelstromPermit, &mut InputLatchTracker, &mut Vec<InputEvent>) -> ActiveKernelControl,
+        F: FnMut(
+            &MaelstromPermit,
+            &mut InputLatchTracker,
+            &mut Vec<InputEvent>,
+        ) -> ActiveKernelControl,
     {
         let mut events = Vec::new();
         let mut action_submitted = false;
@@ -1451,8 +1486,15 @@ impl ActivityWrapper {
             &mut self.latches,
             &mut events,
         ) else {
-            if !matches!(*cycle_phase, WrapperCyclePhase::Idle | WrapperCyclePhase::Completed | WrapperCyclePhase::Failed) {
-                recovery.request_safe_stop("supervisor-or-veto-blocked-non-idle", &mut self.latches, &mut events);
+            if !matches!(
+                *cycle_phase,
+                WrapperCyclePhase::Idle | WrapperCyclePhase::Completed | WrapperCyclePhase::Failed
+            ) {
+                recovery.request_safe_stop(
+                    "supervisor-or-veto-blocked-non-idle",
+                    &mut self.latches,
+                    &mut events,
+                );
                 *cycle_phase = WrapperCyclePhase::Paused;
             }
             return WrapperCycleOutcome {
@@ -1466,7 +1508,10 @@ impl ActivityWrapper {
         };
 
         // Resume cleanly from pause/recover onto observed screen state
-        if matches!(*cycle_phase, WrapperCyclePhase::Paused | WrapperCyclePhase::Recovering) {
+        if matches!(
+            *cycle_phase,
+            WrapperCyclePhase::Paused | WrapperCyclePhase::Recovering
+        ) {
             *cycle_phase = if signals.rewards_visible {
                 WrapperCyclePhase::Rewards
             } else if signals.game_board_visible {
@@ -1484,7 +1529,11 @@ impl ActivityWrapper {
             WrapperCyclePhase::Idle => {}
             WrapperCyclePhase::Sigil => {
                 if signals.available_resource < self.config.min_resource_cost {
-                    recovery.request_safe_stop("insufficient-resource", &mut self.latches, &mut events);
+                    recovery.request_safe_stop(
+                        "insufficient-resource",
+                        &mut self.latches,
+                        &mut events,
+                    );
                     *cycle_phase = WrapperCyclePhase::ReturningToIdle;
                 } else if signals.rewards_visible {
                     *cycle_phase = WrapperCyclePhase::Rewards;
@@ -1507,7 +1556,8 @@ impl ActivityWrapper {
                 } else if signals.play_page_visible {
                     *cycle_phase = WrapperCyclePhase::Play;
                 } else if (now_ms - self.last_action_ms) >= self.config.action_interval_ms
-                    && SharedUiLayout::wrapper_action_click(layout.select_button, vw, vh).emit(&permit, &mut events)
+                    && SharedUiLayout::wrapper_action_click(layout.select_button, vw, vh)
+                        .emit(&permit, &mut events)
                 {
                     action_submitted = true;
                     self.last_action_ms = now_ms;
@@ -1519,7 +1569,8 @@ impl ActivityWrapper {
                 } else if signals.rewards_visible {
                     *cycle_phase = WrapperCyclePhase::Rewards;
                 } else if (now_ms - self.last_action_ms) >= self.config.action_interval_ms
-                    && SharedUiLayout::wrapper_action_click(layout.play_button, vw, vh).emit(&permit, &mut events)
+                    && SharedUiLayout::wrapper_action_click(layout.play_button, vw, vh)
+                        .emit(&permit, &mut events)
                 {
                     action_submitted = true;
                     self.last_action_ms = now_ms;
@@ -1536,8 +1587,12 @@ impl ActivityWrapper {
                         }
                         ActiveKernelControl::ExitEarly => {
                             CommandSink::release_all(&permit, &mut self.latches, &mut events);
-                            let _ = SharedUiLayout::wrapper_action_click(layout.early_exit_button, vw, vh)
-                                .emit(&permit, &mut events);
+                            let _ = SharedUiLayout::wrapper_action_click(
+                                layout.early_exit_button,
+                                vw,
+                                vh,
+                            )
+                            .emit(&permit, &mut events);
                             action_submitted = true;
                             self.last_action_ms = now_ms;
                             *cycle_phase = WrapperCyclePhase::Rewards;
@@ -1562,14 +1617,18 @@ impl ActivityWrapper {
                     } else {
                         layout.rewards_close_button
                     };
-                    if SharedUiLayout::wrapper_action_click(target_pt, vw, vh).emit(&permit, &mut events) {
+                    if SharedUiLayout::wrapper_action_click(target_pt, vw, vh)
+                        .emit(&permit, &mut events)
+                    {
                         action_submitted = true;
                         self.last_action_ms = now_ms;
                     }
                 }
             }
             WrapperCyclePhase::RepeatOrReturnToIdle => {
-                if *rounds_done < target_rounds && signals.available_resource >= self.config.min_resource_cost {
+                if *rounds_done < target_rounds
+                    && signals.available_resource >= self.config.min_resource_cost
+                {
                     *cycle_phase = if signals.game_board_visible {
                         WrapperCyclePhase::GamePart
                     } else if signals.play_page_visible {
@@ -1580,17 +1639,30 @@ impl ActivityWrapper {
                         WrapperCyclePhase::Sigil
                     };
                 } else {
-                    recovery.request_safe_stop("cycle-budget-finished", &mut self.latches, &mut events);
+                    recovery.request_safe_stop(
+                        "cycle-budget-finished",
+                        &mut self.latches,
+                        &mut events,
+                    );
                     *cycle_phase = WrapperCyclePhase::ReturningToIdle;
                 }
             }
             WrapperCyclePhase::ReturningToIdle => {
-                let rec = recovery.step_recovery(now_ms, &mut self.latches, signals.native_idle_verified, true, &mut events);
+                let rec = recovery.step_recovery(
+                    now_ms,
+                    &mut self.latches,
+                    signals.native_idle_verified,
+                    true,
+                    &mut events,
+                );
                 if rec == RecoveryPhase::IdleVerified {
                     *cycle_phase = WrapperCyclePhase::Completed;
                 }
             }
-            WrapperCyclePhase::Completed | WrapperCyclePhase::Paused | WrapperCyclePhase::Recovering | WrapperCyclePhase::Failed => {}
+            WrapperCyclePhase::Completed
+            | WrapperCyclePhase::Paused
+            | WrapperCyclePhase::Recovering
+            | WrapperCyclePhase::Failed => {}
         }
 
         WrapperCycleOutcome {
@@ -1730,7 +1802,12 @@ impl MemoryMapRegistry {
     }
 
     pub fn register_block(&mut self, block: MemoryBlockDescriptor) {
-        if let Some(existing) = self.slots.iter_mut().flatten().find(|b| b.block_id == block.block_id) {
+        if let Some(existing) = self
+            .slots
+            .iter_mut()
+            .flatten()
+            .find(|b| b.block_id == block.block_id)
+        {
             *existing = block;
         } else {
             self.slots.push(Some(block));
@@ -1791,7 +1868,8 @@ impl MemoryMapRegistry {
             {
                 if *obs_base != block.current_base || *obs_offset != block.pointer_offset {
                     let delta = (*obs_offset as i128 - block.pointer_offset as i128)
-                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                        .clamp(i64::MIN as i128, i64::MAX as i128)
+                        as i64;
                     shifts_detected.push(MemoryShiftEvent {
                         block_id: block.block_id.clone(),
                         old_base: block.current_base,
@@ -1851,7 +1929,11 @@ impl MemoryMapRegistry {
             .flatten()
             .filter(|b| b.readable || b.deducible_fallback)
             .collect();
-        live.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.block_id.cmp(&b.block_id)));
+        live.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.block_id.cmp(&b.block_id))
+        });
         let removed = original_len.saturating_sub(live.len());
         self.slots = live.into_iter().map(Some).collect();
         removed
@@ -1955,7 +2037,10 @@ impl MapRouter {
         if let Some(mapped) = self.aliases.get(&key) {
             return mapped.clone();
         }
-        if let Some(stripped) = key.strip_prefix("wizardcity_").or_else(|| key.strip_prefix("wizardcity/")) {
+        if let Some(stripped) = key
+            .strip_prefix("wizardcity_")
+            .or_else(|| key.strip_prefix("wizardcity/"))
+        {
             if let Some(mapped) = self.aliases.get(stripped) {
                 return mapped.clone();
             }
@@ -2028,11 +2113,19 @@ impl MapRouter {
                 });
             }
 
-            if dist.get(&curr).copied().map_or(false, |d| curr_cost > d + 1e-6) {
+            if dist
+                .get(&curr)
+                .copied()
+                .map_or(false, |d| curr_cost > d + 1e-6)
+            {
                 continue;
             }
 
-            for edge in self.edges.iter().filter(|e| e.from.eq_ignore_ascii_case(&curr)) {
+            for edge in self
+                .edges
+                .iter()
+                .filter(|e| e.from.eq_ignore_ascii_case(&curr))
+            {
                 let next_cost = curr_cost + edge.base_cost_ms.max(1.0);
                 let is_better = dist
                     .get(&edge.to)
@@ -2138,11 +2231,7 @@ impl DirectionField {
         }
 
         let mag = (x * x + y * y).sqrt();
-        let mut desired = if mag < 1e-9 {
-            goal_heading
-        } else {
-            y.atan2(x)
-        };
+        let mut desired = if mag < 1e-9 { goal_heading } else { y.atan2(x) };
         let dev = Self::delta(desired, goal_heading);
         let clamped = dev.abs() > options.goal_deviation_limit;
         if clamped {
@@ -2364,7 +2453,8 @@ impl EpisodeScorer {
 
         let mut total_turn = 0.0;
         for w in ep.steps.windows(2) {
-            total_turn += DirectionField::delta(w[1].resolved_heading_rad, w[0].resolved_heading_rad).abs();
+            total_turn +=
+                DirectionField::delta(w[1].resolved_heading_rad, w[0].resolved_heading_rad).abs();
         }
         let smoothness = 1.0 / (1.0 + total_turn / (ep.steps.len().max(1) as f64));
 
@@ -2473,9 +2563,8 @@ impl MovementProfileRegistry {
 
         let (base_comp, base_std, base_goal, base_stops) = summarize(baseline_episodes)?;
         let (cand_comp, cand_std, cand_goal, cand_stops) = summarize(candidate_episodes)?;
-        let qualified = cand_goal + 1e-9 >= base_goal
-            && cand_stops <= base_stops
-            && cand_comp > base_comp;
+        let qualified =
+            cand_goal + 1e-9 >= base_goal && cand_stops <= base_stops && cand_comp > base_comp;
         let reason = if cand_goal + 1e-9 < base_goal {
             "Rejected: candidate regressed goal completion rate".to_string()
         } else if cand_stops > base_stops {
@@ -2503,7 +2592,11 @@ impl MovementProfileRegistry {
     }
 
     /// Owner/coordinator adoption of a qualified profile, keeping previous version for instant rollback.
-    pub fn adopt(&mut self, candidate_version: u32, owner_approved: bool) -> Result<(), &'static str> {
+    pub fn adopt(
+        &mut self,
+        candidate_version: u32,
+        owner_approved: bool,
+    ) -> Result<(), &'static str> {
         if !owner_approved {
             return Err("Profile adoption requires explicit owner/coordinator approval");
         }
@@ -2717,7 +2810,12 @@ pub struct ShadowObserver {
 }
 
 impl ShadowObserver {
-    pub fn record(&mut self, timestamp_ms: f64, predicted_heading_rad: f64, human_heading_rad: f64) {
+    pub fn record(
+        &mut self,
+        timestamp_ms: f64,
+        predicted_heading_rad: f64,
+        human_heading_rad: f64,
+    ) {
         if !timestamp_ms.is_finite()
             || !predicted_heading_rad.is_finite()
             || !human_heading_rad.is_finite()
@@ -3217,7 +3315,9 @@ impl TriggerBus {
             }
             if !tree.is_loading {
                 let heading = tree.quest_guide_arrow_heading.filter(|v| v.is_finite());
-                let screen = tree.quest_guide_arrow_screen_rad.filter(|v| v.is_finite() && v.abs() <= std::f64::consts::PI);
+                let screen = tree
+                    .quest_guide_arrow_screen_rad
+                    .filter(|v| v.is_finite() && v.abs() <= std::f64::consts::PI);
                 let distance = tree.quest_guide_arrow_distance.filter(|v| *v <= 999_999);
                 if heading.is_some() || screen.is_some() || distance.is_some() {
                     let mut meta = BTreeMap::new();
@@ -3236,7 +3336,12 @@ impl TriggerBus {
                         kind: TriggerKind::QuestGuideArrowUpdated,
                         severity: "info".to_string(),
                         message: "Quest guide arrow updated".to_string(),
-                        recommended_action: if heading.is_some() { "FollowQuestGuideArrow" } else { "ObserveQuestGuide" }.to_string(),
+                        recommended_action: if heading.is_some() {
+                            "FollowQuestGuideArrow"
+                        } else {
+                            "ObserveQuestGuide"
+                        }
+                        .to_string(),
                         metadata: meta,
                     });
                 }
@@ -3439,7 +3544,9 @@ mod tests {
         let mut cue = CueSequenceKernel::new(100.0);
         cue.load(vec![0x26, 0x28]);
 
-        let permit = MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events).unwrap();
+        let permit =
+            MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events)
+                .unwrap();
         assert_eq!(
             cue.step(&permit, 100.0, &mut events),
             CueStepOutcome::Dispatched {
@@ -3448,7 +3555,10 @@ mod tests {
                 sequence_completed: false
             }
         );
-        assert_eq!(cue.step(&permit, 150.0, &mut events), CueStepOutcome::WaitingInterval);
+        assert_eq!(
+            cue.step(&permit, 150.0, &mut events),
+            CueStepOutcome::WaitingInterval
+        );
         assert_eq!(
             cue.step(&permit, 200.0, &mut events),
             CueStepOutcome::Dispatched {
@@ -3460,7 +3570,9 @@ mod tests {
 
         let mut lane = InterceptLaneKernel::new(LaneInterceptConfig::default());
         events.clear();
-        let permit2 = MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events).unwrap();
+        let permit2 =
+            MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events)
+                .unwrap();
         let (dir, _) = lane.step(
             &permit2,
             &[LaneEntity {
@@ -3476,7 +3588,9 @@ mod tests {
         assert_eq!(latches.held_keys(), &[0x44]);
 
         events.clear();
-        let permit3 = MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events).unwrap();
+        let permit3 =
+            MaelstromLease::acquire(&sup, true, false, None, None, &mut latches, &mut events)
+                .unwrap();
         let (dir2, _) = lane.step(
             &permit3,
             &[LaneEntity {
@@ -3585,7 +3699,9 @@ mod tests {
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
         assert_eq!(s2.phase, WrapperPhase::Selecting);
-        assert!(s2.events.contains(&InputEvent::MouseMove { x: 400, y: 480 }));
+        assert!(s2
+            .events
+            .contains(&InputEvent::MouseMove { x: 400, y: 480 }));
 
         // 3. Active kernel triggers early exit -> Exiting -> Dismissing -> Completed
         let s3 = wrapper.step_with(
@@ -3616,7 +3732,9 @@ mod tests {
             true,
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
-        assert!(s4.events.contains(&InputEvent::MouseMove { x: 320, y: 480 }));
+        assert!(s4
+            .events
+            .contains(&InputEvent::MouseMove { x: 320, y: 480 }));
 
         let _ = wrapper.step_with(
             &WrapperSignals {
@@ -3758,7 +3876,9 @@ mod tests {
             true,
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
-        assert!(r_sel.events.contains(&InputEvent::MouseMove { x: 310, y: 420 }));
+        assert!(r_sel
+            .events
+            .contains(&InputEvent::MouseMove { x: 310, y: 420 }));
 
         // 3. Play page -> clicks shared Play! at (500, 780)
         let _ = wrapper.step_cycle_with(
@@ -3808,7 +3928,9 @@ mod tests {
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
         assert_eq!(phase, WrapperCyclePhase::Play);
-        assert!(r_play.events.contains(&InputEvent::MouseMove { x: 500, y: 780 }));
+        assert!(r_play
+            .events
+            .contains(&InputEvent::MouseMove { x: 500, y: 780 }));
 
         // 4. GamePart -> completes -> Rewards -> PlayAgain (round 1 of 2)
         let _ = wrapper.step_cycle_with(
@@ -3882,7 +4004,9 @@ mod tests {
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
         // Round 1 of 2 -> clicks PlayAgain at (380, 800)
-        assert!(r_rew1.events.contains(&InputEvent::MouseMove { x: 380, y: 800 }));
+        assert!(r_rew1
+            .events
+            .contains(&InputEvent::MouseMove { x: 380, y: 800 }));
 
         // Finish round 1 dismissal -> RepeatOrReturnToIdle -> round 2
         let _ = wrapper.step_cycle_with(
@@ -3983,7 +4107,9 @@ mod tests {
             |_, _, _| ActiveKernelControl::Continue { submitted: false },
         );
         // Round 2 of 2 -> clicks Close at (500, 800)
-        assert!(r_rew2.events.contains(&InputEvent::MouseMove { x: 500, y: 800 }));
+        assert!(r_rew2
+            .events
+            .contains(&InputEvent::MouseMove { x: 500, y: 800 }));
 
         // Rewards dismissed -> RepeatOrReturnToIdle -> ReturningToIdle -> Quiet -> Completed
         let _ = wrapper.step_cycle_with(
@@ -4167,7 +4293,10 @@ mod tests {
 
         let manifest = reg.manifest();
         assert_eq!(manifest.active_blocks.len(), 1);
-        assert_eq!(manifest.deducible_only_blocks, vec!["combat_hand".to_string()]);
+        assert_eq!(
+            manifest.deducible_only_blocks,
+            vec!["combat_hand".to_string()]
+        );
     }
 
     #[test]
@@ -4254,7 +4383,8 @@ mod tests {
     fn test_episode_recorder_scorer_receipt_gate_and_ab_profile_adoption() {
         let mut reg = MovementProfileRegistry::default();
         let mut rec1 = EpisodeRecorder::start("ep-1", 1, "Ravenwood", "Fairegrounds", 100.0, 0.0);
-        let res1 = DirectionField::resolve(0.0, &[], &DirectionFieldOptions::default(), None).unwrap();
+        let res1 =
+            DirectionField::resolve(0.0, &[], &DirectionFieldOptions::default(), None).unwrap();
         rec1.record_step(50.0, 0.0, &res1, 0, 50.0, 125.0, true, true);
         let unverified = rec1.clone().finish(100.0, 1, true, false);
         assert!(EpisodeScorer::score(&unverified).is_err());
@@ -4290,14 +4420,16 @@ mod tests {
             name: "w101-unsafe-v2".into(),
             ..MovementProfile::default()
         });
-        let res = DirectionField::resolve(0.0, &[], &DirectionFieldOptions::default(), None).unwrap();
+        let res =
+            DirectionField::resolve(0.0, &[], &DirectionFieldOptions::default(), None).unwrap();
 
         let mut base = EpisodeRecorder::start("ep-base", 1, "Commons", "OldeTown", 100.0, 0.0);
         base.record_step(50.0, 0.0, &res, 0, 40.0, 110.0, true, true);
         let base_ep = base.finish(100.0, 0, true, true);
 
         // Even shorter path, but introduces a recovery stop -> must be rejected by safety floor
-        let mut unsafe_cand = EpisodeRecorder::start("ep-unsafe", 2, "Commons", "OldeTown", 100.0, 0.0);
+        let mut unsafe_cand =
+            EpisodeRecorder::start("ep-unsafe", 2, "Commons", "OldeTown", 100.0, 0.0);
         unsafe_cand.record_step(50.0, 0.0, &res, 0, 40.0, 100.0, true, true);
         let cand_ep = unsafe_cand.finish(80.0, 1, true, true);
 
@@ -4426,7 +4558,11 @@ mod tests {
             ..Default::default()
         };
         observations.evaluate(50.0, "Harbor", false, true, true, None, Some(&hud), None);
-        let arrow = observations.recent().into_iter().find(|e| e.kind == TriggerKind::QuestGuideArrowUpdated).unwrap();
+        let arrow = observations
+            .recent()
+            .into_iter()
+            .find(|e| e.kind == TriggerKind::QuestGuideArrowUpdated)
+            .unwrap();
         assert_eq!(arrow.metadata["display_distance"], "208");
         assert_eq!(arrow.metadata["screen_rad"], "1.4200");
         assert!(!arrow.metadata.contains_key("heading_rad"));
@@ -4434,11 +4570,23 @@ mod tests {
 
         // 7. Front-end allowed by default vs per-game gated back-end interaction layer
         let generic = BackendInteractionPolicy::default();
-        assert!(InteractionLayer::authorize(InteractionChannel::FrontendUi, &generic, false).allowed);
-        assert!(!InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &generic, true).allowed);
+        assert!(
+            InteractionLayer::authorize(InteractionChannel::FrontendUi, &generic, false).allowed
+        );
+        assert!(
+            !InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &generic, true)
+                .allowed
+        );
         let w101 = BackendInteractionPolicy::w101_exception_default();
-        assert!(InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &w101, true).allowed);
-        assert!(!InteractionLayer::authorize(InteractionChannel::BackendHook, &w101, false).allowed);
-        assert!(!InteractionLayer::authorize(InteractionChannel::PacketOrBinaryInjection, &w101, true).allowed);
+        assert!(
+            InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &w101, true).allowed
+        );
+        assert!(
+            !InteractionLayer::authorize(InteractionChannel::BackendHook, &w101, false).allowed
+        );
+        assert!(
+            !InteractionLayer::authorize(InteractionChannel::PacketOrBinaryInjection, &w101, true)
+                .allowed
+        );
     }
 }

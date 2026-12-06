@@ -145,7 +145,10 @@ mod tests {
 
         let moved_est = estimate_luma_flow(&prev, &next, w, h, 0.25).expect("shifted flow");
         assert!(moved_est.tracked_count > 0);
-        assert!(!moved_est.stagnant, "2px shifted frame must not be stagnant");
+        assert!(
+            !moved_est.stagnant,
+            "2px shifted frame must not be stagnant"
+        );
         assert!(
             moved_est.mean_dx > 1.0,
             "expected positive dx shift, got {}",

@@ -105,11 +105,7 @@ pub fn compute_autoscale_plan(profile: &HardwareProfile) -> AutoScalePlan {
     };
 
     // Reserve at least 60% of dedicated VRAM for the game itself.
-    let vram_budget_mib = if vram >= 6_144 {
-        (vram * 40) / 100
-    } else {
-        0
-    };
+    let vram_budget_mib = if vram >= 6_144 { (vram * 40) / 100 } else { 0 };
     // Cap worker threads to <= 25% of logical cores (min 1, max 4) so game FPS never starves.
     let max_worker_threads = (cores / 4).clamp(1, 4);
 

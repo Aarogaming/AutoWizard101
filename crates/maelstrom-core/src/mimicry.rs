@@ -76,7 +76,12 @@ impl GenericDemonstrationTrace {
         }
     }
 
-    pub fn record(&mut self, timestamp_ms: f64, event: InputEvent, observation: ObservationSnapshot) {
+    pub fn record(
+        &mut self,
+        timestamp_ms: f64,
+        event: InputEvent,
+        observation: ObservationSnapshot,
+    ) {
         self.samples.push(GenericDemoSample {
             timestamp_ms,
             event,
@@ -208,7 +213,9 @@ pub struct DiscoveredBindingCandidate {
 pub struct BindingDiscoveryEngine;
 
 impl BindingDiscoveryEngine {
-    pub fn discover_candidates(trace: &GenericDemonstrationTrace) -> Vec<DiscoveredBindingCandidate> {
+    pub fn discover_candidates(
+        trace: &GenericDemonstrationTrace,
+    ) -> Vec<DiscoveredBindingCandidate> {
         let mut discovered = Vec::new();
         let mut active_key: Option<(u32, usize)> = None;
 
@@ -475,7 +482,11 @@ mod tests {
 
         // Remapped: Up Arrow (0x26) to walk, Right Mouse (button 2) to interact.
         trace.record(50.0, InputEvent::KeyDown { key_code: 0x26 }, obs_start);
-        trace.record(550.0, InputEvent::KeyUp { key_code: 0x26 }, obs_arrived.clone());
+        trace.record(
+            550.0,
+            InputEvent::KeyUp { key_code: 0x26 },
+            obs_arrived.clone(),
+        );
         trace.record(
             650.0,
             InputEvent::MouseClick {

@@ -696,9 +696,7 @@ impl SpellbookFolio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        AutomationSchool, CardEnchantment, CardPayload, ExecutionMode, MacroCard, Uuid,
-    };
+    use crate::{AutomationSchool, CardEnchantment, CardPayload, ExecutionMode, MacroCard, Uuid};
 
     #[test]
     fn test_card_school_colors_and_mapping() {

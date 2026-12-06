@@ -45,7 +45,11 @@ impl AobSignatureCandidate {
         self.fresh_launch_matches >= 2
     }
 
-    pub fn active_source(&self, policy: &MemoryTelemetryPolicy, sig_hit: bool) -> TelemetrySourceActive {
+    pub fn active_source(
+        &self,
+        policy: &MemoryTelemetryPolicy,
+        sig_hit: bool,
+    ) -> TelemetrySourceActive {
         if policy.is_permitted() && self.is_verified() && sig_hit {
             TelemetrySourceActive::MemoryOracle
         } else {
@@ -82,11 +86,20 @@ mod tests {
         };
         // 1 launch is not enough -> VisionFallback
         cand.record_launch_match(true);
-        assert_eq!(cand.active_source(&ok_policy, true), TelemetrySourceActive::VisionFallback);
+        assert_eq!(
+            cand.active_source(&ok_policy, true),
+            TelemetrySourceActive::VisionFallback
+        );
         // 2nd fresh launch verifies -> MemoryOracle
         cand.record_launch_match(true);
-        assert_eq!(cand.active_source(&ok_policy, true), TelemetrySourceActive::MemoryOracle);
+        assert_eq!(
+            cand.active_source(&ok_policy, true),
+            TelemetrySourceActive::MemoryOracle
+        );
         // Patch/sig miss falls back gracefully to VisionFallback
-        assert_eq!(cand.active_source(&ok_policy, false), TelemetrySourceActive::VisionFallback);
+        assert_eq!(
+            cand.active_source(&ok_policy, false),
+            TelemetrySourceActive::VisionFallback
+        );
     }
 }

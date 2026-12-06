@@ -26,10 +26,10 @@ use std::collections::BTreeMap;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
-use maelstrom_core::plc_watchdog_supervisor::{dry_run_rungs_against_tags, PlcScanDryRunReport};
 use maelstrom_core::folio::{
     CompareOp, LadderCoil, LadderContact, LadderRung, RungEvaluationResult, SpellbookCard,
 };
+use maelstrom_core::plc_watchdog_supervisor::{dry_run_rungs_against_tags, PlcScanDryRunReport};
 
 /// Blueprint theme color palette.
 pub const BLUEPRINT_BG: Color32 = Color32::from_rgb(0x10, 0x1E, 0x2E);

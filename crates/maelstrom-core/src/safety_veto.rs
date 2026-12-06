@@ -209,9 +209,15 @@ mod tests {
 
     #[test]
     fn test_case_insensitive_keyword_detection() {
-        assert!(SafetyVetoFilter::is_crown_purchase_prompt("SPEED UP CRAFTING"));
-        assert!(SafetyVetoFilter::is_crown_purchase_prompt("Unlock Housing Slots"));
-        assert!(SafetyVetoFilter::is_crown_purchase_prompt("Buy with 500 CROWNS"));
+        assert!(SafetyVetoFilter::is_crown_purchase_prompt(
+            "SPEED UP CRAFTING"
+        ));
+        assert!(SafetyVetoFilter::is_crown_purchase_prompt(
+            "Unlock Housing Slots"
+        ));
+        assert!(SafetyVetoFilter::is_crown_purchase_prompt(
+            "Buy with 500 CROWNS"
+        ));
     }
 
     #[test]

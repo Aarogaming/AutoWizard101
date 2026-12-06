@@ -42,7 +42,10 @@ impl fmt::Display for RoutineError {
             Self::MissingNode(msg) => write!(f, "Missing routine node: {msg}"),
             Self::UnreachableNode(msg) => write!(f, "Unreachable routine node: {msg}"),
             Self::ExceedsSizeLimit(size) => {
-                write!(f, "Routine JSON length ({size} bytes) exceeds limit (65536 bytes)")
+                write!(
+                    f,
+                    "Routine JSON length ({size} bytes) exceeds limit (65536 bytes)"
+                )
             }
         }
     }
@@ -135,7 +138,10 @@ impl RoutineGraph {
             )));
         }
 
-        if !is_valid_name(&self.id) || !is_valid_name(&self.game_id) || !is_valid_name(&self.start_node) {
+        if !is_valid_name(&self.id)
+            || !is_valid_name(&self.game_id)
+            || !is_valid_name(&self.start_node)
+        {
             return Err(RoutineError::InvalidData(
                 "Invalid routine id, game_id, or start_node format".into(),
             ));
@@ -189,10 +195,16 @@ impl RoutineGraph {
 
         for node in &self.nodes {
             if !is_valid_name(&node.id) {
-                return Err(RoutineError::InvalidData(format!("Invalid node id: {}", node.id)));
+                return Err(RoutineError::InvalidData(format!(
+                    "Invalid node id: {}",
+                    node.id
+                )));
             }
             if node_map.insert(node.id.clone(), node).is_some() {
-                return Err(RoutineError::InvalidData(format!("Duplicate node id: {}", node.id)));
+                return Err(RoutineError::InvalidData(format!(
+                    "Duplicate node id: {}",
+                    node.id
+                )));
             }
             if node.edges.len() > 32 {
                 return Err(RoutineError::InvalidData(format!(
@@ -224,14 +236,23 @@ impl RoutineGraph {
             let mut trigger_scenes = Vec::new();
             for edge in &node.edges {
                 if !is_valid_name(&edge.id) {
-                    return Err(RoutineError::InvalidData(format!("Invalid edge id: {}", edge.id)));
+                    return Err(RoutineError::InvalidData(format!(
+                        "Invalid edge id: {}",
+                        edge.id
+                    )));
                 }
                 if edge_ids.contains(&edge.id) {
-                    return Err(RoutineError::InvalidData(format!("Duplicate edge id: {}", edge.id)));
+                    return Err(RoutineError::InvalidData(format!(
+                        "Duplicate edge id: {}",
+                        edge.id
+                    )));
                 }
                 edge_ids.push(edge.id.clone());
 
-                if !is_valid_name(&edge.scene) || !is_valid_name(&edge.action_id) || !is_valid_name(&edge.next_node) {
+                if !is_valid_name(&edge.scene)
+                    || !is_valid_name(&edge.action_id)
+                    || !is_valid_name(&edge.next_node)
+                {
                     return Err(RoutineError::InvalidData(format!(
                         "Invalid naming in edge {}: scene='{}', action='{}', next='{}'",
                         edge.id, edge.scene, edge.action_id, edge.next_node
@@ -495,9 +516,7 @@ impl RoutineRunner {
             }
         }
 
-        let run_id = replay_run_id.unwrap_or_else(|| {
-            uuid::Uuid::new_v4().simple().to_string()
-        });
+        let run_id = replay_run_id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
 
         if run_id.trim().is_empty() || run_id.len() > 128 {
             return Err(RoutineError::InvalidData("Invalid run_id length".into()));
@@ -598,7 +617,10 @@ impl RoutineRunner {
         }
 
         // Monotonic time verification
-        if !frame.time_ms.is_finite() || frame.time_ms < 0.0 || (self.last_time_ms >= 0.0 && frame.time_ms <= self.last_time_ms) {
+        if !frame.time_ms.is_finite()
+            || frame.time_ms < 0.0
+            || (self.last_time_ms >= 0.0 && frame.time_ms <= self.last_time_ms)
+        {
             return self.wait("invalid-or-repeated-time");
         }
         self.last_time_ms = frame.time_ms;
@@ -634,7 +656,9 @@ impl RoutineRunner {
             if self.receipt_time_ms < 0.0 {
                 return self.wait("dispatch-receipt-required");
             }
-            if frame.time_ms <= self.receipt_time_ms || !pending.expected_scenes.contains(&frame.scene) {
+            if frame.time_ms <= self.receipt_time_ms
+                || !pending.expected_scenes.contains(&frame.scene)
+            {
                 return self.wait("observed-outcome-required");
             }
 
@@ -850,8 +874,9 @@ mod tests {
         let binding = RoutineBinding::new("target1", "geom1", "ctx1");
         let trusted = vec!["press-x", "click-next"];
 
-        let mut runner = RoutineRunner::new(graph, binding.clone(), &trusted, Some("test-run-1".into()))
-            .expect("Runner setup failed");
+        let mut runner =
+            RoutineRunner::new(graph, binding.clone(), &trusted, Some("test-run-1".into()))
+                .expect("Runner setup failed");
 
         assert_eq!(runner.current_node(), "start");
         assert!(!runner.is_completed());
@@ -894,7 +919,13 @@ mod tests {
         assert_eq!(dec_waiting.reason, "dispatch-receipt-required");
 
         // 3. Record release receipt
-        runner.record_receipt(&RoutineReceipt::new(proposal1.clone(), "press-x", 160.0, true, true));
+        runner.record_receipt(&RoutineReceipt::new(
+            proposal1.clone(),
+            "press-x",
+            160.0,
+            true,
+            true,
+        ));
 
         // 4. Observe expected outcome "dialogue" at t=200ms -> advances to "in-dialogue" and proposes "click-next"
         let obs2 = RoutineObservation {
@@ -917,7 +948,13 @@ mod tests {
         let proposal2 = dec2.proposal_id.unwrap();
 
         // 5. Record receipt for second action
-        runner.record_receipt(&RoutineReceipt::new(proposal2.clone(), "click-next", 250.0, true, true));
+        runner.record_receipt(&RoutineReceipt::new(
+            proposal2.clone(),
+            "click-next",
+            250.0,
+            true,
+            true,
+        ));
 
         // 6. Edge 2 requires outcome binding: observing "finished" without outcome_for_proposal_id waits
         let obs3_unbound = RoutineObservation {

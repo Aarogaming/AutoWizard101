@@ -19,7 +19,12 @@ use crate::viewport_grid::{GridPane3x3, NormalizedPoint, NormalizedRect};
 /// Errors encountered during normalized interaction scaling or trajectory synthesis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InteractionError {
-    PointOutOfBounds { x: f64, y: f64, max_w: f64, max_h: f64 },
+    PointOutOfBounds {
+        x: f64,
+        y: f64,
+        max_w: f64,
+        max_h: f64,
+    },
     ZeroDimensionViewport,
     DeadzoneViolation,
     KinematicsFailure(String),
@@ -37,7 +42,10 @@ impl fmt::Display for InteractionError {
             }
             Self::ZeroDimensionViewport => write!(f, "Interaction viewport has zero dimension"),
             Self::DeadzoneViolation => {
-                write!(f, "Point falls within excluded safety deadzone or pillarbox")
+                write!(
+                    f,
+                    "Point falls within excluded safety deadzone or pillarbox"
+                )
             }
             Self::KinematicsFailure(msg) => write!(f, "Kinematics generation failure: {}", msg),
         }
@@ -167,7 +175,11 @@ impl NormalizedInteractionScaler {
     }
 
     /// Converts a sub-pane local normalized coordinate `[0.0, 1.0]` into a global normalized point.
-    pub fn pane_local_to_global(&self, pane: GridPane3x3, local_pt: NormalizedPoint) -> NormalizedPoint {
+    pub fn pane_local_to_global(
+        &self,
+        pane: GridPane3x3,
+        local_pt: NormalizedPoint,
+    ) -> NormalizedPoint {
         let bounds = pane.normalized_bounds();
         let u = bounds.u_min + (local_pt.u * bounds.width());
         let v = bounds.v_min + (local_pt.v * bounds.height());
@@ -206,8 +218,10 @@ impl NormalizedInteractionScaler {
         margin_ratio: f64,
         rng: &mut FastPrng,
     ) -> Point2D {
-        let top_left = self.normalized_to_physical(NormalizedPoint::new_clamped(rect.u_min, rect.v_min));
-        let bottom_right = self.normalized_to_physical(NormalizedPoint::new_clamped(rect.u_max, rect.v_max));
+        let top_left =
+            self.normalized_to_physical(NormalizedPoint::new_clamped(rect.u_min, rect.v_min));
+        let bottom_right =
+            self.normalized_to_physical(NormalizedPoint::new_clamped(rect.u_max, rect.v_max));
         let w = (bottom_right.x - top_left.x).abs().max(1.0);
         let h = (bottom_right.y - top_left.y).abs().max(1.0);
         let min_x = top_left.x.min(bottom_right.x);
@@ -297,9 +311,8 @@ impl NormalizedInteractionScaler {
         let dist = p_start.distance(&p_end);
         let duration = FittsLawModel::new(220.0, 140.0).calculate_duration_ms(dist, 50.0);
         let config = BezierConfig::default();
-        let mut plan = BezierTrajectoryGenerator::generate_trajectory(
-            p_start, p_end, duration, &config, rng,
-        );
+        let mut plan =
+            BezierTrajectoryGenerator::generate_trajectory(p_start, p_end, duration, &config, rng);
         plan.dwell_ms = rng.next_range_f64(70.0, 150.0);
         Ok(plan)
     }
@@ -392,10 +405,8 @@ mod tests {
 
         // Center pane: [1/3, 2/3] in u and v -> [300, 600]
         // Local center (0.5, 0.5) inside Center pane -> physical (450, 450)
-        let phys = scaler.pane_local_to_physical(
-            GridPane3x3::Center,
-            NormalizedPoint::new_clamped(0.5, 0.5),
-        );
+        let phys = scaler
+            .pane_local_to_physical(GridPane3x3::Center, NormalizedPoint::new_clamped(0.5, 0.5));
         assert_eq!(phys.x, 450.0);
         assert_eq!(phys.y, 450.0);
 
@@ -461,8 +472,18 @@ mod tests {
 
         let plan = scaler.plan_drag(start, end, &mut rng).unwrap();
         assert!(!plan.is_empty());
-        assert!(plan.start_point().unwrap().distance(&Point2D::new(960.0, 918.0)) < 1e-4);
-        assert!(plan.end_point().unwrap().distance(&Point2D::new(960.0, 432.0)) < 1e-4);
+        assert!(
+            plan.start_point()
+                .unwrap()
+                .distance(&Point2D::new(960.0, 918.0))
+                < 1e-4
+        );
+        assert!(
+            plan.end_point()
+                .unwrap()
+                .distance(&Point2D::new(960.0, 432.0))
+                < 1e-4
+        );
         assert!(plan.dwell_ms >= 70.0 && plan.dwell_ms <= 150.0);
     }
 

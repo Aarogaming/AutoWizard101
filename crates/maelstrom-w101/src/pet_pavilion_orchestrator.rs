@@ -195,7 +195,6 @@ impl PetAndChestCatalogPack {
 }
 
 impl PetSnack {
-
     pub fn with_boost(mut self, stat: PetStatType, amount: u32) -> Self {
         self.stat_boosts.push((stat, amount));
         self

@@ -37,25 +37,22 @@ pub fn stage_per_user_install(
     }
     fs::create_dir_all(target_dir)
         .map_err(|e| format!("create install dir {}: {e}", target_dir.display()))?;
-    fs::create_dir_all(target_dir.join("data"))
-        .map_err(|e| format!("create data dir: {e}"))?;
-    fs::create_dir_all(target_dir.join("games"))
-        .map_err(|e| format!("create games dir: {e}"))?;
+    fs::create_dir_all(target_dir.join("data")).map_err(|e| format!("create data dir: {e}"))?;
+    fs::create_dir_all(target_dir.join("games")).map_err(|e| format!("create games dir: {e}"))?;
 
     let mut entries = Vec::with_capacity(source_files.len());
     for (src_path, rel) in source_files {
         if rel.trim().is_empty() || rel.contains("..") || Path::new(rel).is_absolute() {
             return Err(format!("invalid relative install path '{rel}'"));
         }
-        let bytes = fs::read(src_path)
-            .map_err(|e| format!("read source {}: {e}", src_path.display()))?;
+        let bytes =
+            fs::read(src_path).map_err(|e| format!("read source {}: {e}", src_path.display()))?;
         let dst_path = target_dir.join(rel);
         if let Some(parent) = dst_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("create parent {}: {e}", parent.display()))?;
         }
-        fs::write(&dst_path, &bytes)
-            .map_err(|e| format!("write {}: {e}", dst_path.display()))?;
+        fs::write(&dst_path, &bytes).map_err(|e| format!("write {}: {e}", dst_path.display()))?;
         entries.push(InstallFileEntry {
             relative_path: rel.replace('\\', "/"),
             sha256_hex: sha256_hex(&bytes),

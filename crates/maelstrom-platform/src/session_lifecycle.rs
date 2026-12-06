@@ -60,7 +60,8 @@ impl Default for ResourceGovernor {
 
 impl ResourceGovernor {
     pub fn evaluate(&self, gpu_util_pct: f64, free_vram_mb: u64) -> QosDecision {
-        if gpu_util_pct >= self.gpu_offload_threshold_pct || free_vram_mb < self.min_vram_headroom_mb
+        if gpu_util_pct >= self.gpu_offload_threshold_pct
+            || free_vram_mb < self.min_vram_headroom_mb
         {
             QosDecision::OffloadVlmToLan
         } else if gpu_util_pct >= (self.gpu_offload_threshold_pct - 10.0) {

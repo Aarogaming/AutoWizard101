@@ -56,11 +56,7 @@ impl LoanedFramePool {
 
     /// Pre-allocates `max_slots` reusable frame buffers with an explicit [`BackpressurePolicy`].
     #[must_use]
-    pub fn with_policy(
-        max_slots: usize,
-        slot_capacity: usize,
-        policy: BackpressurePolicy,
-    ) -> Self {
+    pub fn with_policy(max_slots: usize, slot_capacity: usize, policy: BackpressurePolicy) -> Self {
         let slots = max_slots.clamp(2, 32);
         let cap = slot_capacity.max(64);
         let mut free_slots = Vec::with_capacity(slots);
@@ -170,12 +166,16 @@ mod tests {
         let mut pool = LoanedFramePool::new(2, 1024);
         assert_eq!(pool.allocation_count(), 2);
 
-        let f1 = pool.try_publish_frame(16, 16, &[0xAB; 256]).expect("slot 1");
+        let f1 = pool
+            .try_publish_frame(16, 16, &[0xAB; 256])
+            .expect("slot 1");
         let reader_a = Arc::clone(&f1);
         let reader_b = Arc::clone(&f1);
         assert_eq!(reader_a.bytes.as_ptr(), reader_b.bytes.as_ptr());
 
-        let f2 = pool.try_publish_frame(16, 16, &[0xCD; 256]).expect("slot 2");
+        let f2 = pool
+            .try_publish_frame(16, 16, &[0xCD; 256])
+            .expect("slot 2");
 
         // Regression for AUDIT.md probe: 100 publishes with stalled readers must NOT allocate
         // 100 new buffers under default DropNewest backpressure.
@@ -193,7 +193,9 @@ mod tests {
         assert!(pool.try_recycle(f2));
 
         // Recycling restores zero-alloc publishing.
-        let f3 = pool.try_publish_frame(16, 16, &[0x11; 256]).expect("reused slot");
+        let f3 = pool
+            .try_publish_frame(16, 16, &[0x11; 256])
+            .expect("reused slot");
         assert_eq!(f3.frame_seq, 3);
         assert_eq!(pool.allocation_count(), 2);
     }

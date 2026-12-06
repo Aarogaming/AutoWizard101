@@ -146,7 +146,11 @@ pub enum DriveObjective {
 }
 
 /// Non-linear drive utility arbitration (`Survival` exponential, `Maintenance` sigmoid, `Reward` linear).
-pub fn arbitrate_drive(health_ratio: f64, stamina_or_mana: f64, loot_opportunity: f64) -> DriveObjective {
+pub fn arbitrate_drive(
+    health_ratio: f64,
+    stamina_or_mana: f64,
+    loot_opportunity: f64,
+) -> DriveObjective {
     let deficit = (1.0 - health_ratio.clamp(0.0, 1.0)).max(0.0);
     let survival_u = deficit * deficit * 4.0;
     let maint_u = (1.0 - stamina_or_mana.clamp(0.0, 1.0)) * 1.1;
@@ -169,7 +173,10 @@ mod tests {
     fn belief_state_grows_on_dead_reckoning_and_collapses_on_observation() {
         let mut belief = BeliefState::default();
         belief.predict_step(1.0, 0.8);
-        assert_eq!(belief.uncertainty_action(), UncertaintyAction::ProbeEpistemic);
+        assert_eq!(
+            belief.uncertainty_action(),
+            UncertaintyAction::ProbeEpistemic
+        );
         belief.predict_step(0.0, 0.9);
         assert_eq!(belief.uncertainty_action(), UncertaintyAction::EscalateVlm);
         belief.assimilate_observation(1.1, 0.05);
@@ -179,7 +186,10 @@ mod tests {
     #[test]
     fn non_linear_drive_arbitration_prioritizes_survival_near_low_hp() {
         assert_eq!(arbitrate_drive(0.20, 0.80, 0.95), DriveObjective::Survival);
-        assert_eq!(arbitrate_drive(0.90, 0.15, 0.40), DriveObjective::Maintenance);
+        assert_eq!(
+            arbitrate_drive(0.90, 0.15, 0.40),
+            DriveObjective::Maintenance
+        );
         assert_eq!(arbitrate_drive(0.90, 0.85, 0.70), DriveObjective::Reward);
         assert!(soft_sensor_in_combat(0.8, 0.7, 0.2) > 0.6);
     }

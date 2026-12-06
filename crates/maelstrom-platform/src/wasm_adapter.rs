@@ -36,8 +36,8 @@ impl WasmAdapterHost {
     /// Loads and executes a sandboxed WASM/WAT adapter module's `evaluate_tick(i32) -> i32`
     /// under strict fuel and linear-memory limits. Traps cleanly on infinite loops or OOM.
     pub fn run_evaluate_tick(&self, wasm_or_wat: &[u8], arg: i32) -> Result<i32, String> {
-        let module = Module::new(&self.engine, wasm_or_wat)
-            .map_err(|e| format!("wasmtime module: {e}"))?;
+        let module =
+            Module::new(&self.engine, wasm_or_wat).map_err(|e| format!("wasmtime module: {e}"))?;
         self.run_loaded_module(&module, arg)
     }
 
@@ -76,8 +76,8 @@ impl WasmAdapterHost {
                 request.len()
             ));
         }
-        let module = Module::new(&self.engine, wasm_or_wat)
-            .map_err(|e| format!("wasmtime module: {e}"))?;
+        let module =
+            Module::new(&self.engine, wasm_or_wat).map_err(|e| format!("wasmtime module: {e}"))?;
         let limits: StoreLimits = StoreLimitsBuilder::new()
             .memory_size(self.max_memory_bytes)
             .instances(1)
@@ -101,13 +101,15 @@ impl WasmAdapterHost {
             .get_typed_func::<(i32, i32), i64>(&mut store, "invoke")
             .map_err(|e| format!("wasmtime export 'invoke': {e}"))?;
 
-        let req_len_i32 = i32::try_from(request.len())
-            .map_err(|_| "wasm request length overflow".to_string())?;
+        let req_len_i32 =
+            i32::try_from(request.len()).map_err(|_| "wasm request length overflow".to_string())?;
         let req_ptr = alloc_fn
             .call(&mut store, req_len_i32)
             .map_err(|e| format!("wasmtime alloc trap: {e}"))?;
         if req_ptr <= 0 {
-            return Err(format!("wasmtime alloc returned non-positive ptr {req_ptr}"));
+            return Err(format!(
+                "wasmtime alloc returned non-positive ptr {req_ptr}"
+            ));
         }
         memory
             .write(&mut store, req_ptr as usize, request)

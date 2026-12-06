@@ -256,7 +256,9 @@ mod tests {
         let sup = DispatchSupervisor::new(crate::dispatch_supervisor::OperatingMode::Normal);
         let mut veto = SafetyVetoFilter::default();
 
-        let res = reg.step_highest_priority(&(), None, &sup, &mut veto).unwrap();
+        let res = reg
+            .step_highest_priority(&(), None, &sup, &mut veto)
+            .unwrap();
         assert_eq!(res.telemetry.subsystem_name, "combat");
 
         let vetoed = reg

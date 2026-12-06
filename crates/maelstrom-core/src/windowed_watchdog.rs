@@ -8,9 +8,15 @@ use serde::{Deserialize, Serialize};
 pub enum WatchdogVerdict {
     Ok,
     /// Card completed suspiciously fast (< `min_duration_ms`): likely dropped click or skipped screen.
-    TooFast { elapsed_ms: u64, min_ms: u64 },
+    TooFast {
+        elapsed_ms: u64,
+        min_ms: u64,
+    },
     /// Card exceeded `max_duration_ms` (proper time, excluding loading pauses).
-    TimedOut { elapsed_ms: u64, max_ms: u64 },
+    TimedOut {
+        elapsed_ms: u64,
+        max_ms: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +103,8 @@ impl CircuitBreaker {
 
     pub fn record_failure(&mut self, now_ms: u64) {
         self.consecutive_failures += 1;
-        if self.state == BreakerState::HalfOpen || self.consecutive_failures >= self.failure_threshold
+        if self.state == BreakerState::HalfOpen
+            || self.consecutive_failures >= self.failure_threshold
         {
             self.state = BreakerState::Open;
             self.opened_at_ms = now_ms;
@@ -112,9 +119,15 @@ mod tests {
     #[test]
     fn windowed_watchdog_catches_too_fast_and_timeout() {
         let wd = WindowedWatchdog::new(50, 2000);
-        assert!(matches!(wd.evaluate_completion(2), WatchdogVerdict::TooFast { .. }));
+        assert!(matches!(
+            wd.evaluate_completion(2),
+            WatchdogVerdict::TooFast { .. }
+        ));
         assert_eq!(wd.evaluate_completion(250), WatchdogVerdict::Ok);
-        assert!(matches!(wd.evaluate_completion(2500), WatchdogVerdict::TimedOut { .. }));
+        assert!(matches!(
+            wd.evaluate_completion(2500),
+            WatchdogVerdict::TimedOut { .. }
+        ));
     }
 
     #[test]

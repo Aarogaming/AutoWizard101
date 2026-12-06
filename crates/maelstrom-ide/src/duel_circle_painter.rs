@@ -18,15 +18,13 @@
 //!    - Parchment Pass Turn button.
 //!    - Crimson Flee Combat button with safety latch.
 
-use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui,
-};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
-use maelstrom_core::folio::{CardSchool, SpellbookCard};
 use crate::combat_queue_sequencer::{
     CombatActionReceipt, CombatExecutionAction, CombatQueueSequencer,
 };
+use maelstrom_core::folio::{CardSchool, SpellbookCard};
 
 /// Canonical color constants for the Duel Circle theme.
 pub const ARENA_BG: Color32 = Color32::from_rgb(0x15, 0x10, 0x24);
@@ -121,9 +119,15 @@ impl Default for DuelCircleArenaState {
             DuelCircleCombatant::new("Lost Soul", CardSchool::Death, 65, 65, 1, 0, false),
         ];
 
-        let allies = vec![
-            DuelCircleCombatant::new("Aaroneous", CardSchool::Fire, 520, 520, 2, 1, true),
-        ];
+        let allies = vec![DuelCircleCombatant::new(
+            "Aaroneous",
+            CardSchool::Fire,
+            520,
+            520,
+            2,
+            1,
+            true,
+        )];
 
         let hand_cards = vec![
             SpellbookCard::new("c1", "Meteor Strike", 4, 85, CardSchool::Fire),
@@ -165,32 +169,49 @@ pub struct DuelCirclePainter;
 
 impl DuelCirclePainter {
     /// Paints the entire Duel Circle combat arena into the specified bounding box.
-    pub fn paint(
-        ui: &mut Ui,
-        state: &mut DuelCircleArenaState,
-        rect: Rect,
-    ) -> DuelCircleResponse {
+    pub fn paint(ui: &mut Ui, state: &mut DuelCircleArenaState, rect: Rect) -> DuelCircleResponse {
         let mut response = DuelCircleResponse::default();
         let painter = ui.painter_at(rect);
 
         // 1. Arena Background
         painter.rect_filled(rect, Rounding::same(8.0), ARENA_BG);
-        painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.5_f32, GOLD_FILIGREE));
+        painter.rect_stroke(
+            rect,
+            Rounding::same(8.0),
+            Stroke::new(1.5_f32, GOLD_FILIGREE),
+        );
 
         let center = rect.center();
         let arena_radius = (rect.width().min(rect.height()) * 0.42).max(80.0);
 
         // 2. Concentric Sigil Arena Rings & Radial Rays
         painter.circle_stroke(center, arena_radius, Stroke::new(2.5_f32, SIGIL_RING_OUTER));
-        painter.circle_stroke(center, arena_radius * 0.72, Stroke::new(1.5_f32, SIGIL_RING_INNER));
-        painter.circle_stroke(center, arena_radius * 0.35, Stroke::new(1.5_f32, GOLD_FILIGREE));
+        painter.circle_stroke(
+            center,
+            arena_radius * 0.72,
+            Stroke::new(1.5_f32, SIGIL_RING_INNER),
+        );
+        painter.circle_stroke(
+            center,
+            arena_radius * 0.35,
+            Stroke::new(1.5_f32, GOLD_FILIGREE),
+        );
 
         // 8 Radial runic rays extending toward pedestals
         for i in 0..8 {
             let angle = (i as f32) * std::f32::consts::PI * 0.25;
-            let p1 = pos2(center.x + angle.cos() * (arena_radius * 0.35), center.y + angle.sin() * (arena_radius * 0.35));
-            let p2 = pos2(center.x + angle.cos() * (arena_radius * 0.95), center.y + angle.sin() * (arena_radius * 0.95));
-            painter.line_segment([p1, p2], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(212, 175, 55, 60)));
+            let p1 = pos2(
+                center.x + angle.cos() * (arena_radius * 0.35),
+                center.y + angle.sin() * (arena_radius * 0.35),
+            );
+            let p2 = pos2(
+                center.x + angle.cos() * (arena_radius * 0.95),
+                center.y + angle.sin() * (arena_radius * 0.95),
+            );
+            painter.line_segment(
+                [p1, p2],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(212, 175, 55, 60)),
+            );
         }
 
         // Center Spiral Seal
@@ -205,7 +226,8 @@ impl DuelCirclePainter {
 
         // 3. Center Planning Countdown Timer Ring
         let timer_radius = arena_radius * 0.22;
-        let timer_ratio = (state.timer_remaining_sec / state.timer_max_sec.max(1.0)).clamp(0.0, 1.0);
+        let timer_ratio =
+            (state.timer_remaining_sec / state.timer_max_sec.max(1.0)).clamp(0.0, 1.0);
         let timer_color = if timer_ratio > 0.5 {
             HEALTH_GREEN
         } else if timer_ratio > 0.25 {
@@ -264,10 +286,8 @@ impl DuelCirclePainter {
         }
 
         // 6. Action Bar Buttons (Pass & Flee)
-        let pass_rect = Rect::from_min_size(
-            pos2(rect.min.x + 16.0, rect.max.y - 60.0),
-            vec2(74.0, 32.0),
-        );
+        let pass_rect =
+            Rect::from_min_size(pos2(rect.min.x + 16.0, rect.max.y - 60.0), vec2(74.0, 32.0));
         let pass_resp = ui.allocate_rect(pass_rect, Sense::click());
         let pass_bg = if pass_resp.hovered() {
             Color32::from_rgb(0xD4, 0xAF, 0x37)
@@ -275,7 +295,11 @@ impl DuelCirclePainter {
             Color32::from_rgb(0xA6, 0x88, 0x2A)
         };
         painter.rect_filled(pass_rect, Rounding::same(6.0), pass_bg);
-        painter.rect_stroke(pass_rect, Rounding::same(6.0), Stroke::new(1.5_f32, GOLD_BRIGHT));
+        painter.rect_stroke(
+            pass_rect,
+            Rounding::same(6.0),
+            Stroke::new(1.5_f32, GOLD_BRIGHT),
+        );
         painter.text(
             pass_rect.center(),
             Align2::CENTER_CENTER,
@@ -288,10 +312,8 @@ impl DuelCirclePainter {
             CombatQueueSequencer::queue_pass(state, "Manual Tactical Pass");
         }
 
-        let flee_rect = Rect::from_min_size(
-            pos2(rect.max.x - 90.0, rect.max.y - 60.0),
-            vec2(74.0, 32.0),
-        );
+        let flee_rect =
+            Rect::from_min_size(pos2(rect.max.x - 90.0, rect.max.y - 60.0), vec2(74.0, 32.0));
         let flee_resp = ui.allocate_rect(flee_rect, Sense::click());
         let flee_bg = if flee_resp.hovered() {
             Color32::from_rgb(0xC0, 0x39, 0x2B)
@@ -299,7 +321,11 @@ impl DuelCirclePainter {
             Color32::from_rgb(0x92, 0x2B, 0x21)
         };
         painter.rect_filled(flee_rect, Rounding::same(6.0), flee_bg);
-        painter.rect_stroke(flee_rect, Rounding::same(6.0), Stroke::new(1.5_f32, Color32::from_rgb(0xE7, 0x4C, 0x3C)));
+        painter.rect_stroke(
+            flee_rect,
+            Rounding::same(6.0),
+            Stroke::new(1.5_f32, Color32::from_rgb(0xE7, 0x4C, 0x3C)),
+        );
         painter.text(
             flee_rect.center(),
             Align2::CENTER_CENTER,
@@ -330,7 +356,10 @@ impl DuelCirclePainter {
             let is_selected = state.selected_card_slot == Some(slot);
             let y_lift = if is_selected { 16.0 } else { 0.0 };
             let card_rect = Rect::from_min_size(
-                pos2(fan_start_x + (slot as f32 * fan_spacing), fan_base_y - y_lift),
+                pos2(
+                    fan_start_x + (slot as f32 * fan_spacing),
+                    fan_base_y - y_lift,
+                ),
                 vec2(card_w, card_h),
             );
 
@@ -369,17 +398,25 @@ impl DuelCirclePainter {
                 if let Some(target_idx) = state.targeted_pedestal {
                     let target_pos = Self::pedestal_center_for_index(rect, target_idx);
                     let card_top = pos2(card_rect.center().x, card_rect.min.y);
-                    let ctrl = pos2((card_top.x + target_pos.x) * 0.5, (card_top.y + target_pos.y) * 0.5 - 40.0);
+                    let ctrl = pos2(
+                        (card_top.x + target_pos.x) * 0.5,
+                        (card_top.y + target_pos.y) * 0.5 - 40.0,
+                    );
 
                     // Draw quadratic Bézier targeting curve
                     let mut prev_pt = card_top;
                     for step in 1..=16 {
                         let t = step as f32 / 16.0;
                         let inv = 1.0 - t;
-                        let bx = inv * inv * card_top.x + 2.0 * inv * t * ctrl.x + t * t * target_pos.x;
-                        let by = inv * inv * card_top.y + 2.0 * inv * t * ctrl.y + t * t * target_pos.y;
+                        let bx =
+                            inv * inv * card_top.x + 2.0 * inv * t * ctrl.x + t * t * target_pos.x;
+                        let by =
+                            inv * inv * card_top.y + 2.0 * inv * t * ctrl.y + t * t * target_pos.y;
                         let cur_pt = pos2(bx, by);
-                        painter.line_segment([prev_pt, cur_pt], Stroke::new(2.0_f32, TARGET_BEAM_CYAN));
+                        painter.line_segment(
+                            [prev_pt, cur_pt],
+                            Stroke::new(2.0_f32, TARGET_BEAM_CYAN),
+                        );
                         prev_pt = cur_pt;
                     }
                 }
@@ -411,8 +448,16 @@ impl DuelCirclePainter {
                 pos2(center.x, rect.min.y + 14.0),
                 vec2((rect.width() * 0.65).min(320.0), 22.0),
             );
-            painter.rect_filled(banner_rect, Rounding::same(4.0), Color32::from_rgba_unmultiplied(20, 16, 36, 230));
-            painter.rect_stroke(banner_rect, Rounding::same(4.0), Stroke::new(1.5_f32, GOLD_BRIGHT));
+            painter.rect_filled(
+                banner_rect,
+                Rounding::same(4.0),
+                Color32::from_rgba_unmultiplied(20, 16, 36, 230),
+            );
+            painter.rect_stroke(
+                banner_rect,
+                Rounding::same(4.0),
+                Stroke::new(1.5_f32, GOLD_BRIGHT),
+            );
             painter.text(
                 banner_rect.center(),
                 Align2::CENTER_CENTER,
@@ -461,13 +506,26 @@ impl DuelCirclePainter {
 
         // Stone Dais
         painter.rect_filled(rect, Rounding::same(6.0), PEDESTAL_STONE);
-        painter.rect_stroke(rect, Rounding::same(6.0), Stroke::new(if is_targeted { 2.5_f32 } else { 1.5_f32 }, border_color));
+        painter.rect_stroke(
+            rect,
+            Rounding::same(6.0),
+            Stroke::new(if is_targeted { 2.5_f32 } else { 1.5_f32 }, border_color),
+        );
 
         if let Some(c) = combatant {
             // Affiliation color bar at top
             let school_color = hex_to_color32(c.school.color_hex());
             let banner_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 14.0));
-            painter.rect_filled(banner_rect, Rounding { nw: 6.0, ne: 6.0, sw: 0.0, se: 0.0 }, school_color);
+            painter.rect_filled(
+                banner_rect,
+                Rounding {
+                    nw: 6.0,
+                    ne: 6.0,
+                    sw: 0.0,
+                    se: 0.0,
+                },
+                school_color,
+            );
 
             painter.text(
                 banner_rect.center(),
@@ -479,14 +537,23 @@ impl DuelCirclePainter {
 
             // Health Bar
             let hp_w = rect.width() - 12.0;
-            let hp_rect = Rect::from_min_size(pos2(rect.min.x + 6.0, rect.min.y + 20.0), vec2(hp_w, 8.0));
-            painter.rect_filled(hp_rect, Rounding::same(2.0), Color32::from_rgb(0x33, 0x11, 0x11));
+            let hp_rect =
+                Rect::from_min_size(pos2(rect.min.x + 6.0, rect.min.y + 20.0), vec2(hp_w, 8.0));
+            painter.rect_filled(
+                hp_rect,
+                Rounding::same(2.0),
+                Color32::from_rgb(0x33, 0x11, 0x11),
+            );
             let fill_w = hp_w * c.health_ratio();
             if fill_w > 0.0 {
                 let fill_rect = Rect::from_min_size(hp_rect.min, vec2(fill_w, 8.0));
                 painter.rect_filled(fill_rect, Rounding::same(2.0), HEALTH_GREEN);
             }
-            painter.rect_stroke(hp_rect, Rounding::same(2.0), Stroke::new(0.8_f32, Color32::BLACK));
+            painter.rect_stroke(
+                hp_rect,
+                Rounding::same(2.0),
+                Stroke::new(0.8_f32, Color32::BLACK),
+            );
 
             // Health text
             let hp_str = format!("{}/{}", c.health_current, c.health_max);
@@ -571,11 +638,13 @@ impl DuelCirclePainter {
         );
 
         // Accuracy Badge (Top Right)
-        let acc_rect = Rect::from_min_size(
-            pos2(rect.max.x - 24.0, rect.min.y + 3.0),
-            vec2(20.0, 11.0),
+        let acc_rect =
+            Rect::from_min_size(pos2(rect.max.x - 24.0, rect.min.y + 3.0), vec2(20.0, 11.0));
+        painter.rect_filled(
+            acc_rect,
+            Rounding::same(2.0),
+            Color32::from_rgb(0xE8, 0xDF, 0xC8),
         );
-        painter.rect_filled(acc_rect, Rounding::same(2.0), Color32::from_rgb(0xE8, 0xDF, 0xC8));
         painter.text(
             acc_rect.center(),
             Align2::CENTER_CENTER,
@@ -603,7 +672,11 @@ impl DuelCirclePainter {
             pos2(rect.min.x + 4.0, rect.min.y + 38.0),
             vec2(rect.width() - 8.0, 26.0),
         );
-        painter.rect_filled(art_rect, Rounding::same(2.0), Color32::from_rgb(0x2E, 0x22, 0x36));
+        painter.rect_filled(
+            art_rect,
+            Rounding::same(2.0),
+            Color32::from_rgb(0x2E, 0x22, 0x36),
+        );
         painter.text(
             art_rect.center(),
             Align2::CENTER_CENTER,
@@ -617,8 +690,16 @@ impl DuelCirclePainter {
             pos2(rect.min.x + 3.0, rect.min.y + 67.0),
             vec2(rect.width() - 6.0, 21.0),
         );
-        painter.rect_filled(desc_rect, Rounding::same(2.0), Color32::from_rgb(0xFF, 0xFB, 0xEB));
-        painter.rect_stroke(desc_rect, Rounding::same(2.0), Stroke::new(0.5_f32, Color32::GRAY));
+        painter.rect_filled(
+            desc_rect,
+            Rounding::same(2.0),
+            Color32::from_rgb(0xFF, 0xFB, 0xEB),
+        );
+        painter.rect_stroke(
+            desc_rect,
+            Rounding::same(2.0),
+            Stroke::new(0.5_f32, Color32::GRAY),
+        );
 
         let token_summary = if !card.description_tokens.is_empty() {
             card.description_tokens[0].to_markup()
@@ -642,15 +723,8 @@ mod tests {
 
     #[test]
     fn test_duel_circle_combatant_vitals_and_ratio() {
-        let combatant = DuelCircleCombatant::new(
-            "Malistaire",
-            CardSchool::Death,
-            400,
-            1000,
-            2,
-            1,
-            false,
-        );
+        let combatant =
+            DuelCircleCombatant::new("Malistaire", CardSchool::Death, 400, 1000, 2, 1, false);
         assert_eq!(combatant.name, "Malistaire");
         assert_eq!(combatant.school, CardSchool::Death);
         assert!((combatant.health_ratio() - 0.4).abs() < 1e-4);
@@ -673,8 +747,14 @@ mod tests {
 
     #[test]
     fn test_hex_to_color32_conversion() {
-        assert_eq!(hex_to_color32("#D63312"), Color32::from_rgb(0xD6, 0x33, 0x12));
-        assert_eq!(hex_to_color32("52B2CF"), Color32::from_rgb(0x52, 0xB2, 0xCF));
+        assert_eq!(
+            hex_to_color32("#D63312"),
+            Color32::from_rgb(0xD6, 0x33, 0x12)
+        );
+        assert_eq!(
+            hex_to_color32("52B2CF"),
+            Color32::from_rgb(0x52, 0xB2, 0xCF)
+        );
         assert_eq!(hex_to_color32("invalid"), Color32::WHITE);
     }
 

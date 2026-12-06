@@ -778,7 +778,9 @@ mod placeholder_anchor_tests {
                 assert_ne!(guidance_tier, GuidanceTier::Tier1CertifiedCorridor);
                 assert_eq!(guidance_tier, GuidanceTier::Tier2QuestArrowServo);
             }
-            other => panic!("expected ApproachInZoneTarget with Tier2QuestArrowServo, got {other:?}"),
+            other => {
+                panic!("expected ApproachInZoneTarget with Tier2QuestArrowServo, got {other:?}")
+            }
         }
     }
 }

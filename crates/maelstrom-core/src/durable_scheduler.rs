@@ -172,7 +172,10 @@ impl RruleSpec {
     /// Computes the next occurrence strictly after `after_ms` anchored at `anchor_ms`.
     /// Returns `None` if `COUNT` has already been exhausted.
     pub fn next_occurrence_ms(&self, anchor_ms: u64, after_ms: u64) -> Option<u64> {
-        let step_ms = self.freq.step_ms().saturating_mul(self.interval.max(1) as u64);
+        let step_ms = self
+            .freq
+            .step_ms()
+            .saturating_mul(self.interval.max(1) as u64);
         if step_ms == 0 {
             return None;
         }
@@ -208,8 +211,14 @@ mod tests {
         assert!(pacing.must_cooldown(3_600_000));
 
         let tasks = alloc::vec![
-            ScheduledDeadlineTask { task_id: "daily".into(), deadline_ms: 5000 },
-            ScheduledDeadlineTask { task_id: "buff".into(), deadline_ms: 1200 },
+            ScheduledDeadlineTask {
+                task_id: "daily".into(),
+                deadline_ms: 5000
+            },
+            ScheduledDeadlineTask {
+                task_id: "buff".into(),
+                deadline_ms: 1200
+            },
         ];
         assert_eq!(pick_earliest_deadline(&tasks).unwrap().task_id, "buff");
 

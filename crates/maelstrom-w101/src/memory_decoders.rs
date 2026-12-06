@@ -162,8 +162,7 @@ pub fn decode_actor_pose(
     if ![x, y, z, pitch, roll, yaw].iter().all(|v| v.is_finite()) {
         return Err("nonfinite-pose".into());
     }
-    if x.abs().max(y.abs()).max(z.abs()) > 10_000_000.0
-        || yaw.abs() > std::f32::consts::TAU + 0.01
+    if x.abs().max(y.abs()).max(z.abs()) > 10_000_000.0 || yaw.abs() > std::f32::consts::TAU + 0.01
     {
         return Err("implausible-pose".into());
     }
@@ -393,7 +392,10 @@ pub fn decode_client_registry_identity(
         return Err("owner-expired".into());
     }
     let character_id = read_u64_le(&reader.read_bytes(owner_addr + 0x1C0, 8)?, 0)?;
-    let stats_addr = validate_ptr(read_u64_le(&reader.read_bytes(owner_addr + 0x230, 8)?, 0)?, 8)?;
+    let stats_addr = validate_ptr(
+        read_u64_le(&reader.read_bytes(owner_addr + 0x230, 8)?, 0)?,
+        8,
+    )?;
     Ok(ClientRegistryIdentity {
         owner_addr,
         character_id,
@@ -554,10 +556,7 @@ mod tests {
         };
         assert!(validate_moving_pose_delta(&p0, &p1, 0.05, limits).is_ok());
 
-        let spike = ActorPoseReading {
-            x: 5000.0,
-            ..p1
-        };
+        let spike = ActorPoseReading { x: 5000.0, ..p1 };
         assert!(validate_moving_pose_delta(&p0, &spike, 0.05, limits).is_err());
     }
 }

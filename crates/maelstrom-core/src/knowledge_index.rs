@@ -45,11 +45,15 @@ impl KnowledgeRevisionIndex {
         let mut entities_by_id = BTreeMap::new();
         let mut entity_ids_by_name = BTreeMap::new();
         for entity in entities {
-            entity_ids_by_name.insert(entity.display_name.to_ascii_lowercase(), entity.entity_id.clone());
+            entity_ids_by_name.insert(
+                entity.display_name.to_ascii_lowercase(),
+                entity.entity_id.clone(),
+            );
             entities_by_id.insert(entity.entity_id.clone(), entity);
         }
 
-        let mut outgoing_edges: BTreeMap<String, Vec<KnowledgeRelationshipRecord>> = BTreeMap::new();
+        let mut outgoing_edges: BTreeMap<String, Vec<KnowledgeRelationshipRecord>> =
+            BTreeMap::new();
         for rel in relationships {
             outgoing_edges
                 .entry(rel.subject_entity_id.clone())
@@ -71,7 +75,9 @@ impl KnowledgeRevisionIndex {
     }
 
     pub fn borrow_by_name(&self, display_name: &str) -> Option<&KnowledgeEntityRecord> {
-        let id = self.entity_ids_by_name.get(&display_name.to_ascii_lowercase())?;
+        let id = self
+            .entity_ids_by_name
+            .get(&display_name.to_ascii_lowercase())?;
         self.entities_by_id.get(id)
     }
 

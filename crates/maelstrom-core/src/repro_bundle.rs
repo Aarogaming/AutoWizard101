@@ -74,8 +74,8 @@ pub fn verify_lan_artifact_policy(
         || source_host == "localhost"
         || source_host.starts_with("192.168.")
         || source_host.starts_with("10.");
-    let valid_hex = expected_sha256.len() == 64
-        && expected_sha256.chars().all(|c| c.is_ascii_hexdigit());
+    let valid_hex =
+        expected_sha256.len() == 64 && expected_sha256.chars().all(|c| c.is_ascii_hexdigit());
     is_local_or_lan
         && mtls_verified
         && valid_hex
@@ -113,7 +113,8 @@ fn is_non_loopback_ipv4(token: &str) -> bool {
 }
 
 fn looks_like_email(token: &str) -> bool {
-    let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '(' | '"' | '\'' | '<' | '>'));
+    let trimmed =
+        token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '(' | '"' | '\'' | '<' | '>'));
     let Some((local, domain)) = trimmed.split_once('@') else {
         return false;
     };
@@ -143,7 +144,9 @@ fn redact_windows_user_paths(input: &str) -> (String, usize) {
         out.push_str(&rest[..pos + sep_len]);
         let after = &rest[pos + sep_len..];
         let seg_end = after
-            .find(|c: char| c == '\\' || c == '/' || c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';'))
+            .find(|c: char| {
+                c == '\\' || c == '/' || c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';')
+            })
             .unwrap_or(after.len());
         let user_seg = &after[..seg_end];
         if !user_seg.is_empty() && user_seg != "[REDACTED_USER]" {
@@ -294,16 +297,34 @@ mod tests {
     fn lan_trust_boundary_rejects_unauthenticated_or_mismatched_artifacts() {
         let sha = "a".repeat(64);
         assert!(verify_lan_artifact_policy("192.168.1.50", &sha, &sha, true));
-        assert!(!verify_lan_artifact_policy("evil.example.com", &sha, &sha, true));
-        assert!(!verify_lan_artifact_policy("192.168.1.50", &sha, &sha, false));
-        assert!(!verify_lan_artifact_policy("192.168.1.50", &sha, &"b".repeat(64), true));
+        assert!(!verify_lan_artifact_policy(
+            "evil.example.com",
+            &sha,
+            &sha,
+            true
+        ));
+        assert!(!verify_lan_artifact_policy(
+            "192.168.1.50",
+            &sha,
+            &sha,
+            false
+        ));
+        assert!(!verify_lan_artifact_policy(
+            "192.168.1.50",
+            &sha,
+            &"b".repeat(64),
+            true
+        ));
     }
 
     #[test]
     fn sec_redaction_scrubs_pii_secrets_paths_and_non_loopback_ips() {
         let raw = "user alice@example.com path C:\\Users\\aarog\\AppData\\mc.log Bearer eyJ123 api_key=xyz987 ip 192.168.1.42 local 127.0.0.1";
         let (scrubbed, count) = redact_sensitive_text(raw);
-        assert!(count >= 5, "expected >=5 redactions, got {count}: {scrubbed}");
+        assert!(
+            count >= 5,
+            "expected >=5 redactions, got {count}: {scrubbed}"
+        );
         assert!(!scrubbed.contains("alice@example.com"));
         assert!(!scrubbed.contains("aarog"));
         assert!(!scrubbed.contains("eyJ123"));

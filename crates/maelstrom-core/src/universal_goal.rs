@@ -466,7 +466,10 @@ impl BuildSpec {
                 seen_phase_ids.push(pid);
             }
             if phase.steps.is_empty() {
-                errors.push(format!("phase '{}' has no capability steps", phase.phase_id));
+                errors.push(format!(
+                    "phase '{}' has no capability steps",
+                    phase.phase_id
+                ));
             }
             for (s_idx, step) in phase.steps.iter().enumerate() {
                 total_steps += 1;
@@ -1110,7 +1113,10 @@ mod tests {
             },
         );
         assert!(conflict.selected_goal_id.is_none());
-        assert_eq!(conflict.ranked[0].vetoed_by, Some(VetoReason::LeaseConflict));
+        assert_eq!(
+            conflict.ranked[0].vetoed_by,
+            Some(VetoReason::LeaseConflict)
+        );
 
         // Zero cost sum clamps cleanly to MIN_UTILITY_DENOMINATOR instead of Inf/NaN.
         let ok = WorkspacePortfolioScheduler::evaluate(

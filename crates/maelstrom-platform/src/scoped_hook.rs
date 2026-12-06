@@ -79,10 +79,7 @@ impl ScopedHookTransaction {
 
 /// Executes an offline, in-memory `ScopedHookTransaction` install + `restore_and_verify`
 /// round-trip against `initial_memory` (zero live process contact).
-pub fn dry_run_hook_roundtrip(
-    spec: ScopedHookSpec,
-    initial_memory: &[u8],
-) -> Result<(), String> {
+pub fn dry_run_hook_roundtrip(spec: ScopedHookSpec, initial_memory: &[u8]) -> Result<(), String> {
     struct SliceTransport {
         base: u64,
         buf: Vec<u8>,

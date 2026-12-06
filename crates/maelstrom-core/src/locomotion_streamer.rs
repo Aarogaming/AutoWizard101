@@ -113,10 +113,7 @@ impl LocomotionStreamer {
     }
 
     /// Loads an actionable `SteeringCommand` (forward, turn left/right, reverse pulses).
-    pub fn load_steering_command(
-        &mut self,
-        cmd: &SteeringCommand,
-    ) -> Result<(), &'static str> {
+    pub fn load_steering_command(&mut self, cmd: &SteeringCommand) -> Result<(), &'static str> {
         if cmd.is_arrived {
             self.cancel();
             self.phase = LocomotionPhase::Completed;
@@ -282,7 +279,8 @@ impl LocomotionStreamer {
         }
 
         // Retain only pulses that have not yet expired
-        self.pulses.retain(|p| p.elapsed_ms < p.duration_ms || p.is_down);
+        self.pulses
+            .retain(|p| p.elapsed_ms < p.duration_ms || p.is_down);
 
         if self.pulses.is_empty() {
             self.phase = LocomotionPhase::Completed;
@@ -323,7 +321,10 @@ impl LocomotionStreamer {
             LocomotionKey::Reverse,
         ] {
             let code = key.virtual_key_code();
-            if !events.iter().any(|e| matches!(e, InputEvent::KeyUp { key_code } if *key_code == code)) {
+            if !events
+                .iter()
+                .any(|e| matches!(e, InputEvent::KeyUp { key_code } if *key_code == code))
+            {
                 events.push(InputEvent::KeyUp { key_code: code });
             }
         }
@@ -419,7 +420,12 @@ mod tests {
 
         // Step 4: Streamer has completed
         let step4 = streamer.step(220.0, &supervisor, true, false);
-        assert_eq!(step4, LocomotionStep::Completed { total_duration_ms: 210.0 });
+        assert_eq!(
+            step4,
+            LocomotionStep::Completed {
+                total_duration_ms: 210.0
+            }
+        );
         assert_eq!(streamer.phase(), LocomotionPhase::Completed);
     }
 

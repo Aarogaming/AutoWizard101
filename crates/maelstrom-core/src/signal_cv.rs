@@ -161,7 +161,9 @@ impl Differentiator {
 
     pub fn update(&mut self, value: f64, timestamp_ms: f64) -> f64 {
         let rate = match (self.prev_val, self.prev_ts_ms) {
-            (Some(pv), Some(pt)) if timestamp_ms > pt => (value - pv) / ((timestamp_ms - pt) / 1000.0),
+            (Some(pv), Some(pt)) if timestamp_ms > pt => {
+                (value - pv) / ((timestamp_ms - pt) / 1000.0)
+            }
             _ => 0.0,
         };
         self.prev_val = Some(value);
@@ -180,7 +182,11 @@ pub struct Comparator {
 impl Comparator {
     pub fn eval(&self, cv: f64) -> bool {
         let high = cv >= self.threshold;
-        if self.invert { !high } else { high }
+        if self.invert {
+            !high
+        } else {
+            high
+        }
     }
 }
 

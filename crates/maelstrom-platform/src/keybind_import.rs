@@ -90,7 +90,9 @@ pub fn parse_skyrim_control_map(contents: &str) -> BTreeMap<String, u32> {
         let Some(hex_code) = parts.next() else {
             continue;
         };
-        if let Some(hex_digits) = hex_code.strip_prefix("0x").or_else(|| hex_code.strip_prefix("0X"))
+        if let Some(hex_digits) = hex_code
+            .strip_prefix("0x")
+            .or_else(|| hex_code.strip_prefix("0X"))
         {
             if let Ok(scancode) = u32::from_str_radix(hex_digits, 16) {
                 bindings.insert(action.to_string(), scancode);

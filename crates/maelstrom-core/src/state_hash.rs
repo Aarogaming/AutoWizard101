@@ -87,7 +87,12 @@ impl StateGraphTracker {
             .insert(next_hash);
     }
 
-    pub fn evaluate_state(&self, prev_hash: u64, action_id: &str, current_hash: u64) -> TransitionVerdict {
+    pub fn evaluate_state(
+        &self,
+        prev_hash: u64,
+        action_id: &str,
+        current_hash: u64,
+    ) -> TransitionVerdict {
         if let Some(targets) = self.edges.get(&(prev_hash, String::from(action_id))) {
             if targets
                 .iter()
@@ -119,7 +124,8 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let idx = (y * w + x) * 4;
-                let in_modal = modal && x > w / 4 && x < (3 * w) / 4 && y > h / 4 && y < (3 * h) / 4;
+                let in_modal =
+                    modal && x > w / 4 && x < (3 * w) / 4 && y > h / 4 && y < (3 * h) / 4;
                 let r = if in_modal {
                     240
                 } else if y < h / 2 {

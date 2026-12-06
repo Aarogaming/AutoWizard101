@@ -101,7 +101,10 @@ impl OsGameInputLease {
         let _ = unlock_byte_zero(&self.file);
         if let Err(ref err) = res {
             let notice = self.directory.join("input-recovery-required.txt");
-            let _ = fs::write(&notice, format!("Failed to disarm lease '{}': {err}", self.owner));
+            let _ = fs::write(
+                &notice,
+                format!("Failed to disarm lease '{}': {err}", self.owner),
+            );
         } else {
             self.disarmed = true;
         }

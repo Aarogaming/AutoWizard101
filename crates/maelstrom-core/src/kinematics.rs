@@ -768,8 +768,12 @@ mod tests {
         assert!((plan.points.first().unwrap().x - 0.0).abs() < 1e-6);
         assert!((plan.points.last().unwrap().x - 600.0).abs() < 1e-6);
         let mid = plan.points.len() / 2;
-        let v_start = plan.points[1].to_point2d().distance(&plan.points[0].to_point2d());
-        let v_mid = plan.points[mid].to_point2d().distance(&plan.points[mid - 1].to_point2d());
+        let v_start = plan.points[1]
+            .to_point2d()
+            .distance(&plan.points[0].to_point2d());
+        let v_mid = plan.points[mid]
+            .to_point2d()
+            .distance(&plan.points[mid - 1].to_point2d());
         let v_end = plan.points[plan.points.len() - 1]
             .to_point2d()
             .distance(&plan.points[plan.points.len() - 2].to_point2d());

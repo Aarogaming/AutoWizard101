@@ -153,14 +153,13 @@ impl DispatchSupervisor {
             _ => 0.0,
         };
 
-        let countdown_remaining = if self.state == DispatchState::ResumePending
-            && self.countdown_started_at_ms >= 0.0
-        {
-            let elapsed = now_ms - self.countdown_started_at_ms;
-            (self.resume_countdown_ms - elapsed).max(0.0)
-        } else {
-            0.0
-        };
+        let countdown_remaining =
+            if self.state == DispatchState::ResumePending && self.countdown_started_at_ms >= 0.0 {
+                let elapsed = now_ms - self.countdown_started_at_ms;
+                (self.resume_countdown_ms - elapsed).max(0.0)
+            } else {
+                0.0
+            };
 
         DispatchSnapshot {
             mode: self.mode,
@@ -176,10 +175,7 @@ impl DispatchSupervisor {
 
     pub fn start(&mut self, _now_ms: f64) {
         if self.explicit_latch
-            || matches!(
-                self.state,
-                DispatchState::Stopped | DispatchState::Stopping
-            )
+            || matches!(self.state, DispatchState::Stopped | DispatchState::Stopping)
         {
             return;
         }
@@ -192,10 +188,7 @@ impl DispatchSupervisor {
     /// Triggers an implicit pause from loading, focus loss, or user mouse/keyboard activity.
     pub fn implicit_pause(&mut self, trigger: PauseTrigger, now_ms: f64) {
         if self.explicit_latch
-            || matches!(
-                self.state,
-                DispatchState::Stopped | DispatchState::Stopping
-            )
+            || matches!(self.state, DispatchState::Stopped | DispatchState::Stopping)
         {
             return;
         }
@@ -332,11 +325,19 @@ mod tests {
         assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
 
         // Before quiet required (3000ms), still paused
-        supervisor.observe(100.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS - 1.0, true, false);
+        supervisor.observe(
+            100.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS - 1.0,
+            true,
+            false,
+        );
         assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
 
         // Exactly at quiet required -> enters ResumePending countdown
-        supervisor.observe(100.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS, true, false);
+        supervisor.observe(
+            100.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS,
+            true,
+            false,
+        );
         assert_eq!(supervisor.state(), DispatchState::ResumePending);
         assert!(!supervisor.may_dispatch(true, false));
 
@@ -381,10 +382,13 @@ mod tests {
         supervisor.start(0.0);
         supervisor.implicit_pause(PauseTrigger::FocusLost, 10.0);
 
-        supervisor.observe(10.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS, true, false);
         supervisor.observe(
-            10.0
-                + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS
+            10.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS,
+            true,
+            false,
+        );
+        supervisor.observe(
+            10.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS
                 + DispatchSupervisor::DEFAULT_RESUME_COUNTDOWN_MS,
             true,
             false,
@@ -427,7 +431,11 @@ mod tests {
         assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
 
         // Quiet window restarted from 3200: at 3200 + 3000 = 6200 it enters ResumePending again
-        supervisor.observe(3200.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS, true, false);
+        supervisor.observe(
+            3200.0 + DispatchSupervisor::DEFAULT_QUIET_REQUIRED_MS,
+            true,
+            false,
+        );
         assert_eq!(supervisor.state(), DispatchState::ResumePending);
         assert!(!supervisor.may_dispatch(true, false));
     }

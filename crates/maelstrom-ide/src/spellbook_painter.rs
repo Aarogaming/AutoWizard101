@@ -23,12 +23,10 @@
 //!    - Two-page spread (Left Page and Right Page) containing 2x2 or 3x2 card slots.
 //!    - Bottom page navigation (< Prev Page, Page X of Y, Next Page >).
 
-use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui,
-};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui};
 use maelstrom_core::folio::{
-    CardFace, CardSchool, CompareOp, LadderCoil, LadderContact,
-    SpellbookCard, SpellbookFolio, SpellbookTab,
+    CardFace, CardSchool, CompareOp, LadderCoil, LadderContact, SpellbookCard, SpellbookFolio,
+    SpellbookTab,
 };
 
 /// Canonical color constants for the W101 Arcane Spellbook and Studio 5000 PLC theme.
@@ -590,7 +588,11 @@ impl SpellbookPainter {
                                     Color32::WHITE,
                                 );
                             }
-                            LadderCoil::Ton { timer_tag, preset_ms, .. } => {
+                            LadderCoil::Ton {
+                                timer_tag,
+                                preset_ms,
+                                ..
+                            } => {
                                 ui.painter().text(
                                     pos2(coil_x, rung_y),
                                     Align2::CENTER_CENTER,
@@ -688,7 +690,8 @@ impl SpellbookPainter {
             if tx + tab_width > header_rect.max.x - 40.0 {
                 break;
             }
-            let tab_rect = Rect::from_min_size(pos2(tx, header_rect.min.y + 3.0), vec2(tab_width, 24.0));
+            let tab_rect =
+                Rect::from_min_size(pos2(tx, header_rect.min.y + 3.0), vec2(tab_width, 24.0));
             let is_active = *tab == folio.active_tab;
             let tab_resp = ui.allocate_rect(tab_rect, Sense::click());
 
@@ -825,7 +828,10 @@ impl SpellbookPainter {
             ui.painter().text(
                 left_page_rect.center(),
                 Align2::CENTER_CENTER,
-                format!("Arcane Module: {}\n(Active Controller Telemetry)", tab_title),
+                format!(
+                    "Arcane Module: {}\n(Active Controller Telemetry)",
+                    tab_title
+                ),
                 FontId::proportional(14.0),
                 Color32::from_rgb(0x3B, 0x22, 0x19),
             );
@@ -868,7 +874,11 @@ impl SpellbookPainter {
             Align2::CENTER_CENTER,
             "‹ Prev Page",
             FontId::proportional(11.0),
-            if can_prev { GOLD_FILIGREE } else { Color32::GRAY },
+            if can_prev {
+                GOLD_FILIGREE
+            } else {
+                Color32::GRAY
+            },
         );
         if can_prev && prev_resp.clicked() {
             folio.current_spread_index -= 1;
@@ -879,7 +889,10 @@ impl SpellbookPainter {
         let total_pages = folio.total_spreads() * 2;
         let cur_left_page = folio.current_spread_index * 2 + 1;
         let cur_right_page = cur_left_page + 1;
-        let page_text = format!("Pages {} - {} of {}", cur_left_page, cur_right_page, total_pages);
+        let page_text = format!(
+            "Pages {} - {} of {}",
+            cur_left_page, cur_right_page, total_pages
+        );
         ui.painter().text(
             pos2(center_x, footer_top + 12.0),
             Align2::CENTER_CENTER,
@@ -904,7 +917,11 @@ impl SpellbookPainter {
             Align2::CENTER_CENTER,
             "Next Page ›",
             FontId::proportional(11.0),
-            if can_next { GOLD_FILIGREE } else { Color32::GRAY },
+            if can_next {
+                GOLD_FILIGREE
+            } else {
+                Color32::GRAY
+            },
         );
         if can_next && next_resp.clicked() {
             folio.current_spread_index += 1;
@@ -962,8 +979,14 @@ mod tests {
 
     #[test]
     fn test_hex_to_color32_parsing() {
-        assert_eq!(hex_to_color32("#D63312"), Color32::from_rgb(0xD6, 0x33, 0x12));
-        assert_eq!(hex_to_color32("52B2CF"), Color32::from_rgb(0x52, 0xB2, 0xCF));
+        assert_eq!(
+            hex_to_color32("#D63312"),
+            Color32::from_rgb(0xD6, 0x33, 0x12)
+        );
+        assert_eq!(
+            hex_to_color32("52B2CF"),
+            Color32::from_rgb(0x52, 0xB2, 0xCF)
+        );
         assert_eq!(hex_to_color32("#FFF"), Color32::from_rgb(255, 255, 255));
         assert_eq!(hex_to_color32("invalid"), Color32::WHITE);
     }
@@ -990,15 +1013,20 @@ mod tests {
         let ctx = Context::default();
         let _ = ctx.run(RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let mut card = SpellbookCard::new("test_card", "Meteor Strike", 4, 85, CardSchool::Fire);
+                let mut card =
+                    SpellbookCard::new("test_card", "Meteor Strike", 4, 85, CardSchool::Fire);
                 card.add_token(CardRuneToken::KeyPulse {
                     key: "W".into(),
                     duration_ms: 250,
                 });
                 card.add_rung(
                     LadderRung::new(0, "Test Rung")
-                        .with_contact(LadderContact::Xic { tag: "in_range".into() })
-                        .with_coil(LadderCoil::Ote { tag: "fire_pulse".into() }),
+                        .with_contact(LadderContact::Xic {
+                            tag: "in_range".into(),
+                        })
+                        .with_coil(LadderCoil::Ote {
+                            tag: "fire_pulse".into(),
+                        }),
                 );
 
                 assert_eq!(card.face, CardFace::Front);

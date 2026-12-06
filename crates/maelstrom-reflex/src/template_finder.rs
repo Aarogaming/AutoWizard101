@@ -294,11 +294,19 @@ impl PixelRect {
 
 /// Find bounded four-connected regions in BGRA pixels. Acceptance receives sampled dimensions and area.
 pub fn connected_pixel_regions(
-    frame_bgra: &[u8], width: usize, height: usize,
+    frame_bgra: &[u8],
+    width: usize,
+    height: usize,
     matches_interior: impl Fn(u8, u8, u8, u8) -> bool,
     accept: impl Fn(usize, usize, usize) -> bool,
 ) -> Vec<PixelRect> {
-    if width == 0 || height == 0 || width.checked_mul(height).and_then(|n| n.checked_mul(4)).is_none_or(|n| n > frame_bgra.len()) {
+    if width == 0
+        || height == 0
+        || width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(4))
+            .is_none_or(|n| n > frame_bgra.len())
+    {
         return Vec::new();
     }
     let step = (width + 959) / 960;
@@ -382,15 +390,18 @@ pub fn find_button_rows_bgra<F>(
 where
     F: Fn(u8, u8, u8, u8) -> bool,
 {
-    if !(2..=16).contains(&button_count)
-        || width < 4
-        || height < 4
-    {
+    if !(2..=16).contains(&button_count) || width < 4 || height < 4 {
         return Vec::new();
     }
-    let boxes = connected_pixel_regions(frame_bgra, width, height, matches_interior, |bw, bh, count| {
-        bh >= 3 && bw >= 2 * bh && bw <= 9 * bh && count as f64 >= (bw * bh) as f64 * 0.55
-    });
+    let boxes = connected_pixel_regions(
+        frame_bgra,
+        width,
+        height,
+        matches_interior,
+        |bw, bh, count| {
+            bh >= 3 && bw >= 2 * bh && bw <= 9 * bh && count as f64 >= (bw * bh) as f64 * 0.55
+        },
+    );
     let mut rows = Vec::new();
     for &first in &boxes {
         let mut row: Vec<PixelRect> = boxes

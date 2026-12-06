@@ -19,13 +19,11 @@
 //!    - Visual execution queue ribbon displaying the committed spell banner, target badge, pip cost,
 //!      and action history log.
 
-use egui::{
-    vec2, Align2, Color32, FontId, Rect, Rounding, Stroke, Ui,
-};
+use egui::{vec2, Align2, Color32, FontId, Rect, Rounding, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
+use crate::duel_circle_painter::{hex_to_color32, DuelCircleArenaState, DuelCircleCombatant};
 use maelstrom_core::folio::{CardSchool, SpellbookCard};
-use crate::duel_circle_painter::{DuelCircleArenaState, DuelCircleCombatant, hex_to_color32};
 
 /// School-to-school affinity multipliers for damage estimation.
 pub struct SchoolAffinity;
@@ -79,12 +77,7 @@ impl PipCalculator {
     /// Deducts pips for casting a card of given cost and school.
     ///
     /// Returns `true` if pips were successfully deducted.
-    pub fn deduct_pips(
-        regular: &mut u32,
-        power: &mut u32,
-        cost: u32,
-        school_match: bool,
-    ) -> bool {
+    pub fn deduct_pips(regular: &mut u32, power: &mut u32, cost: u32, school_match: bool) -> bool {
         let total_available = *regular + (*power * (if school_match { 2 } else { 1 }));
         if total_available < cost {
             return false;
@@ -152,7 +145,11 @@ impl DamageEstimator {
         };
 
         let affinity = SchoolAffinity::multiplier(card.school, target.school);
-        let caster_boost = if caster.school == card.school { 1.15 } else { 1.0 };
+        let caster_boost = if caster.school == card.school {
+            1.15
+        } else {
+            1.0
+        };
         let final_damage = base_damage * affinity * caster_boost;
 
         let is_lethal = final_damage >= (target.health_current as f64);
@@ -183,7 +180,12 @@ pub enum CombatExecutionAction {
 impl CombatExecutionAction {
     pub fn title(&self) -> String {
         match self {
-            Self::PlayCard { spell_name, target_name, pip_cost, .. } => {
+            Self::PlayCard {
+                spell_name,
+                target_name,
+                pip_cost,
+                ..
+            } => {
                 format!("{spell_name} -> {target_name} ({pip_cost}p)")
             }
             Self::Pass { reason } => format!("PASS: {reason}"),
@@ -293,7 +295,10 @@ impl CombatQueueSequencer {
     }
 
     /// Discards a card from hand (e.g. to cycle or prepare a treasure card).
-    pub fn discard_card(arena: &mut DuelCircleArenaState, slot_index: usize) -> Option<SpellbookCard> {
+    pub fn discard_card(
+        arena: &mut DuelCircleArenaState,
+        slot_index: usize,
+    ) -> Option<SpellbookCard> {
         if slot_index < arena.hand_cards.len() {
             if arena.selected_card_slot == Some(slot_index) {
                 arena.selected_card_slot = None;
@@ -344,7 +349,8 @@ impl CombatQueueSequencer {
                 if *target_pedestal < 4 {
                     if let Some(target) = arena.enemies.get_mut(*target_pedestal) {
                         if dmg_int > 0 {
-                            target.health_current = target.health_current.saturating_sub(dmg_int as u32);
+                            target.health_current =
+                                target.health_current.saturating_sub(dmg_int as u32);
                             if target.health_current == 0 {
                                 target_defeated = true;
                             }
@@ -356,9 +362,11 @@ impl CombatQueueSequencer {
                         if dmg_int < 0 {
                             // Healing
                             let heal_amt = (-dmg_int) as u32;
-                            target.health_current = (target.health_current + heal_amt).min(target.health_max);
+                            target.health_current =
+                                (target.health_current + heal_amt).min(target.health_max);
                         } else {
-                            target.health_current = target.health_current.saturating_sub(dmg_int as u32);
+                            target.health_current =
+                                target.health_current.saturating_sub(dmg_int as u32);
                         }
                     }
                 }
@@ -440,21 +448,30 @@ impl CombatQueueSequencer {
             // Action History Collapse
             if !arena.action_history.is_empty() {
                 ui.add_space(2.0);
-                egui::CollapsingHeader::new(format!("Action History ({} Rounds)", arena.action_history.len()))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        for receipt in arena.action_history.iter().rev() {
-                            let defeated_tag = if receipt.target_defeated { " [DEFEATED]" } else { "" };
-                            let dmg_tag = receipt.damage_dealt.map_or("".into(), |d| format!(" (Dmg: {d})"));
-                            ui.label(format!(
-                                "R{}: {}{}{}",
-                                receipt.round,
-                                receipt.action.title(),
-                                dmg_tag,
-                                defeated_tag
-                            ));
-                        }
-                    });
+                egui::CollapsingHeader::new(format!(
+                    "Action History ({} Rounds)",
+                    arena.action_history.len()
+                ))
+                .default_open(false)
+                .show(ui, |ui| {
+                    for receipt in arena.action_history.iter().rev() {
+                        let defeated_tag = if receipt.target_defeated {
+                            " [DEFEATED]"
+                        } else {
+                            ""
+                        };
+                        let dmg_tag = receipt
+                            .damage_dealt
+                            .map_or("".into(), |d| format!(" (Dmg: {d})"));
+                        ui.label(format!(
+                            "R{}: {}{}{}",
+                            receipt.round,
+                            receipt.action.title(),
+                            dmg_tag,
+                            defeated_tag
+                        ));
+                    }
+                });
             }
         });
     }
@@ -536,15 +553,25 @@ mod tests {
 
     #[test]
     fn test_school_affinity_multipliers() {
-        assert_eq!(SchoolAffinity::multiplier(CardSchool::Fire, CardSchool::Ice), 1.25);
-        assert_eq!(SchoolAffinity::multiplier(CardSchool::Fire, CardSchool::Fire), 0.65);
-        assert_eq!(SchoolAffinity::multiplier(CardSchool::Storm, CardSchool::Life), 1.0);
+        assert_eq!(
+            SchoolAffinity::multiplier(CardSchool::Fire, CardSchool::Ice),
+            1.25
+        );
+        assert_eq!(
+            SchoolAffinity::multiplier(CardSchool::Fire, CardSchool::Fire),
+            0.65
+        );
+        assert_eq!(
+            SchoolAffinity::multiplier(CardSchool::Storm, CardSchool::Life),
+            1.0
+        );
     }
 
     #[test]
     fn test_damage_estimator_and_lethal_check() {
         let player = DuelCircleCombatant::new("Aaroneous", CardSchool::Fire, 500, 500, 2, 2, true);
-        let lost_soul = DuelCircleCombatant::new("Lost Soul", CardSchool::Death, 65, 65, 0, 0, false);
+        let lost_soul =
+            DuelCircleCombatant::new("Lost Soul", CardSchool::Death, 65, 65, 0, 0, false);
         let meteor = SpellbookCard::new("c1", "Meteor Strike", 4, 85, CardSchool::Fire);
 
         let (dmg, is_lethal) = DamageEstimator::estimate(&meteor, &lost_soul, &player);
@@ -562,7 +589,12 @@ mod tests {
         let action = CombatQueueSequencer::queue_card_cast(&mut arena, 0, 1)
             .expect("should queue successfully");
 
-        if let CombatExecutionAction::PlayCard { is_lethal, spell_name, .. } = action {
+        if let CombatExecutionAction::PlayCard {
+            is_lethal,
+            spell_name,
+            ..
+        } = action
+        {
             assert_eq!(spell_name, "Meteor Strike");
             assert!(is_lethal);
         } else {
@@ -573,8 +605,8 @@ mod tests {
         assert_eq!(arena.targeted_pedestal, Some(1));
 
         // Resolve round
-        let receipt = CombatQueueSequencer::resolve_round(&mut arena)
-            .expect("should produce receipt");
+        let receipt =
+            CombatQueueSequencer::resolve_round(&mut arena).expect("should produce receipt");
 
         assert_eq!(receipt.round, 1);
         assert!(receipt.target_defeated);
