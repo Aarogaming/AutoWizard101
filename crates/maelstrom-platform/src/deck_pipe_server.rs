@@ -1776,6 +1776,30 @@ impl RustJobDeckHost {
         receipt_str
     }
 
+    /// True when selecting `slug` would replace a different selected workspace.
+    fn changes_workspace(&self, slug: &str) -> bool {
+        self.selected_workspace
+            .as_deref()
+            .is_some_and(|prev| prev != slug)
+    }
+
+    /// Ends the old session and loads `slug`'s knowledge for an onboard that changes workspace.
+    fn replace_onboard_workspace(&mut self, slug: &str) -> Result<(), String> {
+        let manifest = self.mcp.read_workspace_manifest(slug)?;
+        let ws_path = self
+            .mcp
+            .games_dir()
+            .map(|dir| dir.join(slug))
+            .ok_or_else(|| "games_dir not configured".to_string())?;
+        self.end_session_for_workspace_switch()?;
+        self.sync_workspace_knowledge_transactional(
+            &manifest.game_id,
+            &ws_path,
+            Some(&manifest.game_id),
+        )
+        .map(|_| ())
+    }
+
     /// Ends the current workspace's session before another workspace replaces it: releases the
     /// input lease, disconnects the window and drops the deck, resources and quest planners.
     /// Pause and stop latches are left as they are. Fails, so the caller keeps the old selection,
@@ -2599,11 +2623,7 @@ impl RustJobDeckHost {
                                     .to_string();
                             }
                         }
-                        let switched_workspace = self
-                            .selected_workspace
-                            .as_deref()
-                            .is_some_and(|prev| prev != slug);
-                        if switched_workspace {
+                        if self.changes_workspace(slug) {
                             if let Err(err) = self.end_session_for_workspace_switch() {
                                 return serde_json::json!({ "ok": false, "error": err })
                                     .to_string();
@@ -4643,12 +4663,24 @@ impl RustJobDeckHost {
                 let mut report = crate::onboard_attach::evaluate_attach_packet(
                     self.mcp.games_dir(),
                     &pkt,
-                    self.lease.is_some(),
+                    // A lease taken under another workspace never authorizes Play in this one:
+                    // select the workspace first, then acquire.
+                    self.lease.is_some() && !self.changes_workspace(&pkt.slug),
                     &probe,
                     demo_trace,
                     kdb,
                     true,
                 );
+                if report.disposition != OnboardTerminalDisposition::HardBlock
+                    && self.changes_workspace(&pkt.slug)
+                {
+                    if let Err(err) = self.replace_onboard_workspace(&pkt.slug) {
+                        report.disposition = OnboardTerminalDisposition::HardBlock;
+                        report.live_ready = false;
+                        report.block_reason = Some(err);
+                    }
+                }
+                report.cleanup_verified = self.lease.is_none();
                 let audit_log = self.data_root.join("onboard.audit.jsonl");
                 let ts_label = format!("tick_ms:{now_ms}");
                 match crate::audit_chain::append_chained_event(
@@ -13030,6 +13062,63 @@ mod tests {
         assert_eq!(stale_state.zone_name, None);
         assert_eq!(stale_state.combat_active, None);
         assert_eq!(stale_state.position, None);
+    }
+
+    #[test]
+    fn onboard_into_another_workspace_ends_the_old_session_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let games = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let mut host =
+            RustJobDeckHost::open(dir.path(), Some(games), None, 100).expect("open host");
+        let mut call = |request: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(&request.to_string(), 101)).expect("json")
+        };
+        let onboard = |slug: &str, mode: &str| {
+            serde_json::json!({
+                "command": "onboard-start", "slug": slug, "mode": mode, "profile": "dry_run"
+            })
+        };
+        let lease = serde_json::json!({ "command": "lease-status" });
+        let deck = serde_json::json!({ "command": "deck-remove", "card": "absent" });
+
+        assert_eq!(
+            call(serde_json::json!({ "command": "adapter-select", "slug": "w101" }))["ok"],
+            true
+        );
+        assert_eq!(
+            call(serde_json::json!({ "command": "lease-acquire" }))["ok"],
+            true
+        );
+        call(serde_json::json!({ "command": "deck-add", "card": "old-card" }));
+
+        // The w101 lease cannot authorize Play in another workspace, and a refusal changes nothing.
+        let play = call(onboard("minecraft", "Play"));
+        assert_eq!(play["ok"], false, "{play}");
+        assert!(
+            play["report"]["block_reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("OsGameInputLease"),
+            "{play}"
+        );
+        assert_eq!(play["report"]["cleanup_verified"], false, "{play}");
+        assert_eq!(call(lease.clone())["held"], true);
+        assert_eq!(call(deck.clone())["cards"], serde_json::json!(["old-card"]));
+
+        // Unconfirmed cleanup refuses the change.
+        let notice = dir.path().join("input-recovery-required.txt");
+        std::fs::write(&notice, "test").expect("notice");
+        let refused = call(onboard("minecraft", "Observe"));
+        assert_eq!(refused["ok"], false, "{refused}");
+        std::fs::remove_file(&notice).expect("clear notice");
+
+        let moved = call(onboard("minecraft", "Observe"));
+        assert_eq!(moved["ok"], true, "{moved}");
+        assert_eq!(moved["report"]["cleanup_verified"], true, "{moved}");
+        assert_eq!(call(lease)["held"], false);
+        assert_eq!(call(deck)["cards"], serde_json::json!([]));
+        let knowledge = call(serde_json::json!({ "command": "data-knowledge-summary" }));
+        assert!(!knowledge.to_string().contains(r#""w101""#), "{knowledge}");
     }
 
     #[test]

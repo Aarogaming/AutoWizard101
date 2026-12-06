@@ -17,9 +17,16 @@ fails or `input-recovery-required.txt` exists, the selection is refused and the 
 selected, with its session already ended. Reselecting the same workspace and a rejected manifest
 change nothing. A caller must `connect` again after a switch.
 
+## Onboard follow-up
+
+`onboard-start` that changes workspace now runs the same cleanup and loads the new knowledge before
+selecting it. A lease held under the old workspace does not count toward Play there, so Play into a
+new workspace is refused with nothing changed: select it, acquire a lease, then onboard. A blocked
+onboard changes nothing unless cleanup or the knowledge load itself fails. Clean detached worktree:
+`maelstrom-platform` lib with `w101-builtin` 255 passed, 1 ignored.
+
 ## Not covered
 
-- `onboard-start` also changes the selected workspace; it does not use this path.
 - The Intent domain and queued scheduler operations are not cleared.
 - Observations carry no workspace id, so a late patch from the old target is not rejected by epoch.
 - A knowledge-table failure after cleanup leaves the old workspace selected with its session ended.
