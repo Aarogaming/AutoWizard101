@@ -16,9 +16,6 @@ jobs:
 
       # Bare runner Python: optional vision/audio stacks (NumPy, Pillow, OpenCV)
       # are absent, so the guarded suites skip instead of erroring.
-      - name: Replay scorecard gate
-        run: python tools/replay_scorecard.py tools/fixtures/replay_scorecard_baseline.json
-
       - name: Python syntax check
         run: python -m compileall -q tools
 

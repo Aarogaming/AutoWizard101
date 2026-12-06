@@ -1,10 +1,17 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "OBSERVER_PYTHON=%~dp0.local\envs\dance\Scripts\pythonw.exe"
-if not exist "%OBSERVER_PYTHON%" (
-    echo The isolated vision environment is missing. Restore the tools setup first.
-    pause
-    exit /b 1
+set "STUDIO="
+for %%P in (
+    "%~dp0dist\maelstrom-rust\bin\maelstrom-rust-preview.exe"
+    "%~dp0target\release\maelstrom-rust-preview.exe"
+    "%~dp0target\debug\maelstrom-rust-preview.exe"
+) do (
+    if not defined STUDIO if exist %%P set "STUDIO=%%~P"
 )
-start "" "%OBSERVER_PYTHON%" "%~dp0tools\diego_observer.py"
+if defined STUDIO (
+    start "" "%STUDIO%" %*
+    exit /b 0
+)
+cargo run --quiet --offline -p maelstrom-ide --bin maelstrom-rust-preview -- %*
+exit /b %ERRORLEVEL%

@@ -275,6 +275,9 @@ pub struct StudioShellState {
     pub episode_timeline: EpisodeTimelineState,
     #[serde(default)]
     pub recording_workbench: RecordedEncounterWorkbenchState,
+    /// Offline Dueling Diego observer & validated report store state (`Launch Diego Observer.cmd`).
+    #[serde(default)]
+    pub diego_observer: DiegoObserverPaneState,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -328,6 +331,18 @@ pub struct PackWorkshopState {
     pub wasm_blob_id_input: String,
     pub wasm_payload_input: String,
     pub last_diff_summary: Option<String>,
+    /// Path to a draft `pack.json` evaluated in the offline Workshop (`Launch Game Pack Workshop.cmd`).
+    #[serde(default)]
+    pub draft_pack_path_input: String,
+    /// Path to a recorded `session.json` evaluated against `draft_pack_path_input`.
+    #[serde(default)]
+    pub draft_session_path_input: String,
+    /// Optional second `pack.json` path compared head-to-head on `draft_session_path_input`.
+    #[serde(default)]
+    pub compare_pack_path_input: String,
+    /// Last offline draft evaluation or comparison summary rendered in Studio.
+    #[serde(default)]
+    pub last_eval_summary: Option<String>,
 }
 
 impl Default for PackWorkshopState {
@@ -337,6 +352,34 @@ impl Default for PackWorkshopState {
             wasm_blob_id_input: "w101_minigame_adapter".to_string(),
             wasm_payload_input: "4".to_string(),
             last_diff_summary: None,
+            draft_pack_path_input: "tools/fixtures/game_packs/pet-dance/pack.json".to_string(),
+            draft_session_path_input: "tools/fixtures/game_packs/session.json".to_string(),
+            compare_pack_path_input: String::new(),
+            last_eval_summary: None,
+        }
+    }
+}
+
+/// Studio state for offline Dueling Diego frame observation and validated report publishing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiegoObserverPaneState {
+    /// Example pack folder containing `examples.json` and PNG crops.
+    pub pack_dir_input: String,
+    /// Saved PNG frame path for single-frame observation.
+    pub frame_path_input: String,
+    /// Report JSON path for atomic report generation or schema checking.
+    pub report_path_input: String,
+    /// Last observer or validator status line.
+    pub last_status: Option<String>,
+}
+
+impl Default for DiegoObserverPaneState {
+    fn default() -> Self {
+        Self {
+            pack_dir_input: ".local/diego-observer/examples".to_string(),
+            frame_path_input: String::new(),
+            report_path_input: ".local/diego-observer/report.json".to_string(),
+            last_status: None,
         }
     }
 }
@@ -436,6 +479,7 @@ impl Default for StudioShellState {
             build_spec_view: BuildSpecVisualizerState::default(),
             episode_timeline: EpisodeTimelineState::default(),
             recording_workbench: RecordedEncounterWorkbenchState::default(),
+            diego_observer: DiegoObserverPaneState::default(),
         }
     }
 }
@@ -1423,6 +1467,115 @@ impl StudioShellState {
         Ok(format!("uninstalled {} file(s)", removed.len()))
     }
 
+    /// Evaluates a draft `pack.json` against a recorded `session.json` offline (`Observe` only).
+    pub fn evaluate_draft_game_pack_offline(
+        &mut self,
+        pack_path: &str,
+        session_path: &str,
+    ) -> Result<String, String> {
+        let rep = maelstrom_platform::offline_game_pack::evaluate_game_pack(
+            std::path::Path::new(pack_path.trim()),
+            std::path::Path::new(session_path.trim()),
+            None,
+        )?;
+        let obs = rep
+            .get("observations")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let unmatched = rep
+            .get("unmatched_observations")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let dispatches = rep.get("dispatches").and_then(|v| v.as_u64()).unwrap_or(0);
+        let summary = format!(
+            "evaluated draft pack: observations={obs}, unmatched={unmatched}, dispatches={dispatches}"
+        );
+        self.workshop.last_eval_summary = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Compares two draft `pack.json` versions on the same recorded `session.json` offline.
+    pub fn compare_draft_pack_versions_offline(
+        &mut self,
+        first_path: &str,
+        second_path: &str,
+        session_path: &str,
+    ) -> Result<String, String> {
+        let rep = maelstrom_platform::offline_game_pack::compare_pack_versions(
+            std::path::Path::new(first_path.trim()),
+            std::path::Path::new(second_path.trim()),
+            std::path::Path::new(session_path.trim()),
+        )?;
+        let obs = rep
+            .get("observations")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let diff = rep.get("different").and_then(|v| v.as_u64()).unwrap_or(0);
+        let summary = format!("compared draft versions: observations={obs}, different={diff}");
+        self.workshop.last_eval_summary = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Generates and atomically publishes a synthetic offline Diego demo report (`--diego-report --demo`).
+    pub fn publish_diego_demo_report(&mut self, output_path: &str) -> Result<String, String> {
+        let srv = maelstrom_platform::data_server::MaelstromDataServer::default();
+        let args = vec![
+            String::from("--diego-report"),
+            String::from("--demo"),
+            String::from("--output"),
+            output_path.trim().to_string(),
+        ];
+        let val = maelstrom_platform::offline_diego_tools::run(&args, srv.categorized.modules())
+            .ok_or_else(|| String::from("diego-report dispatch unavailable"))??;
+        let state = val
+            .get("scene")
+            .and_then(|s| s.get("state"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let summary = format!("published Diego demo report (scene={state}) -> {output_path}");
+        self.diego_observer.last_status = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Validates an offline Diego observer report JSON (`--diego-check-report`).
+    pub fn check_diego_report_offline(&mut self, report_path: &str) -> Result<String, String> {
+        let srv = maelstrom_platform::data_server::MaelstromDataServer::default();
+        let args = vec![
+            String::from("--diego-check-report"),
+            report_path.trim().to_string(),
+        ];
+        let val = maelstrom_platform::offline_diego_tools::run(&args, srv.categorized.modules())
+            .ok_or_else(|| String::from("diego-check-report dispatch unavailable"))??;
+        let state = val.get("state").and_then(|v| v.as_str()).unwrap_or("valid");
+        let summary = format!("validated Diego report: state={state}");
+        self.diego_observer.last_status = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Evaluates one saved PNG frame against a Diego example pack offline (`--diego-observe`).
+    pub fn observe_diego_frame_offline(
+        &mut self,
+        pack_dir: &str,
+        frame_path: &str,
+    ) -> Result<String, String> {
+        let srv = maelstrom_platform::data_server::MaelstromDataServer::default();
+        let args = vec![
+            String::from("--diego-observe"),
+            pack_dir.trim().to_string(),
+            frame_path.trim().to_string(),
+        ];
+        let val = maelstrom_platform::offline_diego_tools::run(&args, srv.categorized.modules())
+            .ok_or_else(|| String::from("diego-observe dispatch unavailable"))??;
+        let frames = val
+            .get("frames")
+            .and_then(|v| v.as_array())
+            .map(Vec::len)
+            .unwrap_or(0);
+        let summary = format!("observed {frames} Diego frame(s) offline");
+        self.diego_observer.last_status = Some(summary.clone());
+        Ok(summary)
+    }
+
     /// Probes native OS perception/input capabilities and updates `os_capabilities_line`.
     pub fn probe_os_capabilities(&mut self) {
         let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
@@ -1916,6 +2069,34 @@ impl StudioShellState {
             if let Some(ref summary) = self.workshop.last_diff_summary {
                 ui.label(summary);
             }
+            ui.horizontal(|ui| {
+                ui.label("Draft Pack:");
+                ui.text_edit_singleline(&mut self.workshop.draft_pack_path_input);
+                ui.label("Session:");
+                ui.text_edit_singleline(&mut self.workshop.draft_session_path_input);
+                if ui.button("Evaluate Draft Pack").clicked() {
+                    let p = self.workshop.draft_pack_path_input.clone();
+                    let s = self.workshop.draft_session_path_input.clone();
+                    if let Err(err) = self.evaluate_draft_game_pack_offline(&p, &s) {
+                        self.workshop.last_eval_summary = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Compare Pack:");
+                ui.text_edit_singleline(&mut self.workshop.compare_pack_path_input);
+                if ui.button("Compare Versions").clicked() {
+                    let p1 = self.workshop.draft_pack_path_input.clone();
+                    let p2 = self.workshop.compare_pack_path_input.clone();
+                    let s = self.workshop.draft_session_path_input.clone();
+                    if let Err(err) = self.compare_draft_pack_versions_offline(&p1, &p2, &s) {
+                        self.workshop.last_eval_summary = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+            if let Some(ref ev) = self.workshop.last_eval_summary {
+                ui.label(ev);
+            }
             ui.label(format!(
                 "Loaded BuildSpecs: {} | Selected: {}",
                 self.build_spec_view.loaded_specs.len(),
@@ -2003,6 +2184,40 @@ impl StudioShellState {
                         row.dispatches
                     ));
                 }
+            }
+        });
+        ui.collapsing("Diego Observer (Offline Frame & Report Review)", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Example Pack Dir:");
+                ui.text_edit_singleline(&mut self.diego_observer.pack_dir_input);
+                ui.label("Frame PNG:");
+                ui.text_edit_singleline(&mut self.diego_observer.frame_path_input);
+                if ui.button("Inspect Frame").clicked() {
+                    let p = self.diego_observer.pack_dir_input.clone();
+                    let f = self.diego_observer.frame_path_input.clone();
+                    if let Err(err) = self.observe_diego_frame_offline(&p, &f) {
+                        self.diego_observer.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Report JSON:");
+                ui.text_edit_singleline(&mut self.diego_observer.report_path_input);
+                if ui.button("Try Demo Report").clicked() {
+                    let out = self.diego_observer.report_path_input.clone();
+                    if let Err(err) = self.publish_diego_demo_report(&out) {
+                        self.diego_observer.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+                if ui.button("Check Report").clicked() {
+                    let r = self.diego_observer.report_path_input.clone();
+                    if let Err(err) = self.check_diego_report_offline(&r) {
+                        self.diego_observer.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+            if let Some(ref st) = self.diego_observer.last_status {
+                ui.label(st);
             }
         });
     }
@@ -2917,5 +3132,45 @@ mod tests {
         assert_eq!(preview.next_urgent_slack_ms, Some(400));
         assert_eq!(preview.total_dispatches, 0);
         assert!(shell.recording_workbench.last_preview.is_some());
+    }
+
+    #[test]
+    fn test_diego_observer_ui() {
+        let mut shell = StudioShellState::default();
+        let tmp = std::env::temp_dir().join(format!(
+            "maelstrom_studio_diego_observer_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        let report_path = tmp.join("run1").join("report.json");
+        let report_str = report_path.display().to_string();
+
+        let pub_msg = shell
+            .publish_diego_demo_report(&report_str)
+            .expect("publish demo report");
+        assert!(pub_msg.contains("published Diego demo report"), "{pub_msg}");
+        assert!(report_path.is_file());
+
+        let chk_msg = shell
+            .check_diego_report_offline(&report_str)
+            .expect("check demo report");
+        assert!(chk_msg.contains("validated Diego report"), "{chk_msg}");
+
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let pet_pack = repo_root.join("tools/fixtures/game_packs/pet-dance/pack.json");
+        let pet_sess = repo_root.join("tools/fixtures/game_packs/session.json");
+        let eval_msg = shell
+            .evaluate_draft_game_pack_offline(
+                &pet_pack.display().to_string(),
+                &pet_sess.display().to_string(),
+            )
+            .expect("evaluate draft pack");
+        assert!(eval_msg.contains("dispatches=0"), "{eval_msg}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
