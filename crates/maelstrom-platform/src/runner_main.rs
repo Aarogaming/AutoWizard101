@@ -85,6 +85,12 @@ OPTIONS:
                                Offline: Dueling Diego example-based observer and scene tracker (Rust port of tools/diego_vision.py).
     --diego-pack <REPLAY_JSON> [--output <DIR>]
                                Offline: build schema-2 Dueling Diego recorded pack from saved replay (Rust port of tools/diego_game_pack.py).
+    --diego-check-report <REPORT_JSON>
+                               Offline: validate a Diego observer report JSON (<=256 KiB; counterpart to check_diego_report.py).
+    --diego-report (--pack <PACK_DIR> --frame <FRAME_PNG> | --demo) --output <REPORT_JSON>
+                               Offline: produce and atomically publish a single-frame Diego report (replaces tools/diego_report.py).
+    --diego-tutorial-pack [--frames <DIR>] [--output <DIR>] [--annotations <JSON>]
+                               Offline: build a reference Diego example pack from reviewed 648x400 crops (replaces tools/build_diego_tutorial_pack.py).
     --legacy-assets <anchors|rois|goals|wizwiki|import-wizwiki|placements|routines> ...
                                Offline: query retained ProjectMaelstrom UI anchors, HUD ROIs, W101GoalCards, WizWiki boss cheats (and KnowledgeDb import), W101FindPlacements, or RoutineGraphs.
     --plan-preview '{{"current":..,"goal":..,"actions":[..]}}'  GOAP plan preview (not executed).

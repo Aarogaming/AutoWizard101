@@ -1238,3 +1238,6 @@ tools/maelstrom_mcp_server.py => crates/maelstrom-platform/src/mcp_host.rs
 tools/tests/test_maelstrom_mcp_server.py => crates/maelstrom-platform/src/mcp_host.rs
 crates/maelstrom-ffi/Cargo.toml => docs/LEGACY_SURFACE_RETIREMENT_PLAN.md
 crates/maelstrom-ffi/src/lib.rs => docs/LEGACY_SURFACE_RETIREMENT_PLAN.md
+tools/diego_report.py => crates/maelstrom-platform/src/offline_diego_tools.rs
+tools/build_diego_tutorial_pack.py => crates/maelstrom-platform/src/offline_diego_tools.rs
+tools/tests/test_diego_coordination.py => crates/maelstrom-platform/src/offline_diego_tools.rs
