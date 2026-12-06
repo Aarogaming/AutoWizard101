@@ -19,6 +19,18 @@ Clean detached worktree at `abe34e18` plus this task's code: `cargo xtask check`
 `maelstrom-platform` lib with `w101-builtin` 250 passed, 1 ignored; `data_server` without the
 feature 9 passed. No live run.
 
+## Uniform contract (`90e0a4b6`)
+
+Every module without its own `REGISTRY` now gets a discovered entry from
+`maelstrom-platform/build.rs`. These state only what source text shows and claim no behaviour.
+33 modules that nothing appears to use are listed in
+`crates/maelstrom-platform/tests/unused_modules.txt`. None has been wired yet.
+
+Evidence: clean detached worktree at `04630c7d` plus this change: `cargo xtask check` passed;
+`maelstrom-platform` lib with `w101-builtin` 252 passed, 1 ignored; `data_server` without the
+feature 11 passed; `maelstrom-core` `data_service` 18 passed. The commit gate then passed. No live
+run.
+
 ## For Codex
 
 The isolated navigation provider binding (`mc-registry-7bbf6a84`, `data_server.rs`) is not in this
