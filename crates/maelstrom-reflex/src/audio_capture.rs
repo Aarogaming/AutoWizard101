@@ -61,6 +61,37 @@ pub fn detect_pcm_cue_energy(samples: &[f32], sample_rate: f32, target_hz: f32) 
     (power / (samples.len() as f32)).max(0.0)
 }
 
+use maelstrom_core::data_service::{Capability, CapabilityProvider};
+
+/// Contract of `reflex.audio.cue-energy`: Goertzel energy of one frequency in a PCM slice.
+pub struct MeasureCueEnergy;
+
+/// Mono PCM and the frequency to measure; saved or synthetic samples only, never a device.
+pub struct CueEnergyRequest<'a> {
+    /// Mono-mixed samples in `[-1.0, 1.0]`.
+    pub samples: &'a [f32],
+    /// Sampling rate of `samples` in hertz.
+    pub sample_rate: f32,
+    /// Cue frequency to measure in hertz.
+    pub target_hz: f32,
+}
+
+impl Capability for MeasureCueEnergy {
+    const ID: &'static str = "reflex.audio.cue-energy";
+    type Request<'a> = CueEnergyRequest<'a>;
+    type Response = f32;
+}
+
+/// Answers [`MeasureCueEnergy`] with [`detect_pcm_cue_energy`]; opens no audio device.
+pub struct CueEnergyMeter;
+
+impl CapabilityProvider<MeasureCueEnergy> for CueEnergyMeter {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: CueEnergyRequest<'_>) -> f32 {
+        detect_pcm_cue_energy(r.samples, r.sample_rate, r.target_hz)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

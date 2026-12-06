@@ -126,6 +126,50 @@ unsafe fn dot_hv10k_avx2(a: &TernaryHv10k, b: &TernaryHv10k) -> i32 {
     (pos_acc as i32) - (neg_acc as i32)
 }
 
+use maelstrom_core::data_service::{Capability, CapabilityProvider};
+
+/// Contract of `reflex.classify.simd-hdc`: bind two hypervectors and measure similarity.
+pub struct BindAndCompare;
+
+/// The two hypervectors, borrowed.
+pub struct HdcPair<'a> {
+    /// Left operand.
+    pub a: &'a TernaryHv10k,
+    /// Right operand.
+    pub b: &'a TernaryHv10k,
+}
+
+/// Fast-path results beside the scalar oracle's, so a caller can see them agree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HdcComparison {
+    /// Dot product from [`simd_dot_hv10k`].
+    pub dot: i32,
+    /// Dot product from the scalar reference.
+    pub scalar_dot: i32,
+    /// Whether [`simd_bind_hv10k`] equals the scalar bind bit for bit.
+    pub bind_matches_scalar: bool,
+}
+
+impl Capability for BindAndCompare {
+    const ID: &'static str = "reflex.classify.simd-hdc";
+    type Request<'a> = HdcPair<'a>;
+    type Response = HdcComparison;
+}
+
+/// Answers [`BindAndCompare`] with the AVX2 path (scalar fallback) and the scalar oracle.
+pub struct HdcComparer;
+
+impl CapabilityProvider<BindAndCompare> for HdcComparer {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: HdcPair<'_>) -> HdcComparison {
+        HdcComparison {
+            dot: simd_dot_hv10k(r.a, r.b),
+            scalar_dot: r.a.dot_zero_multiply(r.b),
+            bind_matches_scalar: simd_bind_hv10k(r.a, r.b) == r.a.bind(r.b),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -142,6 +142,37 @@ pub fn encode_wav_pcm16_mono(sample_rate_hz: u32, samples: &[f32]) -> Vec<u8> {
     buf
 }
 
+use maelstrom_core::data_service::{Capability, CapabilityProvider};
+
+/// Contract of `reflex.audio.goertzel-cues`: the best-SNR cue of a pack found in PCM.
+pub struct MatchAudioCues;
+
+/// Mono PCM and the cue pack to test it against; saved or synthetic samples only.
+pub struct CueMatchRequest<'a> {
+    /// Mono samples in `[-1.0, 1.0]`.
+    pub samples: &'a [f32],
+    /// Sampling rate of `samples` in hertz.
+    pub sample_rate_hz: f32,
+    /// Candidate cues; the highest-SNR passing one wins.
+    pub cues: &'a [AudioCueSpec],
+}
+
+impl Capability for MatchAudioCues {
+    const ID: &'static str = "reflex.audio.goertzel-cues";
+    type Request<'a> = CueMatchRequest<'a>;
+    type Response = Option<AudioCueMatch>;
+}
+
+/// Answers [`MatchAudioCues`] with [`detect_audio_cue_pack`]; reads no device.
+pub struct CuePackMatcher;
+
+impl CapabilityProvider<MatchAudioCues> for CuePackMatcher {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: CueMatchRequest<'_>) -> Option<AudioCueMatch> {
+        detect_audio_cue_pack(r.samples, r.sample_rate_hz, r.cues)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

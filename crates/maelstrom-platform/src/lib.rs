@@ -44,6 +44,7 @@ pub mod mpck_tools;
 pub mod offline_game_pack;
 pub mod navigation_inspect;
 pub mod offline_inspect;
+pub mod offline_reflex_tools;
 pub mod onboard_attach;
 pub mod operation_scheduler;
 pub mod overlay_renderer;

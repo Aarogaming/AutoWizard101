@@ -77,6 +77,11 @@ OPTIONS:
                                Offline: digest a saved raw frame, or compare two.
     --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
     --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
+    --cue-energy <wav> --hz F  Goertzel energy of one frequency in a saved 16-bit mono WAV.
+    --audio-cues <wav> --cue id:target_hz:offband_hz:min_power:min_snr  Best cue match (repeatable).
+    --flow-synthetic WxH [--shift PX] [--threshold PX]  Motion class on generated frames.
+    --kinetic-replay N [--capacity C]  Replay N synthetic frames through a private bounded ring.
+    --hdc-compare SEED_A,SEED_B  Bind two seeded hypervectors; reports fast path vs scalar.
     --fuse-hand <SNAPSHOT> --frame <BGRA> --width <W> --height <H> --slots <RECTS>
                                Offline: set a saved host snapshot beside a saved frame; reports conflicts.
     --pet-dance <SAMPLES> --expected <3..7>
@@ -254,6 +259,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
+    if let Some(report) =
+        maelstrom_platform::offline_reflex_tools::run(&args, registry().categorized.modules())
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());

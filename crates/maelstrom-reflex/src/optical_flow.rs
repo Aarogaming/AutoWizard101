@@ -132,6 +132,50 @@ pub fn estimate_luma_flow(
     })
 }
 
+use maelstrom_core::data_service::{Capability, CapabilityProvider};
+
+/// Contract of `reflex.vision.optical-flow`: motion class of two luma frames.
+pub struct ClassifyFlow;
+
+/// Two same-sized f32 luma frames and the stagnation rules; frames are caller-supplied data.
+pub struct FlowRequest<'a> {
+    /// Earlier frame, row-major `width * height`.
+    pub prev_luma: &'a [f32],
+    /// Later frame, same size.
+    pub next_luma: &'a [f32],
+    /// Frame width in pixels.
+    pub width: u32,
+    /// Frame height in pixels.
+    pub height: u32,
+    /// Mean displacement in pixels below which the scene counts as stagnant.
+    pub stagnant_threshold_px: f32,
+    /// Fewest tracked corners for a confident verdict.
+    pub min_tracked_features: usize,
+}
+
+impl Capability for ClassifyFlow {
+    const ID: &'static str = "reflex.vision.optical-flow";
+    type Request<'a> = FlowRequest<'a>;
+    type Response = Result<(OpticalFlowEstimate, FlowMotionClass), String>;
+}
+
+/// Answers [`ClassifyFlow`] with [`classify_luma_flow`]; touches no capture source.
+pub struct FlowClassifier;
+
+impl CapabilityProvider<ClassifyFlow> for FlowClassifier {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: FlowRequest<'_>) -> Result<(OpticalFlowEstimate, FlowMotionClass), String> {
+        classify_luma_flow(
+            r.prev_luma,
+            r.next_luma,
+            r.width,
+            r.height,
+            r.stagnant_threshold_px,
+            r.min_tracked_features,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

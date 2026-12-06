@@ -14,10 +14,5 @@ maelstrom_platform::keybind_import
 maelstrom_platform::menu_vlm
 maelstrom_platform::session_lifecycle
 maelstrom_platform::telemetry_oracle
-maelstrom_reflex::audio_capture
-maelstrom_reflex::audio_reflex
-maelstrom_reflex::kinetic_bus
-maelstrom_reflex::optical_flow
 maelstrom_reflex::reflex_coordinator
-maelstrom_reflex::simd_hdc
 maelstrom_w101::encounter_reactions

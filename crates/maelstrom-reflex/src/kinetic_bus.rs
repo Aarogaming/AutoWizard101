@@ -77,6 +77,61 @@ impl SharedKineticSnapshot {
     }
 }
 
+use maelstrom_core::data_service::{Capability, CapabilityProvider};
+
+/// Contract of `reflex.transport.kinetic-ring`: replay frames through a bounded ring.
+pub struct ReplayKineticRing;
+
+/// Ring capacity and the synthetic frames to push, in order.
+pub struct KineticReplayRequest<'a> {
+    /// Ring slots; frames beyond it are counted as dropped, never blocked on.
+    pub capacity: usize,
+    /// Frames offered to the producer end.
+    pub frames: &'a [KineticTickFrame],
+}
+
+/// What the consumer end saw after the replay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KineticReplayOutcome {
+    /// Frames drained in FIFO order.
+    pub drained: Vec<KineticTickFrame>,
+    /// Frames refused because the ring was full.
+    pub dropped: usize,
+    /// Snapshot stored from the last drained frame.
+    pub snapshot: KineticStateSnapshot,
+}
+
+impl Capability for ReplayKineticRing {
+    const ID: &'static str = "reflex.transport.kinetic-ring";
+    type Request<'a> = KineticReplayRequest<'a>;
+    type Response = KineticReplayOutcome;
+}
+
+/// Answers [`ReplayKineticRing`] on a private ring; shares nothing with a live bus.
+pub struct KineticReplayer;
+
+impl CapabilityProvider<ReplayKineticRing> for KineticReplayer {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: KineticReplayRequest<'_>) -> KineticReplayOutcome {
+        let (mut prod, mut cons) = create_kinetic_ring(r.capacity.max(1));
+        let dropped = r.frames.iter().filter(|f| prod.push(**f).is_err()).count();
+        let mut drained = Vec::new();
+        while let Ok(f) = cons.pop() {
+            drained.push(f);
+        }
+        let shared = SharedKineticSnapshot::default();
+        shared.store(KineticStateSnapshot {
+            last_frame_seq: drained.last().map_or(0, |f| f.frame_seq),
+            ..KineticStateSnapshot::default()
+        });
+        KineticReplayOutcome {
+            drained,
+            dropped,
+            snapshot: (*shared.load()).clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
