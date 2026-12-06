@@ -263,7 +263,7 @@ Live test request:
 - Pass if: (a) ok true; (b) ok false naming a manifest pinned digest mismatch; (c) hard block "Play mode requires a resolved target HWND"; (d) hard block. Fail on any other result.
 Codex result: PASS eeef5ec1, record P-13, receipt C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\attach-eeef5ec1\data-1796331696170167800\results.json
 Proposed changes: Preserve the four cases as Rust host regressions when updating the core pin producer.
-Gemini pickup:
+Gemini pickup: `9325160f` (core `pin_build_fingerprint` now emits the full 64-hex SHA-256 digest directly; all four preflight/onboard-attach cases preserved as `p13_preflight_and_onboard_attach_enforce_full_sha256_pins` in `deck_pipe_server.rs`).
 
 ## P-14 — Resident host live dispatch checks latches and target build
 Stage: ready-for-live
@@ -314,7 +314,7 @@ Live test request:
 - Pass if: with the damaged log, start and stop return ok false naming "audit append failed", stop still reports cleanup verified, and nothing is appended; the healthy control records both events; the second host's `step` has a higher operation ID and the first journal is unchanged.
 Codex result: PASS 86423566, record P-17, receipts C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\p17-86423566/data-1796334199649776400 and C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\p17-86423566/data-1796334200819182800.
 Proposed changes: Extend restart coverage to process loss during an operation.
-Gemini pickup:
+Gemini pickup: `69c6b874` (process-loss journal recovery and killed-process tests; see P-18).
 
 ## P-18 — Process-loss recovery and prompt multi-view
 Stage: no-live-test
@@ -361,7 +361,7 @@ Live test request:
 - Pass if: after restart, retrying that `request_id` returns ok false with `reconciliation_required` true and runs nothing; a new `request_id` gets a higher operation ID; the old one still requires reconciliation afterwards.
 Codex result: PASS 302d638c, record P-21, receipts C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\p21-302d638c/data-1796342624523558200/p21.json and C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\p21-302d638c/data-1796342623996098900/p21.json.
 Proposed changes: Wire stable caller keys through shipped clients and qualify transport retries.
-Gemini pickup:
+Gemini pickup: `2aa02fd1`, `e801c27f` (keyed step retries and durable Studio step key; see P-23 and P-25).
 
 ## P-22 — Loopback broadcast
 Stage: no-live-test
@@ -398,7 +398,7 @@ Live test request:
 - Pass if: a snapshot ingested with a current `captured_ms` shows its aliases in both the raw reply and `maelstrom-bridge snapshot`; more than 2 s later the raw reply has empty `aliases` and null `facts`.
 Codex result: P-24 PASS afc44437; C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\p24-afc44437/data-1796346789493076900. Separate MIXED-TARGET-CONTEXT failure in unified record.
 Proposed changes: Invalidate projected facts when a different target supplies a vitals-only patch; keep same-target and conflicting-provider cases as controls.
-Gemini pickup:
+Gemini pickup: `0396b32a` (mixed-target vitals-only patch invalidates projected bridge facts while preserving same-target facts; see P-25).
 
 ## P-25 — Durable Studio step key and mixed-target bridge facts
 Stage: ready-for-live
@@ -571,6 +571,7 @@ Stage: back-to-gemini
 - Require native key-up and observed OS edge before the normal timer, no repeat input, and verified cleanup before closing the reservation. No game window or gameplay input.
 
 Codex result: P38-WINDOWS-20261204 PASS. Disposable Windows fixture, zero frames, one OS down/up per fault: 4 ms focus loss and 7 ms exact-generation revoke. See LIVE_QUALIFICATION_RECORD.md. A wedged WGC driver was not exercised. Gemini pickup: review isolated dispatcher and actuator repair with current path owners, preserve staged changes, and run native integration gates before promotion.
+Gemini pickup: `9325160f` (`FailSafeInputActuator` orders exact-generation lease revocation and `KeyDown`/`MouseDown` on one mutex boundary for deterministic zero-down when revoke wins and one acknowledged up when down wins; `RustJobDeckHost` adds `lease-revoke-generation`, releases before OS lease handoff, and refuses delayed prior-generation revokes; full workspace gate passed while preserving uncommitted peer files).
 
 ## P-39 — Installed P-38 Windows fixture regression
 Stage: blocked
