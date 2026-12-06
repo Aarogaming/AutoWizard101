@@ -41,6 +41,19 @@ pub struct ClientCalibrationReport {
     pub timestamp_utc: DateTime<Utc>,
 }
 
+impl ClientCalibrationReport {
+    /// Details of every failed check, or `None` when the window is ready for operations.
+    pub fn failure_reason(&self) -> Option<String> {
+        let failed: Vec<&str> = self
+            .checks
+            .iter()
+            .filter(|c| c.status == CalibrationStatus::Failed)
+            .map(|c| c.details.as_str())
+            .collect();
+        (!self.is_ready_for_operations).then(|| failed.join("; "))
+    }
+}
+
 pub fn calibrate_window_geometry(width: u32, height: u32) -> ClientCalibrationReport {
     let mut checks = Vec::new();
     let mut ready = true;

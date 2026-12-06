@@ -17,7 +17,6 @@ maelstrom_navigation::planner
 maelstrom_navigation::prompt
 maelstrom_navigation::rust::core_waypoint_feedback
 maelstrom_navigation::world
-maelstrom_platform::calibration
 maelstrom_platform::combat_fusion
 maelstrom_platform::keybind_import
 maelstrom_platform::menu_vlm

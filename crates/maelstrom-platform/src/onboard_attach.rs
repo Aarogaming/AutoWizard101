@@ -19,6 +19,7 @@ use maelstrom_core::skeleton_autofill::{
 };
 
 use crate::adapter_sensors::parse_hud_calib_rois;
+use crate::calibration::calibrate_window_geometry;
 use crate::client_probe::{verify_target_identity, ClientProcessProbe, TargetIdentityRule};
 use crate::knowledge_db::build_knowledge_revision_index;
 
@@ -114,7 +115,8 @@ pub fn enumerate_windows_by_process_image(_expected_exe_basename: &str) -> Vec<(
 /// - `manifest.json` is missing or invalid,
 /// - `mode == Play` without `lease_held == true` or without a pinned `game_build_fingerprint`,
 /// - `profile == PromotionWave` without a pinned `game_build_fingerprint`,
-/// - `profile == GuardedImpl` without a resolved `HWND`, or
+/// - `profile == GuardedImpl` without a resolved `HWND`,
+/// - `mode == Play` against a window whose client area is under 800x600 or unreadable, or
 /// - `expected_build_fingerprint` / `expected_image_sha256` fails `verify_target_identity`.
 pub fn evaluate_attach_packet(
     games_dir: Option<&Path>,
@@ -225,6 +227,11 @@ pub fn evaluate_attach_packet(
                 return make_hard_block(
                     "UIPI privilege mismatch: target window is elevated (Administrator) while Maelstrom is running un-elevated; SendInput would be dropped".to_string(),
                 );
+            }
+            // A minimized, vanished or undersized window cannot be played from observations.
+            let geometry = calibrate_window_geometry(edge.client_width, edge.client_height);
+            if let Some(reason) = geometry.failure_reason() {
+                return make_hard_block(format!("window calibration failed: {reason}"));
             }
         }
         // Enforce pinned manifest build fingerprints by default even when the caller omits
@@ -539,5 +546,43 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("unpinned manifest"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn play_refuses_a_window_with_no_readable_client_area() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().join("minecraft");
+        fs::create_dir_all(&mc).unwrap();
+        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        fs::write(
+            mc.join("manifest.json"),
+            format!(
+                r#"{{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4-sha256:{sha}"}}"#
+            ),
+        )
+        .unwrap();
+        let probe = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 9001,
+                image_hash: sha.into(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+        let mut packet = AttachPacket::observe_dry_run("minecraft");
+        // Not a window handle, so Windows reports no client area.
+        packet.hwnd = Some(0x4242);
+        let observe =
+            evaluate_attach_packet(Some(tmp.path()), &packet, false, &probe, None, None, false);
+        assert_eq!(observe.disposition, OnboardTerminalDisposition::Complete);
+        packet.mode = OnboardPermissionMode::Play;
+        let play =
+            evaluate_attach_packet(Some(tmp.path()), &packet, true, &probe, None, None, false);
+        assert_eq!(play.disposition, OnboardTerminalDisposition::HardBlock);
+        assert!(play
+            .block_reason
+            .unwrap_or_default()
+            .starts_with("window calibration failed: Resolution 0x0"));
     }
 }

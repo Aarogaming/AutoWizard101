@@ -24,12 +24,19 @@ feature 9 passed. No live run.
 Every module without its own `REGISTRY` now gets a discovered entry from
 `maelstrom-platform/build.rs`. These state only what source text shows and claim no behaviour.
 33 modules that nothing appears to use are listed in
-`crates/maelstrom-platform/tests/unused_modules.txt`. None has been wired yet.
+`crates/maelstrom-platform/tests/unused_modules.txt`. None had been wired at that commit.
 
 Evidence: clean detached worktree at `04630c7d` plus this change: `cargo xtask check` passed;
 `maelstrom-platform` lib with `w101-builtin` 252 passed, 1 ignored; `data_server` without the
 feature 11 passed; `maelstrom-core` `data_service` 18 passed. The commit gate then passed. No live
 run.
+
+## First wiring
+
+`calibration` now gates onboard attach: Play is refused when the target window's client area is
+under 800x600 or unreadable, leaving 32 listed modules. The 800x600 floor is the one the module
+carried over from the C# calibrator. Clean detached worktree: `maelstrom-platform` lib with
+`w101-builtin` 253 passed, 1 ignored. No live run.
 
 ## For Codex
 
