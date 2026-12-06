@@ -18,9 +18,10 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     calls: &[],
 };
 
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +76,8 @@ impl CausalDag {
         true
     }
 
-    /// Solves backward from `goal_state` to `current_state` over verified edges.
+    /// Solves backward from `goal_state` to `current_state` over verified edges using
+    /// minimum-cost Dijkstra over `CausalEdge::cost`.
     pub fn solve_backward(&self, current_state: &str, goal_state: &str) -> DagSolveResult {
         if current_state == goal_state {
             return DagSolveResult::Solved(Vec::new());
@@ -88,36 +90,51 @@ impl CausalDag {
             }
         }
 
-        let mut queue = VecDeque::new();
-        let mut visited = BTreeSet::new();
+        let mut heap: BinaryHeap<Reverse<(u64, &str)>> = BinaryHeap::new();
+        let mut dist: BTreeMap<&str, u64> = BTreeMap::new();
         let mut next_hop: BTreeMap<&str, &CausalEdge> = BTreeMap::new();
-        queue.push_back(goal_state);
-        visited.insert(goal_state);
+        dist.insert(goal_state, 0);
+        heap.push(Reverse((0, goal_state)));
 
-        while let Some(state) = queue.pop_front() {
+        while let Some(Reverse((cost, state))) = heap.pop() {
+            if dist.get(state).copied().unwrap_or(u64::MAX) < cost {
+                continue;
+            }
             if state == current_state {
                 let mut plan = Vec::new();
                 let mut cursor = current_state;
+                let mut seen = BTreeSet::new();
                 while cursor != goal_state {
-                    let edge = next_hop[cursor];
+                    if !seen.insert(cursor) {
+                        break;
+                    }
+                    let Some(&edge) = next_hop.get(cursor) else {
+                        break;
+                    };
                     plan.push(edge.card_id.clone());
                     cursor = edge.to_state.as_str();
                 }
-                return DagSolveResult::Solved(plan);
+                if cursor == goal_state {
+                    return DagSolveResult::Solved(plan);
+                }
+                break;
             }
             if let Some(incoming) = rev_adj.get(state) {
                 for &edge in incoming {
                     let prev = edge.from_state.as_str();
-                    if visited.insert(prev) {
+                    let next_cost = cost.saturating_add(u64::from(edge.cost));
+                    let best = dist.get(prev).copied().unwrap_or(u64::MAX);
+                    if next_cost < best {
+                        dist.insert(prev, next_cost);
                         next_hop.insert(prev, edge);
-                        queue.push_back(prev);
+                        heap.push(Reverse((next_cost, prev)));
                     }
                 }
             }
         }
 
         DagSolveResult::MissingBridge {
-            frontier_states: visited.into_iter().map(|s| s.to_string()).collect(),
+            frontier_states: dist.into_keys().map(|s| s.to_string()).collect(),
             goal_state: goal_state.to_string(),
         }
     }
@@ -185,6 +202,37 @@ mod tests {
                 "open_bench".into(),
                 "craft_planks".into(),
             ])
+        );
+    }
+
+    #[test]
+    fn causal_dag_prefers_lower_total_cost_over_fewer_hops() {
+        let mut dag = CausalDag::default();
+        dag.add_edge(CausalEdge {
+            card_id: "expensive_direct".into(),
+            from_state: "start".into(),
+            to_state: "goal".into(),
+            cost: 100,
+            verified: true,
+        });
+        dag.add_edge(CausalEdge {
+            card_id: "cheap_step_1".into(),
+            from_state: "start".into(),
+            to_state: "mid".into(),
+            cost: 1,
+            verified: true,
+        });
+        dag.add_edge(CausalEdge {
+            card_id: "cheap_step_2".into(),
+            from_state: "mid".into(),
+            to_state: "goal".into(),
+            cost: 2,
+            verified: true,
+        });
+
+        assert_eq!(
+            dag.solve_backward("start", "goal"),
+            DagSolveResult::Solved(alloc::vec!["cheap_step_1".into(), "cheap_step_2".into()])
         );
     }
 }

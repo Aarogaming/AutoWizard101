@@ -475,6 +475,9 @@ pub struct ContextDomainState {
     pub inventory: Option<InventoryObservation>,
     #[serde(default)]
     pub inventory_source: Option<ObservationIdentity>,
+    /// Optional advisory menu transcription observation published by `menu_vlm::publish_advisory`.
+    #[serde(default)]
+    pub menu_text_observation: Option<serde_json::Value>,
 }
 
 impl Default for ContextDomainState {
@@ -507,6 +510,7 @@ impl Default for ContextDomainState {
             tracked_quest: None,
             inventory: None,
             inventory_source: None,
+            menu_text_observation: None,
         }
     }
 }

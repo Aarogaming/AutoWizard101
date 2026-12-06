@@ -3,9 +3,7 @@
 //!
 //! Registered as `platform.vision.menu-transcribe` so the data service can route to it; the
 //! only side effect is one bounded HTTP request to a model the user runs on this machine.
-use maelstrom_core::data_service::{
-    Capability, CapabilityProvider, CallSpec, ModuleRegistry,
-};
+use maelstrom_core::data_service::{CallSpec, Capability, CapabilityProvider, ModuleRegistry};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -52,8 +50,12 @@ pub struct LoopbackTranscriber;
 
 impl CapabilityProvider<TranscribeMenu> for LoopbackTranscriber {
     const REGISTRY: &'static ModuleRegistry = &REGISTRY;
-    fn invoke(&self, (addr, r): (std::net::SocketAddr, MenuRegion<'_>)) -> std::result::Result<Labels, String> {
-        transcribe_at(addr, r.model, r.pixels, r.width, r.height, r.count).map_err(|e| e.to_string())
+    fn invoke(
+        &self,
+        (addr, r): (std::net::SocketAddr, MenuRegion<'_>),
+    ) -> std::result::Result<Labels, String> {
+        transcribe_at(addr, r.model, r.pixels, r.width, r.height, r.count)
+            .map_err(|e| e.to_string())
     }
 }
 use serde::{Deserialize, Serialize};
@@ -288,5 +290,23 @@ mod tests {
         let remote = SocketAddr::from(([192, 0, 2, 1], 11434));
         assert!(transcribe_at(remote, "m", &pixels, 16, 16, 2).is_err());
         assert!(transcribe_at(fake_model(OK), "m", &pixels, 16, 15, 2).is_err());
+    }
+
+    #[test]
+    fn publish_advisory_round_trips_menu_text_observation_to_context_subscriber() {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+        let mut server = crate::data_server::MaelstromDataServer::new("menu-vlm-test");
+        let rx = server.subscribe_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let _initial = rx.recv().unwrap();
+
+        let obs = serde_json::json!({
+            "source": "offline-test",
+            "labels": ["Resume Game", "Settings"],
+            "stale": false,
+            "may_dispatch": false,
+        });
+        assert!(publish_advisory(&mut server, &obs).unwrap());
+        let msg = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+        assert_eq!(msg.context.unwrap().menu_text_observation, Some(obs));
     }
 }

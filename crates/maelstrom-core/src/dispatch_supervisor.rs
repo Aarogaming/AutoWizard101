@@ -19,7 +19,10 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         capability: "core.safety.dispatch-gate",
         inputs: &["pause-triggers", "clock"],
         outputs: &["dispatch-snapshot"],
-        subscribes: &[crate::data_service::DataTopic::Governance, crate::data_service::DataTopic::Actions],
+        subscribes: &[
+            crate::data_service::DataTopic::Governance,
+            crate::data_service::DataTopic::Actions,
+        ],
         publishes: &[],
     }],
     calls: &[],
@@ -188,10 +191,12 @@ impl DispatchSupervisor {
         }
     }
 
+    /// Starts dispatch from the initial [`DispatchState::Idle`] state.
+    ///
+    /// Fails closed (no-op) from every non-Idle state so no caller can bypass an implicit pause,
+    /// pre-resume countdown, PackML fault hold, explicit latch, or stop state.
     pub fn start(&mut self, _now_ms: f64) {
-        if self.explicit_latch
-            || matches!(self.state, DispatchState::Stopped | DispatchState::Stopping)
-        {
+        if self.explicit_latch || self.state != DispatchState::Idle {
             return;
         }
         self.state = DispatchState::Running;
@@ -201,23 +206,35 @@ impl DispatchSupervisor {
     }
 
     /// Triggers an implicit pause from loading, focus loss, or user mouse/keyboard activity.
+    ///
+    /// Never overwrites `Holding`, `Stopping`, `Stopped`, or an active `explicit_latch`.
+    /// Sustained pause triggers while already `ImplicitlyPaused` refresh `paused_at_ms` so the
+    /// quiet window only begins after the trigger actually clears.
     pub fn implicit_pause(&mut self, trigger: PauseTrigger, now_ms: f64) {
-        if self.explicit_latch
-            || matches!(self.state, DispatchState::Stopped | DispatchState::Stopping)
+        if trigger == PauseTrigger::None
+            || self.explicit_latch
+            || matches!(
+                self.state,
+                DispatchState::Stopped | DispatchState::Stopping | DispatchState::Holding
+            )
         {
             return;
         }
-        // If already implicitly paused and fresh mouse activity arrives, restart quiet window
+        let safe_now = if now_ms.is_finite() {
+            now_ms
+        } else {
+            f64::INFINITY
+        };
         if self.state == DispatchState::ImplicitlyPaused {
-            if trigger == PauseTrigger::MouseActivity {
-                self.paused_at_ms = now_ms;
-            }
+            self.trigger = trigger;
+            self.paused_at_ms = safe_now;
+            self.reason = String::from(trigger.reason_str());
             return;
         }
         // A fresh activity trigger during pre-resume countdown cancels that countdown and restarts quiet window
         self.state = DispatchState::ImplicitlyPaused;
         self.trigger = trigger;
-        self.paused_at_ms = now_ms;
+        self.paused_at_ms = safe_now;
         self.countdown_started_at_ms = -1.0;
         self.reason = String::from(trigger.reason_str());
     }
@@ -242,10 +259,10 @@ impl DispatchSupervisor {
         self.reason = String::from("stopped");
     }
 
-    /// Resumes dispatch from SAFE mode or after an explicit pause.
-    /// Fails if stopped, unverified, or recovery hold required.
+    /// Resumes dispatch from SAFE mode or after an explicit pause / fault hold.
+    /// Fails if stopped, stopping, unverified, or recovery hold required.
     pub fn resume(&mut self, _now_ms: f64, is_verified: bool, recovery_required: bool) -> bool {
-        if self.state == DispatchState::Stopped {
+        if matches!(self.state, DispatchState::Stopped | DispatchState::Stopping) {
             return false;
         }
         if !is_verified || recovery_required {
@@ -261,9 +278,17 @@ impl DispatchSupervisor {
 
     /// Advances implicit pause timers. In NORMAL mode, transitions to ResumePending
     /// after sustained quiet, and auto-resumes to Running after countdown.
-    /// Re-checks verification at every tick.
+    /// Re-checks verification at every tick and fails closed on non-finite timestamps/windows.
     pub fn observe(&mut self, now_ms: f64, is_verified: bool, recovery_required: bool) {
         if self.mode != OperatingMode::Normal || self.explicit_latch {
+            return;
+        }
+        if !now_ms.is_finite()
+            || !self.quiet_required_ms.is_finite()
+            || !self.resume_countdown_ms.is_finite()
+            || self.quiet_required_ms < 0.0
+            || self.resume_countdown_ms < 0.0
+        {
             return;
         }
 
@@ -273,7 +298,9 @@ impl DispatchSupervisor {
                 self.reason = String::from("verification-withheld");
                 return;
             }
-            if (now_ms - self.paused_at_ms) < self.quiet_required_ms {
+            if !self.paused_at_ms.is_finite()
+                || !((now_ms - self.paused_at_ms) >= self.quiet_required_ms)
+            {
                 return;
             }
             // Sustained quiet window satisfied -> begin visible countdown
@@ -293,7 +320,10 @@ impl DispatchSupervisor {
                 self.reason = String::from("verification-withheld");
                 return;
             }
-            if (now_ms - self.countdown_started_at_ms) < self.resume_countdown_ms {
+            if !self.countdown_started_at_ms.is_finite()
+                || self.countdown_started_at_ms < 0.0
+                || !((now_ms - self.countdown_started_at_ms) >= self.resume_countdown_ms)
+            {
                 return;
             }
             // Countdown complete -> auto-resume to Running
@@ -307,7 +337,7 @@ impl DispatchSupervisor {
     /// Enters PackML `Holding` (internal fault: watchdog trip, snag, missed click).
     /// Distinct from `ImplicitlyPaused` (`Suspending` external stall) and never auto-resumes.
     pub fn enter_hold(&mut self, fault_reason: impl Into<String>) {
-        if self.state == DispatchState::Stopped {
+        if matches!(self.state, DispatchState::Stopped | DispatchState::Stopping) {
             return;
         }
         self.state = DispatchState::Holding;
@@ -500,5 +530,75 @@ mod tests {
         assert_eq!(snap2.quiet_elapsed_ms, 4000.0);
         // 1000ms into 3000ms countdown -> 2000ms remaining
         assert_eq!(snap2.countdown_remaining_ms, 2000.0);
+    }
+
+    #[test]
+    fn start_cannot_bypass_pause_countdown_or_hold() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        supervisor.implicit_pause(PauseTrigger::MouseActivity, 100.0);
+        supervisor.start(200.0);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+
+        supervisor.observe(3100.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+        supervisor.start(3200.0);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+
+        supervisor.enter_hold("watchdog-trip");
+        supervisor.start(3300.0);
+        assert_eq!(supervisor.state(), DispatchState::Holding);
+        assert!(!supervisor.may_dispatch(true, false));
+    }
+
+    #[test]
+    fn implicit_pause_cannot_overwrite_holding_fault_to_enable_auto_resume() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        supervisor.enter_hold("missed-click");
+
+        // External stalls must not demote Holding into ImplicitlyPaused.
+        supervisor.implicit_pause(PauseTrigger::MouseActivity, 100.0);
+        supervisor.implicit_pause(PauseTrigger::Loading, 200.0);
+        supervisor.implicit_pause(PauseTrigger::FocusLost, 300.0);
+        assert_eq!(supervisor.state(), DispatchState::Holding);
+
+        supervisor.observe(100_000.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::Holding);
+        assert!(!supervisor.may_dispatch(true, false));
+    }
+
+    #[test]
+    fn sustained_loading_or_focus_loss_resets_quiet_window_until_cleared() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+
+        // Sustained loading for 10 seconds with observe() called every tick.
+        for t in (100..=10_100).step_by(500) {
+            let t_f = t as f64;
+            supervisor.implicit_pause(PauseTrigger::Loading, t_f);
+            supervisor.observe(t_f, true, false);
+            assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+        }
+
+        // Loading clears after t = 10_100; quiet window must still require full 3000ms.
+        supervisor.observe(13_099.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+        supervisor.observe(13_100.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+    }
+
+    #[test]
+    fn observe_fails_closed_on_nan_timestamps_and_windows() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        supervisor.implicit_pause(PauseTrigger::MouseActivity, 100.0);
+
+        supervisor.observe(f64::NAN, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+
+        supervisor.quiet_required_ms = f64::NAN;
+        supervisor.observe(50_000.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
     }
 }

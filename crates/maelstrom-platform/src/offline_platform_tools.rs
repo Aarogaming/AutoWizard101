@@ -271,9 +271,9 @@ fn route_validate_tool(i: &Value) -> Result<Value, String> {
     {
         return Err("xs, ys, zs and clearances must have equal length".into());
     }
-    // The extern fn is safe to call: it null/length-checks, and our four Vecs outlive the call
-    // with exactly `count` elements each.
-    let ok = mn_route_validate(xs.len(), xs.as_ptr(), ys.as_ptr(), zs.as_ptr(), cl.as_ptr());
+    // SAFETY: All four Vecs are verified equal-length and outlive the call with `xs.len()` elements.
+    let ok =
+        unsafe { mn_route_validate(xs.len(), xs.as_ptr(), ys.as_ptr(), zs.as_ptr(), cl.as_ptr()) };
     Ok(json!({ "valid": ok == 1, "points": xs.len() }))
 }
 
@@ -287,15 +287,18 @@ fn direction_heading_tool(i: &Value) -> Result<Value, String> {
         c.push(num(d, "confidence")?);
     }
     let prev = i.get("previous").and_then(Value::as_f64);
-    let heading = mn_direction_heading(
-        num(i, "goal")?,
-        h.len(),
-        h.as_ptr(),
-        w.as_ptr(),
-        c.as_ptr(),
-        prev.unwrap_or(0.0),
-        i32::from(prev.is_some()),
-    );
+    // SAFETY: `h`, `w`, and `c` are built in lockstep (`len == h.len()`) and outlive the call.
+    let heading = unsafe {
+        mn_direction_heading(
+            num(i, "goal")?,
+            h.len(),
+            h.as_ptr(),
+            w.as_ptr(),
+            c.as_ptr(),
+            prev.unwrap_or(0.0),
+            i32::from(prev.is_some()),
+        )
+    };
     Ok(if heading.is_nan() {
         json!({ "resolved": false })
     } else {

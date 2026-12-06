@@ -8,7 +8,7 @@ use crate::influence::{DirectionField, DirectionFieldOptions, DirectionInfluence
 /// `xs`, `ys`, `zs`, and `clearances` must each be non-null and point to at least `count`
 /// readable `f64` elements when `1 <= count <= 4096`.
 #[no_mangle]
-pub extern "C" fn mn_route_validate(
+pub unsafe extern "C" fn mn_route_validate(
     count: usize,
     xs: *const f64,
     ys: *const f64,
@@ -47,7 +47,7 @@ pub extern "C" fn mn_route_validate(
 /// `headings`, `weights`, and `confidences` must be non-null and point to `count <= 4096`
 /// readable `f64` elements.
 #[no_mangle]
-pub extern "C" fn mn_direction_heading(
+pub unsafe extern "C" fn mn_direction_heading(
     goal: f64,
     count: usize,
     headings: *const f64,
