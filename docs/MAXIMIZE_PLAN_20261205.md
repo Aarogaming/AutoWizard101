@@ -55,3 +55,32 @@ stay unwired rather than be forced in.
 - Many modules may have one caller because the engine does not need them. The harness exists to
   show which ones change an outcome.
 - Findings not yet verified by running: whether the deck-pipe per-tick commands run in real play.
+
+## Progress and measured results (updated 2026-12-05)
+
+Landed (each through the gate, offline only): offline commands over every previously unused module
+except `reflex_coordinator`, `pack_store` and the `bazaar_bot` stub; the sensor adapter
+(`frame_sensors.rs`); the replay harness (`--replay-trace`) now driving the frame, the wake gate, the
+ternary screen classifier, the menu-control resolver and failure diagnosis; the menu-reading fallback
+(`menu_vlm`, `observed_control`) compiled in and registered; `--grid-diff` and `--plan-preview`.
+
+Measured (`cargo test -p maelstrom-reflex --release --test hdc_bench -- --ignored --nocapture`, one
+machine, one run, so indicative only):
+
+| Operation | AVX2 (`simd_hdc`) | Scalar reference |
+|---|---|---|
+| dot | 131.8 ns | 142.6 ns |
+| bind | 49.9 ns | 27.9 ns |
+
+Both paths agree on the results. The AVX2 dot is about 8% faster; the AVX2 bind is **slower** than the
+scalar version, which the compiler already vectorizes. So `simd_hdc` does not earn its keep as it
+stands. Do not wire it into a hot path; either fix the bind or drop the dispatch.
+
+Measured on the replay fixture: an identical frame scores 1000 permille against a pinned screen and a
+paused one 644, so the screen-match threshold is set to 800 (a starting value; it needs real recorded
+frames).
+
+Still open: supervisor scan and causal-DAG/ledger feed in the harness; the deck pipe's
+`multi-radix-canvas` command still takes hand-written updates (its file is claimed by other agents);
+canvas-versus-screenshot comparison for a model; a recorder that turns real sessions into traces;
+`observed_control` and `resident_observations` export decision (observed_control is now exported).
