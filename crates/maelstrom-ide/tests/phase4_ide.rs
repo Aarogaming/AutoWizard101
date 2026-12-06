@@ -18,6 +18,7 @@ fn test_phase4_ide_app_structure() {
         IdePane::GameSwitcher,
         IdePane::StudioWorkbench,
         IdePane::Operations,
+        IdePane::RoundTable,
         IdePane::DuelCircle,
         IdePane::SpellbookLibrary,
         IdePane::EnchantmentInspector,

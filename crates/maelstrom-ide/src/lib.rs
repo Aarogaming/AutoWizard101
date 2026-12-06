@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 mod native_poll;
 mod operations;
+pub mod round_table;
 use native_poll::NativePoll;
 /// Bootstrap executor for the offline Operations pane.
 pub use operations::Execute as OperationsExecutor;
@@ -52,12 +53,13 @@ impl Default for IdeWorkspaceConfig {
     }
 }
 
-/// Enum representing the five panes of the Spellbook IDE.
+/// Dockable panes of the native Studio workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum IdePane {
     GameSwitcher,
     StudioWorkbench,
     Operations,
+    RoundTable,
     DuelCircle,
     SpellbookLibrary,
     EnchantmentInspector,
@@ -68,6 +70,7 @@ impl std::fmt::Display for IdePane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             IdePane::Operations => "Operations",
+            IdePane::RoundTable => "Round Table",
             IdePane::GameSwitcher => "Activity Bar & Client Switcher",
             IdePane::StudioWorkbench => "Maelstrom Studio (4-Zone)",
             IdePane::DuelCircle => "Duel Circle (Execution Queue)",
@@ -117,6 +120,7 @@ impl SpiralTheme {
 /// In-memory state of the Spellbook IDE.
 pub struct IdeState {
     operations: operations::View,
+    round_table: round_table::View,
     pub active_deck: Deck,
     pub card_library: Vec<MacroCard>,
     pub selected_card_id: Option<Uuid>,
@@ -231,6 +235,7 @@ impl Default for IdeState {
             native_host_state: NativeHostState::default(),
             last_poll_time: None,
             operations: operations::View::default(),
+            round_table: round_table::View::default(),
             native_data_root: String::new(),
             telemetry_visible: false,
             is_polling: false,
@@ -545,7 +550,7 @@ impl IdeState {
     }
 }
 
-/// Behavior implementation rendering the 5 Spellbook IDE panes.
+/// Native pane rendering for the Studio workspace.
 pub struct IdeBehavior<'a> {
     pub state: &'a mut IdeState,
 }
@@ -554,6 +559,7 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
     fn pane_ui(&mut self, ui: &mut egui::Ui, _tile_id: TileId, pane: &mut IdePane) -> UiResponse {
         match pane {
             IdePane::Operations => self.state.operations.render(ui),
+            IdePane::RoundTable => self.state.round_table.render(ui),
             IdePane::GameSwitcher => {
                 ui.heading("Activity & Client Workspace");
                 ui.label(format!(
@@ -1262,6 +1268,7 @@ impl MaelstromIdeApp {
             IdePane::GameSwitcher,
             IdePane::StudioWorkbench,
             IdePane::Operations,
+            IdePane::RoundTable,
             IdePane::DuelCircle,
             IdePane::SpellbookLibrary,
             IdePane::EnchantmentInspector,
@@ -1285,6 +1292,16 @@ impl MaelstromIdeApp {
         executor: OperationsExecutor,
     ) {
         self.state.operations = operations::View::new(roots, report_file, Some(executor));
+    }
+
+    /// Inject the local discussion endpoint, worker execution and monotonic clock.
+    pub fn configure_round_table(
+        &mut self,
+        endpoint: Option<String>,
+        executor: round_table::Execute,
+        clock: fn() -> Instant,
+    ) {
+        self.state.round_table.configure(endpoint, executor, clock);
     }
 
     /// Create a new instance bound to `data_root`, loading any persisted pending step key
@@ -1431,6 +1448,7 @@ mod tests {
             IdePane::GameSwitcher,
             IdePane::StudioWorkbench,
             IdePane::Operations,
+            IdePane::RoundTable,
             IdePane::DuelCircle,
             IdePane::SpellbookLibrary,
             IdePane::EnchantmentInspector,
