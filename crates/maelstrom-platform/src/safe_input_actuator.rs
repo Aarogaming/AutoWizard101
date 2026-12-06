@@ -903,24 +903,20 @@ impl InputActuator for FailSafeInputActuator {
             InputEvent::KeyUp { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
+                self.backend.post_key_up(hwnd, *key_code)?;
                 state.held_keys.remove(key_code);
-                drop(state);
-
-                self.backend.post_key_up(hwnd, *key_code)
+                Ok(())
             }
             InputEvent::KeyPress { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.insert(*key_code);
-                drop(state);
-
-                let res_down = self.backend.post_key_down(hwnd, *key_code);
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                state.held_keys.remove(key_code);
-                drop(state);
-
-                let res_up = self.backend.post_key_up(hwnd, *key_code);
-                res_down.and(res_up)
+                let down = self.backend.post_key_down(hwnd, *key_code);
+                let up = self.backend.post_key_up(hwnd, *key_code);
+                if up.is_ok() {
+                    state.held_keys.remove(key_code);
+                }
+                down.and(up)
             }
             InputEvent::MouseDown { button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1050,6 +1046,19 @@ impl CursorLockGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_w_release_is_retained_for_cleanup_retry() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        actuator.dispatch_event(42, &InputEvent::KeyDown { key_code: 87 }).unwrap();
+        mock.set_fail_next(true);
+        assert!(actuator.dispatch_event(42, &InputEvent::KeyUp { key_code: 87 }).is_err());
+        assert_eq!(actuator.held_keys(), vec![87]);
+        assert!(actuator.verify_cleanup().is_err());
+        mock.set_fail_next(false);
+        assert_eq!(actuator.release_all_held(42).unwrap(), 1);
+        assert!(actuator.verify_cleanup().is_ok());
+    }
 
     #[test]
     fn test_key_latch_tracking_and_normal_release() {

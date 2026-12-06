@@ -2,7 +2,7 @@
 //! `PrimitiveCommand`s directly to `PlatformRuntimeRunner`.
 
 use maelstrom_core::mimicry::{GenericAutoCardSynthesizer, GenericDemonstrationTrace};
-use maelstrom_core::primitives::{InteractPrimitive, PrimitiveCommand, SoftPathTo};
+use maelstrom_core::primitives::{InteractPrimitive, PrimitiveCommand};
 use maelstrom_core::safety_veto::SafetyVetoFilter;
 
 use crate::cli_dispatcher::{cli_help_text, parse_cli_command, CliCommand};
@@ -19,7 +19,6 @@ pub struct CliExecutionReport {
 /// Stateful CLI session executor that drives `PlatformRuntimeRunner` from text commands.
 #[derive(Debug, Default)]
 pub struct CliSessionExecutor {
-    active_soft_path: Option<SoftPathTo>,
     active_interact: Option<InteractPrimitive>,
     active_loop: Option<(u32, u32, PrimitiveCommand)>,
     recording_trace: Option<GenericDemonstrationTrace>,
@@ -214,7 +213,7 @@ impl CliSessionExecutor {
             }
             CliCommand::Stop => {
                 let ev = runner.engine_mut().emergency_stop(now_ms);
-                self.active_soft_path = None;
+
                 self.active_interact = None;
                 self.active_loop = None;
                 Ok(CliExecutionReport {
@@ -288,10 +287,11 @@ impl CliSessionExecutor {
     ) -> Result<CliExecutionReport, String> {
         match prim {
             PrimitiveCommand::SoftPath(target) => {
-                let mut sp = SoftPathTo::new(target.clone());
-                let ev = sp.step(None, runner.engine().supervisor(), true);
-                let msg = format!("SoftPath queued toward {:?} ({} events).", target, ev.len());
-                self.active_soft_path = Some(sp);
+                let maelstrom_core::primitives::PathTarget::Zone(destination) = target else {
+                    return Err(format!("No route resolver for {target:?}"));
+                };
+                let plan = runner.route_to(&destination, now_ms)?;
+                let msg = format!("Route to {destination} planned ({} hops).", plan.hops.len());
                 Ok(CliExecutionReport {
                     output_text: msg,
                     should_exit: false,
@@ -485,10 +485,12 @@ mod tests {
 
         let mut session = CliSessionExecutor::new();
 
+        runner.set_current_zone("TheCommons");
         let goto_rep = session
-            .execute_line(&mut runner, "goto \"Unicorn Way\"", 100.0)
+            .execute_line(&mut runner, "goto \"Ravenwood\"", 100.0)
             .unwrap();
-        assert!(goto_rep.output_text.contains("Unicorn Way"));
+        assert!(goto_rep.output_text.contains("Ravenwood"));
+        assert_eq!(runner.active_route_plan().unwrap().hops.len(), 1);
 
         let loop_rep = session
             .execute_line(&mut runner, "loop 3 card run \"Mob AoE\"", 200.0)
