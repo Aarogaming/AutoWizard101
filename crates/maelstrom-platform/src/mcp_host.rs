@@ -2948,6 +2948,386 @@ impl MaelstromMcpServer {
     }
 }
 
+/// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
+const MAX_MCP_STDIO_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Parsed CLI configuration for `maelstrom-runner --serve-mcp ...`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeMcpArgs {
+    /// Privilege ceiling for the stdio MCP session (defaults to [`McpToolPrivilege::Observe`]).
+    pub privilege: McpToolPrivilege,
+    /// Optional workspace pack root directory (`--games-dir <DIR>`).
+    pub games_dir: Option<PathBuf>,
+    /// Optional SQLite WAL replay index path (`--replay-db <PATH>`).
+    pub replay_db: Option<PathBuf>,
+    /// Explicit workspace slugs (`--workspace <SLUG>`, repeatable).
+    pub workspaces: Vec<String>,
+}
+
+/// Strictly parses `maelstrom-runner --serve-mcp [--privilege observe|propose|actuate] [--games-dir DIR] [--replay-db PATH] [--workspace SLUG]...`.
+///
+/// Refuses leading arguments, unknown/duplicate/valueless flags, and extra positional arguments
+/// so privilege ceilings are never silently misconfigured.
+pub fn parse_serve_mcp_args(args: &[String]) -> Result<ServeMcpArgs, String> {
+    if args.first().map(String::as_str) != Some("--serve-mcp") {
+        return Err(String::from("--serve-mcp must be the first argument"));
+    }
+    let mut privilege: Option<McpToolPrivilege> = None;
+    let mut games_dir: Option<PathBuf> = None;
+    let mut replay_db: Option<PathBuf> = None;
+    let mut workspaces = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--privilege" => {
+                if privilege.is_some() {
+                    return Err(String::from("duplicate --privilege argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--privilege requires observe|propose|actuate"))?;
+                let parsed = match val.as_str() {
+                    "observe" => McpToolPrivilege::Observe,
+                    "propose" => McpToolPrivilege::Propose,
+                    "actuate" => McpToolPrivilege::Actuate,
+                    other => {
+                        return Err(format!(
+                            "invalid --privilege '{other}' (expected observe, propose, or actuate)"
+                        ));
+                    }
+                };
+                privilege = Some(parsed);
+                i += 2;
+            }
+            "--games-dir" => {
+                if games_dir.is_some() {
+                    return Err(String::from("duplicate --games-dir argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| String::from("--games-dir requires a directory path"))?;
+                games_dir = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--replay-db" => {
+                if replay_db.is_some() {
+                    return Err(String::from("duplicate --replay-db argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| String::from("--replay-db requires a file path"))?;
+                replay_db = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--workspace" => {
+                let val = args
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--") && !v.trim().is_empty())
+                    .ok_or_else(|| String::from("--workspace requires a slug"))?;
+                workspaces.push(val.clone());
+                i += 2;
+            }
+            other => {
+                return Err(format!("unexpected argument '{other}' for --serve-mcp"));
+            }
+        }
+    }
+    Ok(ServeMcpArgs {
+        privilege: privilege.unwrap_or(McpToolPrivilege::Observe),
+        games_dir,
+        replay_db,
+        workspaces,
+    })
+}
+
+fn poll_ready<F: std::future::Future<Output = String>>(fut: F) -> Result<String, (i64, String)> {
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    let mut fut = std::pin::pin!(fut);
+    match fut.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(out) => Ok(out),
+        std::task::Poll::Pending => Err((
+            -32603,
+            String::from("MCP tool future unexpectedly yielded Pending"),
+        )),
+    }
+}
+
+fn parse_tool_params<T: serde::de::DeserializeOwned>(
+    arguments: serde_json::Value,
+) -> Result<T, (i64, String)> {
+    let obj = match arguments {
+        serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
+        other => other,
+    };
+    serde_json::from_value(obj).map_err(|err| (-32602, format!("invalid tool arguments: {err}")))
+}
+
+impl MaelstromMcpServer {
+    /// Dispatches one MCP `tools/call` invocation by name against the registered `#[tool]`
+    /// handlers on this server, preserving privilege ceilings and parameter schemas.
+    pub fn dispatch_tool_json(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<String, (i64, String)> {
+        macro_rules! call_param {
+            ($method:ident) => {
+                poll_ready(self.$method(Parameters(parse_tool_params(arguments)?)))
+            };
+        }
+        match name {
+            "list_workspaces" => poll_ready(self.list_workspaces()),
+            "inspect_workspace" => call_param!(inspect_workspace),
+            "query_replay_index" => call_param!(query_replay_index),
+            "diagnose_watchdog" => call_param!(diagnose_watchdog),
+            "probe_wasm_adapter" => call_param!(probe_wasm_adapter),
+            "validate_decision_record" => call_param!(validate_decision_record),
+            "encode_deck" => call_param!(encode_deck),
+            "decode_deck" => call_param!(decode_deck),
+            "build_knowledge_db" => call_param!(build_knowledge_db),
+            "preflight_client_exe" => call_param!(preflight_client_exe),
+            "plan_garden_circle" => call_param!(plan_garden_circle),
+            "plan_daily_circuit" => call_param!(plan_daily_circuit),
+            "check_os_capabilities" => poll_ready(self.check_os_capabilities()),
+            "compile_macro_demonstration" => call_param!(compile_macro_demonstration),
+            "evaluate_offline_game_pack" => call_param!(evaluate_offline_game_pack),
+            "check_offline_pack_gates" => call_param!(check_offline_pack_gates),
+            "solve_potion_motion_grid" => call_param!(solve_potion_motion_grid),
+            "evaluate_combat_turn" => call_param!(evaluate_combat_turn),
+            "query_knowledge_db" => call_param!(query_knowledge_db),
+            "inspect_desktop_windows" => call_param!(inspect_desktop_windows),
+            "leaf_dry_run" => call_param!(leaf_dry_run),
+            "verify_user_install" => call_param!(verify_user_install),
+            "probe_audio_cue" => call_param!(probe_audio_cue),
+            "send_deck_pipe_command" => call_param!(send_deck_pipe_command),
+            "validate_adapter_manifest" => call_param!(validate_adapter_manifest),
+            "evaluate_adapter_sensors" => call_param!(evaluate_adapter_sensors),
+            "w101_pet_dance_exit_eval" => call_param!(w101_pet_dance_exit_eval),
+            "w101_scoped_hook_dryrun" => call_param!(w101_scoped_hook_dryrun),
+            "w101_gardening_status" => poll_ready(self.w101_gardening_status()),
+            "w101_fishing_step" => call_param!(w101_fishing_step),
+            "w101_decode_pose" => call_param!(w101_decode_pose),
+            "w101_decode_zone" => call_param!(w101_decode_zone),
+            "w101_decode_duel" => call_param!(w101_decode_duel),
+            "leaf_execute_sequence_dry_run" => call_param!(leaf_execute_sequence_dry_run),
+            "autofill_skeleton" => call_param!(autofill_skeleton),
+            "onboard_attach_plan" => call_param!(onboard_attach_plan),
+            "evaluate_function_request" => call_param!(evaluate_function_request),
+            "plc_rung_dryrun" => call_param!(plc_rung_dryrun),
+            "query_evidence_chains" => call_param!(query_evidence_chains),
+            "run_sandbox_soak" => call_param!(run_sandbox_soak),
+            "mpck_inspect" => call_param!(mpck_inspect),
+            "mpck_verify" => call_param!(mpck_verify),
+            "mpck_diff" => call_param!(mpck_diff),
+            "mpck_pack_workspace" => call_param!(mpck_pack_workspace),
+            "mpck_convert_si" => call_param!(mpck_convert_si),
+            "mpck_verify_sidecars" => call_param!(mpck_verify_sidecars),
+            "check_client_build_status" => call_param!(check_client_build_status),
+            "evaluate_target_tracking_replay" => call_param!(evaluate_target_tracking_replay),
+            "repro_redact_text" => call_param!(repro_redact_text),
+            "replay_purge_expired" => call_param!(replay_purge_expired),
+            "run_dst_fault_simulation" => call_param!(run_dst_fault_simulation),
+            "run_multi_game_dst" => call_param!(run_multi_game_dst),
+            "evaluate_conformal_drift" => call_param!(evaluate_conformal_drift),
+            "evaluate_replay_scorecard" => call_param!(evaluate_replay_scorecard),
+            "evaluate_anytime_budget" => call_param!(evaluate_anytime_budget),
+            "evaluate_multiview_hardflow" => call_param!(evaluate_multiview_hardflow),
+            "inspect_hardware_autoscale" => poll_ready(self.inspect_hardware_autoscale()),
+            "export_episode_timeline" => call_param!(export_episode_timeline),
+            "validate_build_spec" => call_param!(validate_build_spec),
+            "evaluate_portfolio_schedule" => call_param!(evaluate_portfolio_schedule),
+            "mpck_invoke_wasm" => call_param!(mpck_invoke_wasm),
+            "inspect_recorded_encounter" => call_param!(inspect_recorded_encounter),
+            "index_recorded_encounter" => call_param!(index_recorded_encounter),
+            "query_recorded_encounters" => call_param!(query_recorded_encounters),
+            "system_introspect" => poll_ready(self.system_introspect()),
+            _ => Err((-32602, format!("Unknown tool: '{name}'"))),
+        }
+    }
+
+    /// Handles one parsed MCP JSON-RPC 2.0 request or notification value.
+    ///
+    /// Returns `None` for notifications (messages without an `id`), matching JSON-RPC 2.0.
+    pub fn handle_jsonrpc_value(&self, request: &serde_json::Value) -> Option<serde_json::Value> {
+        let Some(obj) = request.as_object() else {
+            return Some(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": serde_json::Value::Null,
+                "error": { "code": -32600, "message": "Invalid Request: expected JSON object" }
+            }));
+        };
+        let id = obj.get("id").cloned();
+        let Some(method) = obj.get("method").and_then(serde_json::Value::as_str) else {
+            return id.map(|req_id| {
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": { "code": -32600, "message": "Invalid Request: missing string method" }
+                })
+            });
+        };
+        let params = obj
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+
+        if method == "notifications/initialized"
+            || (method.starts_with("notifications/") && id.is_none())
+        {
+            return None;
+        }
+        let req_id = id?;
+
+        match method {
+            "initialize" => {
+                let protocol = params
+                    .get("protocolVersion")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or("2024-11-05");
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": protocol,
+                        "capabilities": { "tools": {} },
+                        "serverInfo": {
+                            "name": "maelstrom-mcp-server",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
+                    },
+                }))
+            }
+            "ping" => Some(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {},
+            })),
+            "tools/list" => {
+                let tools: Vec<serde_json::Value> = self
+                    .tool_router
+                    .list_all()
+                    .into_iter()
+                    .map(|tool| {
+                        serde_json::to_value(tool)
+                            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
+                    })
+                    .collect();
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": { "tools": tools },
+                }))
+            }
+            "tools/call" => {
+                let Some(tool_name) = params.get("name").and_then(serde_json::Value::as_str) else {
+                    return Some(serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32602, "message": "tools/call requires params.name" },
+                    }));
+                };
+                let tool_args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+                match self.dispatch_tool_json(tool_name, tool_args) {
+                    Ok(text) => {
+                        let is_error = serde_json::from_str::<serde_json::Value>(&text)
+                            .ok()
+                            .is_some_and(|v| {
+                                v.get("ok") == Some(&serde_json::Value::Bool(false))
+                                    || v.get("error").is_some()
+                            });
+                        Some(serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "content": [{ "type": "text", "text": text }],
+                                "isError": is_error,
+                            },
+                        }))
+                    }
+                    Err((code, message)) => Some(serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": code, "message": message },
+                    })),
+                }
+            }
+            _ => Some(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": { "code": -32601, "message": format!("Method not found: '{method}'") },
+            })),
+        }
+    }
+
+    /// Parses and handles one raw newline-delimited JSON-RPC 2.0 stdio message.
+    pub fn handle_jsonrpc_line(&self, line: &str) -> Option<String> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.len() > MAX_MCP_STDIO_LINE_BYTES {
+            return Some(
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": serde_json::Value::Null,
+                    "error": {
+                        "code": -32600,
+                        "message": format!("Request exceeds {MAX_MCP_STDIO_LINE_BYTES} byte limit"),
+                    },
+                })
+                .to_string(),
+            );
+        }
+        match serde_json::from_str::<serde_json::Value>(trimmed) {
+            Ok(req) => self.handle_jsonrpc_value(&req).map(|resp| resp.to_string()),
+            Err(err) => Some(
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": serde_json::Value::Null,
+                    "error": { "code": -32700, "message": format!("Parse error: {err}") },
+                })
+                .to_string(),
+            ),
+        }
+    }
+
+    /// Runs the line-delimited JSON-RPC 2.0 MCP stdio server over arbitrary buffered streams.
+    pub fn serve_stdio<R: std::io::BufRead, W: std::io::Write>(
+        &self,
+        mut reader: R,
+        mut writer: W,
+    ) -> std::io::Result<()> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = reader.read_line(&mut line)?;
+            if read == 0 {
+                break;
+            }
+            if let Some(reply) = self.handle_jsonrpc_line(&line) {
+                writer.write_all(reply.as_bytes())?;
+                writer.write_all(b"\n")?;
+                writer.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Serves the MCP JSON-RPC 2.0 protocol over this process's stdin and stdout until EOF.
+    pub fn serve_process_stdio(&self) -> std::io::Result<()> {
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        self.serve_stdio(stdin.lock(), stdout.lock())
+    }
+}
+
 #[tool_handler]
 impl ServerHandler for MaelstromMcpServer {
     fn get_info(&self) -> ServerConfig {
@@ -3452,5 +3832,128 @@ mod tests {
             "telemetry_only",
         );
         assert!(escaped.contains("unsafe relative_path"), "{escaped}");
+    }
+
+    #[test]
+    fn parse_serve_mcp_args_defaults_to_observe_and_enforces_strict_flags() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let default_args = parse_serve_mcp_args(&s(&["--serve-mcp"])).unwrap();
+        assert_eq!(default_args.privilege, McpToolPrivilege::Observe);
+        assert!(default_args.games_dir.is_none());
+        assert!(default_args.replay_db.is_none());
+        assert!(default_args.workspaces.is_empty());
+
+        let full = parse_serve_mcp_args(&s(&[
+            "--serve-mcp",
+            "--privilege",
+            "propose",
+            "--games-dir",
+            "games",
+            "--replay-db",
+            "replay.sqlite",
+            "--workspace",
+            "w101",
+            "--workspace",
+            "minecraft",
+        ]))
+        .unwrap();
+        assert_eq!(full.privilege, McpToolPrivilege::Propose);
+        assert_eq!(full.games_dir, Some(PathBuf::from("games")));
+        assert_eq!(full.replay_db, Some(PathBuf::from("replay.sqlite")));
+        assert_eq!(full.workspaces, vec!["w101", "minecraft"]);
+
+        assert!(parse_serve_mcp_args(&s(&["lead", "--serve-mcp"])).is_err());
+        assert!(parse_serve_mcp_args(&s(&["--serve-mcp", "--privilege", "admin"])).is_err());
+        assert!(parse_serve_mcp_args(&s(&[
+            "--serve-mcp",
+            "--privilege",
+            "observe",
+            "--privilege",
+            "actuate",
+        ]))
+        .is_err());
+        assert!(parse_serve_mcp_args(&s(&["--serve-mcp", "--unknown"])).is_err());
+        assert!(parse_serve_mcp_args(&s(&["--serve-mcp", "--games-dir"])).is_err());
+    }
+
+    #[test]
+    fn stdio_jsonrpc_handles_lifecycle_list_call_and_enforces_privilege() {
+        let server = MaelstromMcpServer::with_privilege_ceiling(
+            vec!["w101".into(), "minecraft".into()],
+            None,
+            None,
+            McpToolPrivilege::Observe,
+        );
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"system_introspect\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"probe_wasm_adapter\",\"arguments\":{\"wat_source\":\"(module)\",\"arg\":1}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"no_such_method\"}\n",
+            "{not valid json\n"
+        );
+        let mut out = Vec::new();
+        server
+            .serve_stdio(std::io::Cursor::new(input.as_bytes()), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        // 7 replies (notifications/initialized produces none).
+        assert_eq!(lines.len(), 7, "got: {text}");
+        assert_eq!(lines[0]["id"], 1);
+        assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
+        assert_eq!(lines[1]["id"], 2);
+        assert_eq!(lines[2]["id"], 3);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 65);
+        assert_eq!(lines[3]["id"], 4);
+        assert_eq!(lines[3]["result"]["isError"], false);
+        assert!(lines[3]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"tool_count\":65"));
+        // Propose tool denied under Observe ceiling.
+        assert_eq!(lines[4]["id"], 5);
+        assert_eq!(lines[4]["result"]["isError"], true);
+        assert!(lines[4]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("privilege_denied"));
+        assert_eq!(lines[5]["error"]["code"], -32601);
+        assert_eq!(lines[6]["error"]["code"], -32700);
+    }
+
+    #[test]
+    fn dispatch_tool_json_covers_every_registered_tool_in_router() {
+        let server = MaelstromMcpServer::with_privilege_ceiling(
+            vec!["w101".into()],
+            None,
+            None,
+            McpToolPrivilege::Observe,
+        );
+        let tools = server.tool_router.list_all();
+        assert_eq!(tools.len(), 65);
+        for tool in tools {
+            let res = server.dispatch_tool_json(
+                tool.name.as_ref(),
+                serde_json::Value::Object(serde_json::Map::new()),
+            );
+            if let Err((_, msg)) = res {
+                assert!(
+                    !msg.starts_with("Unknown tool:"),
+                    "registered tool '{}' missing from dispatch_tool_json",
+                    tool.name
+                );
+            }
+        }
+        let err = server
+            .dispatch_tool_json("nonexistent_tool", serde_json::json!({}))
+            .unwrap_err();
+        assert_eq!(err.0, -32602);
+        assert!(err.1.starts_with("Unknown tool:"));
     }
 }

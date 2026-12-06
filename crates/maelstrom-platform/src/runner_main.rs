@@ -119,6 +119,8 @@ OPTIONS:
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --probe-user-lease         Acquire and release the per-user input lease; fails while another owner holds it.
                                Optional --hold-ms <N> (max 30000) keeps it before releasing.
+    --serve-mcp [--privilege observe|propose|actuate] [--games-dir DIR] [--replay-db PATH] [--workspace SLUG]...
+                               Run the native Rust JSON-RPC 2.0 MCP server over stdio (default privilege: observe).
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
     --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --slug <WORKSPACE>, --hwnd <HWND>, --with-ll-hooks.
@@ -293,13 +295,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
-    #[cfg(feature = "w101-builtin")]
-    if let Some(report) =
-        maelstrom_platform::trace_recorder::run(&args, registry().categorized.modules())
-    {
-        println!("{}", serde_json::to_string_pretty(&report?)?);
-        return Ok(());
-    }
+        #[cfg(feature = "w101-builtin")]
+        if let Some(report) =
+            maelstrom_platform::trace_recorder::run(&args, registry().categorized.modules())
+        {
+            println!("{}", serde_json::to_string_pretty(&report?)?);
+            return Ok(());
+        }
     }
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
@@ -329,6 +331,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         maelstrom_platform::offline_inspect::run(&args, registry().categorized.modules())
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--serve-mcp") {
+        let cfg = match maelstrom_platform::mcp_host::parse_serve_mcp_args(&args) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        };
+        let games_dir = cfg.games_dir.or_else(|| {
+            let d = std::path::PathBuf::from("games");
+            d.is_dir().then_some(d)
+        });
+        let server = maelstrom_platform::mcp_host::MaelstromMcpServer::with_privilege_ceiling(
+            cfg.workspaces,
+            games_dir,
+            cfg.replay_db,
+            cfg.privilege,
+        );
+        server.serve_process_stdio()?;
         return Ok(());
     }
 
