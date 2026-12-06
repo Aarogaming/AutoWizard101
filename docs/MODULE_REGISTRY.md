@@ -1,9 +1,11 @@
 # Module registry
 
-The data service holds the master registry. Each module owns its own registry, and those stack
-into it. Code: `crates/maelstrom-core/src/data_service/registry.rs`.
+The data service holds the master registry. Every Rust module is in it under one contract,
+`ModuleRegistry`. Code: `crates/maelstrom-core/src/data_service/registry.rs`.
 
-## A module's registry
+## Two kinds of entry
+
+**Declared.** The module owns a `const REGISTRY`:
 
 ```rust
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -19,39 +21,43 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 };
 ```
 
-- `provides`: capabilities offered, with the data topics each needs.
-- `calls`: capabilities this module asks other modules for.
+Add it to the crate's stack (`maelstrom-w101/src/module_registries.rs`).
 
-Add the registry to the crate's stack (`maelstrom-w101/src/module_registries.rs`).
+**Discovered.** `maelstrom-platform/build.rs` writes an entry for every other module in
+`crates/*/src` and `MaelstromNavigation`. Its one capability is its identity,
+`module.<crate>.<path>`. `subscribes` holds the data topics its source names, `calls` the modules
+its source refers to. Inputs and outputs are empty: text cannot show them. Discovered identities
+are not published as capabilities.
 
 ## The master registry
 
 - `register_modules` is all or nothing. A blank entry, a repeated module or a second provider of
   one capability refuses the whole stack.
 - `unregister_module` frees its capabilities, so another module can take them.
-- The `Actions` domain's `registered_capabilities` comes only from this registry.
-- `modules().unresolved_calls()` lists calls nothing provides.
+- The `Actions` domain's `registered_capabilities` lists declared capabilities only.
+- `modules().undeclared()` lists modules with only a discovered entry.
+- `modules().unresolved_calls()` lists calls nothing provides. The neutral server does not load
+  the W101 stack, so calls into W101 are unresolved there.
 - `MaelstromDataServer::subscribe_capability` resolves a capability and subscribes the caller to
-  that call's topics. The caller does not name the providing module.
+  that call's topics.
 
-An entry is a statement by its module. It grants no authority and proves no behaviour.
+An entry grants no authority and proves no behaviour.
 
-## Accountability
+## Ratchets
 
-`cargo test -p maelstrom-core --test module_accountability` fails when a module under
-`crates/*/src` has no `REGISTRY` and is not in
-`crates/maelstrom-core/tests/unregistered_modules.txt`, when a listed module is now registered,
-or when a W101 registry is missing from the stack. Do not add lines to that list.
+| Check | List that may only shrink |
+|---|---|
+| `cargo test -p maelstrom-core --test module_accountability`: no `REGISTRY` of its own | `crates/maelstrom-core/tests/unregistered_modules.txt` |
+| `cargo test -p maelstrom-platform --lib data_server`: nothing appears to use it | `crates/maelstrom-platform/tests/unused_modules.txt` |
 
-The commit hook runs affected tests only, so a new module in another crate may be caught only by
-a full run (`cargo xtask gate --head --full`) or CI.
+"Unused" means no other module names it by path or names a public item only it defines. Entry
+points (`lib`, `main`, binaries) are skipped. Treat a listing as a lead: a module reached only
+through exported C symbols, a crate's public re-export or tests is listed too.
 
 ## Not done
 
-- Most modules are still in the unregistered list.
-- Resolution finds a provider and its data feed. It does not invoke the module: orchestrators are
-  still constructed and stepped directly by their callers.
+- Most modules have only a discovered entry.
+- Resolution finds a provider and its data feed. It does not invoke the module.
 - The data server loads the W101 stack only in `new_w101_default` (`w101-builtin` feature).
 - Input and output names are free text.
-- Nothing checks that a module reads only the topics it lists.
-- `MaelstromNavigation` and files outside `crates/*/src` are not scanned.
+- Nothing checks that a declared module reads only the topics it lists.

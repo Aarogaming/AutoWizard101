@@ -43,6 +43,9 @@ pub struct ModuleRegistry {
     pub calls: &'static [&'static str],
 }
 
+/// Capability prefix of an entry generated from source for a module without its own registry.
+pub const DISCOVERED_PREFIX: &str = "module.";
+
 /// The data service's own entry.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     module: module_path!(),
@@ -143,9 +146,26 @@ impl MasterRegistry {
         self.modules.is_empty()
     }
 
-    /// Every provided capability, sorted.
+    /// Every declared capability, sorted. Discovered identities are not capabilities to publish.
     pub fn capabilities(&self) -> Vec<String> {
-        self.providers.keys().map(|c| c.to_string()).collect()
+        self.providers
+            .keys()
+            .filter(|c| !c.starts_with(DISCOVERED_PREFIX))
+            .map(|c| c.to_string())
+            .collect()
+    }
+
+    /// Registered modules that have only a discovered identity: no declaration of their own.
+    pub fn undeclared(&self) -> Vec<&'static str> {
+        self.modules
+            .values()
+            .filter(|m| {
+                m.provides
+                    .iter()
+                    .all(|c| c.capability.starts_with(DISCOVERED_PREFIX))
+            })
+            .map(|m| m.module)
+            .collect()
     }
 
     /// `(caller, capability)` pairs that no registered module provides.
