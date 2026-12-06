@@ -191,8 +191,45 @@ fn main() {
     }
 }
 
-/// The `games/<slug>/manifest.json` files `--install-user` stages. The root is relative to the
-/// working directory, so finding none is refused rather than installing a runner with no games.
+/// Standard movement and modifier VK codes verified on host teardown (`W/A/S/D`, arrows,
+/// `Space`, `Shift`, `Ctrl`, `Alt`, `X`), matching `WinInputActuator::release_all_keys`.
+const HOST_CLEANUP_VKS: &[u32] = &[
+    0x57, 0x41, 0x53, 0x44, // W, A, S, D
+    0x25, 0x26, 0x27, 0x28, // Left, Up, Right, Down
+    0x20, 0x10, 0x11, 0x12, // Space, Shift, Ctrl, Alt
+    0x58, // X (interact)
+];
+
+/// Recursively collects regular non-symlink files inside `dir` under relative prefix `rel_prefix`.
+fn collect_pack_files_recursive(
+    dir: &Path,
+    rel_prefix: &str,
+    out: &mut Vec<(std::path::PathBuf, String)>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read pack dir '{}': {e}", dir.display()))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| format!("cannot read dir entry in '{}': {e}", dir.display()))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("cannot stat '{}': {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let rel = format!("{rel_prefix}/{name}");
+        if meta.is_dir() {
+            collect_pack_files_recursive(&path, &rel, out)?;
+        } else if meta.is_file() {
+            out.push((path, rel));
+        }
+    }
+    Ok(())
+}
+
+/// All files under each valid `games/<slug>/` workspace (requiring `manifest.json`) that
+/// `--install-user` stages: manifests, calibration ROIs, catalogs, decks, cards, and sidecars.
 fn game_manifest_sources(games_root: &Path) -> Result<Vec<(std::path::PathBuf, String)>, String> {
     let fail = |e: std::io::Error| {
         format!(
@@ -201,15 +238,17 @@ fn game_manifest_sources(games_root: &Path) -> Result<Vec<(std::path::PathBuf, S
         )
     };
     let mut found = Vec::new();
+    let mut workspace_count = 0usize;
     for entry in std::fs::read_dir(games_root).map_err(fail)? {
         let entry = entry.map_err(fail)?;
-        let manifest = entry.path().join("manifest.json");
-        if manifest.is_file() {
+        let ws_dir = entry.path();
+        if ws_dir.join("manifest.json").is_file() {
+            workspace_count += 1;
             let slug = entry.file_name().to_string_lossy().to_string();
-            found.push((manifest, format!("games/{slug}/manifest.json")));
+            collect_pack_files_recursive(&ws_dir, &format!("games/{slug}"), &mut found)?;
         }
     }
-    if found.is_empty() {
+    if workspace_count == 0 {
         return Err(format!(
             "no */manifest.json under '{}' (run from the repository root)",
             games_root.display()
@@ -295,13 +334,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
-        #[cfg(feature = "w101-builtin")]
-        if let Some(report) =
-            maelstrom_platform::trace_recorder::run(&args, registry().categorized.modules())
-        {
-            println!("{}", serde_json::to_string_pretty(&report?)?);
-            return Ok(());
-        }
+    }
+    #[cfg(feature = "w101-builtin")]
+    if let Some(report) =
+        maelstrom_platform::trace_recorder::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
     }
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
@@ -828,8 +867,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
                 maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
             );
-        let _cleanup = cleanup_act.verify_os_cleanup(&[]);
+        let cleanup_res = cleanup_act.verify_os_cleanup(HOST_CLEANUP_VKS);
         serve_res?;
+        cleanup_res.map_err(|e| format!("cleanup verification failed: {e:?}"))?;
         return Ok(());
     }
 
@@ -952,7 +992,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
             );
         cleanup_act
-            .verify_os_cleanup(&[])
+            .verify_os_cleanup(HOST_CLEANUP_VKS)
             .map_err(|e| format!("cleanup verification failed: {e:?}"))?;
         return Ok(());
     }
@@ -3102,6 +3142,24 @@ mod tests {
         let found = super::game_manifest_sources(&root).expect("one manifest");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1, "games/empty/manifest.json");
+
+        std::fs::create_dir_all(root.join("empty").join("sidecars")).expect("sidecars");
+        std::fs::write(root.join("empty").join("hud-calib.json"), "{}").expect("hud");
+        std::fs::write(
+            root.join("empty").join("sidecars").join("test.wat"),
+            "(module)",
+        )
+        .expect("wat");
+        let full = super::game_manifest_sources(&root).expect("full pack assets");
+        let rels: Vec<&str> = full.iter().map(|(_, r)| r.as_str()).collect();
+        assert_eq!(
+            rels,
+            vec![
+                "games/empty/hud-calib.json",
+                "games/empty/manifest.json",
+                "games/empty/sidecars/test.wat",
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

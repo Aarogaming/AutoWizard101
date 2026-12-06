@@ -17,7 +17,7 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 };
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,63 @@ pub struct InstallManifest {
     pub files: Vec<InstallFileEntry>,
 }
 
+/// Validates a relative install manifest path (`stage`/`verify`/`uninstall`).
+///
+/// Rejects empty strings, drive/colon prefixes, root-relative Windows paths (`/foo`, `\foo`),
+/// `.` / `..` components, `maelstrom-install.json` itself, and any target inside user `data/`.
+fn validate_install_relative_path(rel: &str) -> Result<PathBuf, String> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+    {
+        return Err(format!("invalid relative install path '{rel}'"));
+    }
+    let mut normalized = PathBuf::new();
+    let mut first_component: Option<String> = None;
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            Component::Normal(seg) => {
+                let seg_str = seg.to_string_lossy();
+                if first_component.is_none() {
+                    first_component = Some(seg_str.to_ascii_lowercase());
+                }
+                normalized.push(seg);
+            }
+            _ => return Err(format!("invalid relative install path '{rel}'")),
+        }
+    }
+    let Some(first) = first_component else {
+        return Err(format!("invalid relative install path '{rel}'"));
+    };
+    if first == "data" || first.eq_ignore_ascii_case(INSTALL_MANIFEST_NAME) {
+        return Err(format!(
+            "install payload path '{rel}' cannot target protected data/ or manifest"
+        ));
+    }
+    Ok(normalized)
+}
+
+/// Resolves an already-validated payload path inside `target_dir`, refusing symlinks and escapes.
+fn resolve_contained_install_file(target_dir: &Path, rel: &str) -> Result<PathBuf, String> {
+    let clean_rel = validate_install_relative_path(rel)?;
+    let canon_root = fs::canonicalize(target_dir)
+        .map_err(|e| format!("canonicalize install root {}: {e}", target_dir.display()))?;
+    let path = target_dir.join(&clean_rel);
+    let meta = fs::symlink_metadata(&path)
+        .map_err(|e| format!("missing/unreadable {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("refusing symlink in install payload '{rel}'"));
+    }
+    let canon_path =
+        fs::canonicalize(&path).map_err(|e| format!("canonicalize {}: {e}", path.display()))?;
+    if !canon_path.starts_with(&canon_root) {
+        return Err(format!("install payload path '{rel}' escapes target_dir"));
+    }
+    Ok(canon_path)
+}
+
 /// Stages a Pure-Rust per-user installation into `target_dir` (`bin/`, `games/`, `data/`),
 /// hashing every staged file and writing `maelstrom-install.json`.
 pub fn stage_per_user_install(
@@ -57,12 +114,10 @@ pub fn stage_per_user_install(
 
     let mut entries = Vec::with_capacity(source_files.len());
     for (src_path, rel) in source_files {
-        if rel.trim().is_empty() || rel.contains("..") || Path::new(rel).is_absolute() {
-            return Err(format!("invalid relative install path '{rel}'"));
-        }
+        let clean_rel = validate_install_relative_path(rel)?;
         let bytes =
             fs::read(src_path).map_err(|e| format!("read source {}: {e}", src_path.display()))?;
-        let dst_path = target_dir.join(rel);
+        let dst_path = target_dir.join(&clean_rel);
         if let Some(parent) = dst_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("create parent {}: {e}", parent.display()))?;
@@ -96,7 +151,7 @@ pub fn verify_per_user_install(target_dir: &Path) -> Result<InstallManifest, Str
     let manifest: InstallManifest =
         serde_json::from_str(&raw).map_err(|e| format!("parse {INSTALL_MANIFEST_NAME}: {e}"))?;
     for entry in &manifest.files {
-        let p = target_dir.join(&entry.relative_path);
+        let p = resolve_contained_install_file(target_dir, &entry.relative_path)?;
         let bytes = fs::read(&p).map_err(|e| format!("missing/unreadable {}: {e}", p.display()))?;
         if bytes.len() as u64 != entry.size_bytes {
             return Err(format!(
@@ -122,7 +177,7 @@ pub fn uninstall_per_user_install(target_dir: &Path) -> Result<Vec<PathBuf>, Str
     let manifest = verify_per_user_install(target_dir)?;
     let mut removed = Vec::new();
     for entry in &manifest.files {
-        let p = target_dir.join(&entry.relative_path);
+        let p = resolve_contained_install_file(target_dir, &entry.relative_path)?;
         if p.exists() {
             fs::remove_file(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;
             removed.push(p);
@@ -172,5 +227,59 @@ mod tests {
         assert_eq!(removed.len(), 2);
         assert!(!installed_bin.exists());
         assert!(dst_dir.path().join("data").is_dir());
+    }
+
+    #[test]
+    fn installer_refuses_traversal_rooted_and_data_dir_paths() {
+        let outer = tempfile::tempdir().expect("outer");
+        let dst_dir = outer.path().join("install");
+        fs::create_dir_all(dst_dir.join("data")).expect("create data");
+        let victim = outer.path().join("victim.txt");
+        fs::write(&victim, b"KEEP-ME").expect("write victim");
+        let user_data = dst_dir.join("data/user.db");
+        fs::write(&user_data, b"USER-DB").expect("write user data");
+
+        // Stage must refuse root-relative, traversal, drive-prefixed, and data/ paths.
+        for bad in [
+            "/escape.bin",
+            "\\escape.bin",
+            "../victim.txt",
+            "C:escape.bin",
+            "data/user.db",
+            "DATA/user.db",
+            INSTALL_MANIFEST_NAME,
+        ] {
+            assert!(
+                stage_per_user_install(&[(victim.as_path(), bad)], &dst_dir, "0.9.0").is_err(),
+                "expected stage rejection for '{bad}'"
+            );
+        }
+
+        // Tampered manifest with valid SHA-256 pointing at ../victim.txt or data/user.db must
+        // fail closed on verify AND uninstall without touching either file.
+        for (bad_rel, bytes) in [
+            ("../victim.txt", b"KEEP-ME".as_slice()),
+            ("data/user.db", b"USER-DB".as_slice()),
+        ] {
+            let poisoned = InstallManifest {
+                schema_version: 1,
+                app_name: "Maelstrom".into(),
+                version: "0.9.0".into(),
+                files: vec![InstallFileEntry {
+                    relative_path: bad_rel.into(),
+                    sha256_hex: sha256_hex(bytes),
+                    size_bytes: bytes.len() as u64,
+                }],
+            };
+            fs::write(
+                dst_dir.join(INSTALL_MANIFEST_NAME),
+                serde_json::to_string_pretty(&poisoned).unwrap(),
+            )
+            .unwrap();
+            assert!(verify_per_user_install(&dst_dir).is_err(), "{bad_rel}");
+            assert!(uninstall_per_user_install(&dst_dir).is_err(), "{bad_rel}");
+        }
+        assert!(victim.is_file());
+        assert!(user_data.is_file());
     }
 }

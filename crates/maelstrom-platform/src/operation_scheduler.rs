@@ -724,6 +724,14 @@ impl DurableOperationScheduler {
     /// Reads the durable resume step index (`0` when no milestones exist) for `workflow_id`.
     pub fn load_workflow_resume_step(&self, workflow_id: &str) -> Result<usize, String> {
         use maelstrom_core::durable_scheduler::WorkflowEventLog;
+        if workflow_id.trim().is_empty()
+            || workflow_id.contains("..")
+            || workflow_id.contains('/')
+            || workflow_id.contains('\\')
+            || workflow_id.contains(':')
+        {
+            return Err("invalid workflow_id".to_string());
+        }
         let path = self
             .data_root
             .join("operations")
@@ -1312,5 +1320,18 @@ mod tests {
         assert_eq!(sched2.read_journal("step-2").expect("read 2").len(), 1);
         assert_eq!(sched2.damaged_journals().len(), 1);
         assert_eq!(sched2.damaged_journals()[0].operation_id, "step-5");
+    }
+
+    #[test]
+    fn load_workflow_resume_step_rejects_traversal_workflow_ids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sched = DurableOperationScheduler::open(dir.path(), 1_000).expect("open");
+        for bad in ["", "  ", "../escape", "a/b", "a\\b", "C:drive"] {
+            assert!(
+                sched.load_workflow_resume_step(bad).is_err(),
+                "expected refusal for '{bad}'"
+            );
+        }
+        assert_eq!(sched.load_workflow_resume_step("safe-wf").unwrap(), 0);
     }
 }

@@ -265,12 +265,20 @@ pub fn evaluate_leaf_postcondition(
     }
 }
 
+/// Sequence-stamped sensor fact snapshot used to prove a postcondition observation occurred
+/// strictly after physical dispatch (`after.sequence > before.sequence`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObservedFactSnapshot {
+    /// Monotonically increasing observation frame/tick sequence number.
+    pub sequence: u64,
+    /// Sensor facts captured at `sequence`.
+    pub facts: BTreeMap<String, SensorFactValue>,
+}
+
 /// Executes a leaf intent and only promotes `Dispatched` -> `VerifiedOutcome` when
-/// `evaluate_leaf_postcondition` confirms the expected sensor transition.
-///
-/// Both fact maps are the caller's, taken before this call dispatches, so this function cannot
-/// tell whether `after_facts` was observed after the input. No non-test caller passes a
-/// postcondition yet; one must not until `after_facts` is read after dispatch.
+/// `observe_after` is invoked **after** dispatch, returns a strictly newer observation sequence
+/// (`after.sequence > before.sequence`), and `evaluate_leaf_postcondition` confirms the change.
+#[allow(clippy::too_many_arguments)]
 pub fn execute_verified_leaf_step(
     manifest: &AdapterManifest,
     intent: LeafIntent<'_>,
@@ -278,8 +286,8 @@ pub fn execute_verified_leaf_step(
     lease: &InputLeaseToken,
     ll_hook_state: &LlHookSharedState,
     actuator: &FailSafeInputActuator,
-    before_facts: &BTreeMap<String, SensorFactValue>,
-    after_facts: &BTreeMap<String, SensorFactValue>,
+    before: &ObservedFactSnapshot,
+    observe_after: impl FnOnce() -> Result<ObservedFactSnapshot, String>,
     postcondition: &PostconditionSpec,
     is_dry_run: bool,
     now_ms: u64,
@@ -295,13 +303,26 @@ pub fn execute_verified_leaf_step(
         now_ms,
     );
     if receipt.outcome == ReceiptOutcome::Dispatched {
-        match evaluate_leaf_postcondition(before_facts, after_facts, postcondition) {
-            Ok(msg) => {
-                receipt.outcome = ReceiptOutcome::VerifiedOutcome;
-                receipt.reason = msg;
-            }
+        match observe_after() {
             Err(why) => {
-                receipt.reason = format!("postcondition-unconfirmed:{why}");
+                receipt.reason = format!("postcondition-unconfirmed:observer-error:{why}");
+            }
+            Ok(after) if after.sequence <= before.sequence => {
+                receipt.reason = format!(
+                    "postcondition-unconfirmed:stale-observation-seq:{}<={}",
+                    after.sequence, before.sequence
+                );
+            }
+            Ok(after) => {
+                match evaluate_leaf_postcondition(&before.facts, &after.facts, postcondition) {
+                    Ok(msg) => {
+                        receipt.outcome = ReceiptOutcome::VerifiedOutcome;
+                        receipt.reason = msg;
+                    }
+                    Err(why) => {
+                        receipt.reason = format!("postcondition-unconfirmed:{why}");
+                    }
+                }
             }
         }
     }
@@ -315,37 +336,52 @@ pub struct LeafStep<'a> {
     pub postcondition: Option<&'a PostconditionSpec>,
 }
 
-/// Executes an ordered sequence of `LeafStep`s, halting fail-closed on the first `Rejected`
-/// step so unverified or interrupted routines never continue dispatching.
-pub fn execute_verified_leaf_sequence(
+/// Executes an ordered sequence of `LeafStep`s with a post-dispatch observer callback, halting
+/// fail-closed on the first `Rejected` step so unverified or interrupted routines never continue.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_verified_leaf_sequence_observed<F>(
     manifest: &AdapterManifest,
     steps: &[LeafStep<'_>],
     hwnd: u64,
     lease: &InputLeaseToken,
     ll_hook_state: &LlHookSharedState,
     actuator: &FailSafeInputActuator,
-    before_facts: &BTreeMap<String, SensorFactValue>,
-    after_facts: &BTreeMap<String, SensorFactValue>,
+    mut observe: F,
     is_dry_run: bool,
     start_ms: u64,
-) -> Vec<LeafExecutionReceipt> {
+) -> Vec<LeafExecutionReceipt>
+where
+    F: FnMut() -> Result<ObservedFactSnapshot, String>,
+{
     let mut receipts = Vec::with_capacity(steps.len());
     for (idx, step) in steps.iter().enumerate() {
         let ts = start_ms.saturating_add(idx as u64);
         let receipt = match step.postcondition {
-            Some(spec) => execute_verified_leaf_step(
-                manifest,
-                step.intent,
-                hwnd,
-                lease,
-                ll_hook_state,
-                actuator,
-                before_facts,
-                after_facts,
-                spec,
-                is_dry_run,
-                ts,
-            ),
+            Some(spec) => match observe() {
+                Ok(before) => execute_verified_leaf_step(
+                    manifest,
+                    step.intent,
+                    hwnd,
+                    lease,
+                    ll_hook_state,
+                    actuator,
+                    &before,
+                    &mut observe,
+                    spec,
+                    is_dry_run,
+                    ts,
+                ),
+                Err(why) => LeafExecutionReceipt {
+                    game_id: manifest.game_id.clone(),
+                    intent_id: match step.intent {
+                        LeafIntent::ManifestAction { action_id } => action_id.to_string(),
+                        LeafIntent::RelativeLook { .. } => "TurnCamera".to_string(),
+                    },
+                    outcome: ReceiptOutcome::Rejected,
+                    reason: format!("pre-dispatch-observer-error:{why}"),
+                    timestamp_ms: ts,
+                },
+            },
             None => execute_leaf_intent(
                 manifest,
                 step.intent,
@@ -357,6 +393,50 @@ pub fn execute_verified_leaf_sequence(
                 ts,
             ),
         };
+        let rejected = receipt.outcome == ReceiptOutcome::Rejected;
+        receipts.push(receipt);
+        if rejected {
+            break;
+        }
+    }
+    receipts
+}
+
+/// Executes an ordered sequence of `LeafStep`s without a live post-dispatch observer.
+///
+/// Any step requesting a `postcondition` fails closed (`Dispatched`, never `VerifiedOutcome`)
+/// because static pre-dispatch fact maps cannot prove a post-dispatch transition. Use
+/// [`execute_verified_leaf_sequence_observed`] whenever postcondition verification is required.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_verified_leaf_sequence(
+    manifest: &AdapterManifest,
+    steps: &[LeafStep<'_>],
+    hwnd: u64,
+    lease: &InputLeaseToken,
+    ll_hook_state: &LlHookSharedState,
+    actuator: &FailSafeInputActuator,
+    _before_facts: &BTreeMap<String, SensorFactValue>,
+    _after_facts: &BTreeMap<String, SensorFactValue>,
+    is_dry_run: bool,
+    start_ms: u64,
+) -> Vec<LeafExecutionReceipt> {
+    let mut receipts = Vec::with_capacity(steps.len());
+    for (idx, step) in steps.iter().enumerate() {
+        let ts = start_ms.saturating_add(idx as u64);
+        let mut receipt = execute_leaf_intent(
+            manifest,
+            step.intent,
+            hwnd,
+            lease,
+            ll_hook_state,
+            actuator,
+            is_dry_run,
+            ts,
+        );
+        if step.postcondition.is_some() && receipt.outcome == ReceiptOutcome::Dispatched {
+            receipt.reason =
+                String::from("postcondition-unconfirmed:no-post-dispatch-observer-attached");
+        }
         let rejected = receipt.outcome == ReceiptOutcome::Rejected;
         receipts.push(receipt);
         if rejected {
@@ -474,8 +554,12 @@ mod tests {
             rule: PostconditionRule::RatioChanged { min_abs_delta: 0.1 },
         };
 
-        let mut before = BTreeMap::new();
-        before.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.4));
+        let mut before_map = BTreeMap::new();
+        before_map.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.4));
+        let before = ObservedFactSnapshot {
+            sequence: 10,
+            facts: before_map.clone(),
+        };
         let mut after_same = BTreeMap::new();
         after_same.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.4));
 
@@ -490,7 +574,12 @@ mod tests {
             &ll,
             &actuator,
             &before,
-            &after_same,
+            || {
+                Ok(ObservedFactSnapshot {
+                    sequence: 11,
+                    facts: after_same.clone(),
+                })
+            },
             &spec,
             false,
             200,
@@ -500,8 +589,33 @@ mod tests {
             .reason
             .starts_with("postcondition-unconfirmed:"));
 
+        // Pre-dispatch / stale sequence (10 <= 10) must refuse promotion even if value increased.
         let mut after_changed = BTreeMap::new();
         after_changed.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.75));
+        let r_stale = execute_verified_leaf_step(
+            &manifest,
+            LeafIntent::ManifestAction {
+                action_id: "MoveForward",
+            },
+            0x1001,
+            &lease,
+            &ll,
+            &actuator,
+            &before,
+            || {
+                Ok(ObservedFactSnapshot {
+                    sequence: 10,
+                    facts: after_changed.clone(),
+                })
+            },
+            &spec,
+            false,
+            200,
+        );
+        assert_eq!(r_stale.outcome, ReceiptOutcome::Dispatched);
+        assert!(r_stale.reason.contains("stale-observation-seq"));
+
+        // Strictly newer post-dispatch sequence (11 > 10) promotes to VerifiedOutcome.
         let r_verified = execute_verified_leaf_step(
             &manifest,
             LeafIntent::ManifestAction {
@@ -512,7 +626,12 @@ mod tests {
             &ll,
             &actuator,
             &before,
-            &after_changed,
+            || {
+                Ok(ObservedFactSnapshot {
+                    sequence: 11,
+                    facts: after_changed.clone(),
+                })
+            },
             &spec,
             false,
             201,
@@ -547,7 +666,7 @@ mod tests {
             &lease,
             &ll,
             &actuator,
-            &before,
+            &before_map,
             &after_changed,
             true,
             300,

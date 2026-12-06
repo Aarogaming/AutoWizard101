@@ -930,27 +930,25 @@ impl InputActuator for FailSafeInputActuator {
             InputEvent::MouseUp { button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
-                state.held_mouse_buttons.remove(button);
                 let (cx, cy) = state.cursor_pos;
-                drop(state);
-
-                self.backend.post_mouse_up(hwnd, *button, cx, cy)
+                let res = self.backend.post_mouse_up(hwnd, *button, cx, cy);
+                if res.is_ok() {
+                    state.held_mouse_buttons.remove(button);
+                }
+                res
             }
             InputEvent::MouseClick { x, y, button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.cursor_pos = (*x, *y);
                 state.held_mouse_buttons.insert(*button);
-                drop(state);
 
                 let _ = self.backend.post_mouse_move(hwnd, *x, *y);
                 let res_down = self.backend.post_mouse_down(hwnd, *button, *x, *y);
-
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                state.held_mouse_buttons.remove(button);
-                drop(state);
-
                 let res_up = self.backend.post_mouse_up(hwnd, *button, *x, *y);
+                if res_up.is_ok() {
+                    state.held_mouse_buttons.remove(button);
+                }
                 res_down.and(res_up)
             }
             InputEvent::MouseMove { x, y } => {
@@ -991,8 +989,7 @@ impl InputActuator for FailSafeInputActuator {
             .unwrap_or_else(|e| e.into_inner())
             .last_target_hwnd
             .unwrap_or(0);
-        let _ = self.release_all_held(hwnd);
-        Ok(())
+        self.release_all_held(hwnd).map(|_| ())
     }
 }
 
@@ -1050,9 +1047,13 @@ mod tests {
     #[test]
     fn failed_w_release_is_retained_for_cleanup_retry() {
         let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
-        actuator.dispatch_event(42, &InputEvent::KeyDown { key_code: 87 }).unwrap();
+        actuator
+            .dispatch_event(42, &InputEvent::KeyDown { key_code: 87 })
+            .unwrap();
         mock.set_fail_next(true);
-        assert!(actuator.dispatch_event(42, &InputEvent::KeyUp { key_code: 87 }).is_err());
+        assert!(actuator
+            .dispatch_event(42, &InputEvent::KeyUp { key_code: 87 })
+            .is_err());
         assert_eq!(actuator.held_keys(), vec![87]);
         assert!(actuator.verify_cleanup().is_err());
         mock.set_fail_next(false);
@@ -1428,5 +1429,54 @@ mod tests {
             .dispatch_guarded_relative_look(0x1001, 200, -10, &locked, &lease, 100)
             .expect("locked relative look");
         assert_eq!(clamped, (50, -10));
+    }
+
+    #[test]
+    fn failed_mouse_up_retains_held_button_and_release_all_keys_propagates_error() {
+        struct FailingMouseUpBackend;
+        impl RawInputBackend for FailingMouseUpBackend {
+            fn post_key_down(&self, _: u64, _: u32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_key_up(&self, _: u64, _: u32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_mouse_move(&self, _: u64, _: i32, _: i32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_mouse_down(&self, _: u64, _: u8, _: i32, _: i32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_mouse_up(&self, _: u64, _: u8, _: i32, _: i32) -> Result<(), PlatformError> {
+                Err(PlatformError::ActuationFailed("mouse up blocked".into()))
+            }
+            fn is_window_foreground(&self, _: u64) -> bool {
+                true
+            }
+        }
+
+        let actuator = FailSafeInputActuator::new_with_backend(
+            Arc::new(FailingMouseUpBackend),
+            SafeActuatorConfig {
+                auto_release_on_error: false,
+                min_sleep_clamp_ms: 0,
+                ..SafeActuatorConfig::default()
+            },
+        );
+        actuator
+            .dispatch_event(0x1001, &InputEvent::MouseDown { button: 0 })
+            .unwrap();
+        assert!(!actuator.is_clean());
+        assert!(actuator
+            .dispatch_event(0x1001, &InputEvent::MouseUp { button: 0 })
+            .is_err());
+        assert!(
+            !actuator.is_clean(),
+            "failed MouseUp must retain held button"
+        );
+        assert!(
+            actuator.release_all_keys().is_err(),
+            "release_all_keys must propagate failed release"
+        );
     }
 }

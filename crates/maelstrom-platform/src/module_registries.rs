@@ -115,7 +115,6 @@ pub const STACK: &[&ModuleRegistry] = &[
     #[cfg(feature = "w101-builtin")]
     &maelstrom_fallback::wad_reader::REGISTRY,
     &crate::hardware_probe::REGISTRY,
-    #[cfg(feature = "w101-builtin")]
     &crate::input_lease::REGISTRY,
     &crate::keybind_import::REGISTRY,
     &crate::rust_installer::REGISTRY,

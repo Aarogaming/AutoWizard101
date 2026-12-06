@@ -5110,10 +5110,109 @@ impl RustJobDeckHost {
                 use maelstrom_core::plc_watchdog_supervisor::{
                     resolve_escalation_response, CardScanRequest,
                 };
-                let card_id = parsed
+                // Fail closed BEFORE mutating `self.plc_supervisor` or `self.step_counter` if
+                // required evidence fields are missing or optional inputs are malformed.
+                let Some(card_id) = parsed
                     .get("card_id")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("card.default");
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "watchdog-escalate requires non-empty string card_id"
+                    })
+                    .to_string();
+                };
+                let Some(proper_elapsed_ms) =
+                    parsed.get("proper_elapsed_ms").and_then(|v| v.as_u64())
+                else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "watchdog-escalate requires u64 proper_elapsed_ms"
+                    })
+                    .to_string();
+                };
+                let Some(raw_ach) = parsed.get("ach_evidence") else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "watchdog-escalate requires ach_evidence object"
+                    })
+                    .to_string();
+                };
+                let ach_evidence: AchSensorEvidence = match serde_json::from_value(raw_ach.clone())
+                {
+                    Ok(ev) => ev,
+                    Err(err) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid ach_evidence: {err}")
+                        })
+                        .to_string();
+                    }
+                };
+                let rungs: Vec<LadderRung> = match parsed.get("rungs") {
+                    None | Some(serde_json::Value::Null) => Vec::new(),
+                    Some(v) => match serde_json::from_value(v.clone()) {
+                        Ok(r) => r,
+                        Err(err) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid rungs: {err}")
+                            })
+                            .to_string();
+                        }
+                    },
+                };
+                let mut tags = std::collections::BTreeMap::new();
+                match parsed.get("tags") {
+                    None | Some(serde_json::Value::Null) => {}
+                    Some(serde_json::Value::Object(tmap)) => {
+                        for (k, v) in tmap {
+                            let Some(f) = v.as_f64().filter(|n| n.is_finite()) else {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid non-finite tag value for '{k}'")
+                                })
+                                .to_string();
+                            };
+                            tags.insert(k.clone(), f);
+                        }
+                    }
+                    Some(_) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "invalid tags: expected JSON object"
+                        })
+                        .to_string();
+                    }
+                }
+                let valid_next_card_ids: Vec<String> = match parsed.get("valid_next_card_ids") {
+                    None | Some(serde_json::Value::Null) => Vec::new(),
+                    Some(v) => match serde_json::from_value(v.clone()) {
+                        Ok(ids) => ids,
+                        Err(err) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid valid_next_card_ids: {err}")
+                            })
+                            .to_string();
+                        }
+                    },
+                };
+                let delta_time_ms = match parsed.get("delta_time_ms") {
+                    None | Some(serde_json::Value::Null) => 50.0,
+                    Some(v) => match v.as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
+                        Some(dt) => dt,
+                        None => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": "invalid delta_time_ms: expected finite non-negative number"
+                            })
+                            .to_string();
+                        }
+                    },
+                };
                 if let (Some(min_ms), Some(max_ms)) = (
                     parsed.get("min_duration_ms").and_then(|v| v.as_u64()),
                     parsed.get("max_duration_ms").and_then(|v| v.as_u64()),
@@ -5126,33 +5225,13 @@ impl RustJobDeckHost {
                         self.plc_supervisor.set_safe_fallback_card(fallback);
                     }
                 }
-                if let Some(variance) = parsed.get("belief_variance").and_then(|v| v.as_f64()) {
+                if let Some(variance) = parsed
+                    .get("belief_variance")
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite())
+                {
                     self.plc_supervisor.belief_mut().variance = variance.max(0.0);
                 }
-                let rungs: Vec<LadderRung> = parsed
-                    .get("rungs")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let mut tags = std::collections::BTreeMap::new();
-                if let Some(tmap) = parsed.get("tags").and_then(|v| v.as_object()) {
-                    for (k, v) in tmap {
-                        if let Some(f) = v.as_f64() {
-                            tags.insert(k.clone(), f);
-                        }
-                    }
-                }
-                let proper_elapsed_ms = parsed
-                    .get("proper_elapsed_ms")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(200);
-                let ach_evidence: AchSensorEvidence = parsed
-                    .get("ach_evidence")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let valid_next_card_ids: Vec<String> = parsed
-                    .get("valid_next_card_ids")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
                 let hard_stop_or_takeover = self
                     .ll_hook_state
                     .hard_stop
@@ -5168,10 +5247,7 @@ impl RustJobDeckHost {
                     card_id,
                     rungs: &rungs,
                     input_tags: &tags,
-                    delta_time_ms: parsed
-                        .get("delta_time_ms")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(50.0),
+                    delta_time_ms,
                     proper_elapsed_ms,
                     now_ms,
                     supervisor_paused: self.paused || self.stopped,
@@ -8225,6 +8301,21 @@ mod tests {
             233,
         );
         assert!(plc_dry.contains(r#""ok":true"#) && plc_dry.contains("COMBAT.PIPS"));
+
+        // Missing required watchdog-escalate inputs must fail closed without mutating host state.
+        let wd_missing = host.handle_command(r#"{"command":"watchdog-escalate"}"#, 234);
+        assert!(
+            wd_missing.contains(r#""ok":false"#) && wd_missing.contains("card_id"),
+            "bare watchdog-escalate must fail closed: {wd_missing}"
+        );
+        let wd_bad_rungs = host.handle_command(
+            r#"{"command":"watchdog-escalate","card_id":"nav.walk","proper_elapsed_ms":100,"ach_evidence":{"window_focused":true,"state_hash_surprise":false,"flow_stagnant":false,"audio_error_cue":false,"target_still_visible":true,"frame_latency_spike":false},"rungs":"not-an-array"}"#,
+            234,
+        );
+        assert!(
+            wd_bad_rungs.contains(r#""ok":false"#) && wd_bad_rungs.contains("invalid rungs"),
+            "malformed rungs must fail closed: {wd_bad_rungs}"
+        );
 
         let wd_esc = host.handle_command(
             r#"{"command":"watchdog-escalate","card_id":"nav.walk","proper_elapsed_ms":8000,"ach_evidence":{"window_focused":true,"state_hash_surprise":false,"flow_stagnant":true,"audio_error_cue":false,"target_still_visible":true,"frame_latency_spike":false},"valid_next_card_ids":["nav.strafe"],"safe_fallback_card_id":"safe.idle","candidate_card_id":"raw_vk_87"}"#,
