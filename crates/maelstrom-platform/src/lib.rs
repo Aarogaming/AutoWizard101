@@ -45,6 +45,7 @@ pub mod offline_game_pack;
 pub mod navigation_inspect;
 pub mod offline_core_tools;
 pub mod offline_inspect;
+pub mod offline_platform_tools;
 pub mod offline_reflex_tools;
 pub mod onboard_attach;
 pub mod operation_scheduler;

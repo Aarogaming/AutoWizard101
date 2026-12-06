@@ -87,6 +87,7 @@ OPTIONS:
     --mint-trace <op> --source <s> --at-ms <ms>  Root and child trace IDs.
     --replay-clock "100:load;200:play" --pause-ms N --play-ms N  Gameplay pause clock replay.
     --challenge aphrodite|shane-vampire --arg <v>  Encounter challenge predicate (w101-builtin).
+    --platform-tool <name> --input '<json>'  Offline pure tools: join-location, prompt-match, world-influences, route-validate, direction-heading, waypoint-feedback, keybind-import, qos-evaluate, session-event, telemetry-source.
     --fuse-hand <SNAPSHOT> --frame <BGRA> --width <W> --height <H> --slots <RECTS>
                                Offline: set a saved host snapshot beside a saved frame; reports conflicts.
     --pet-dance <SAMPLES> --expected <3..7>
@@ -264,6 +265,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
+    if let Some(report) =
+        maelstrom_platform::offline_platform_tools::run(&args, registry().categorized.modules())
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
