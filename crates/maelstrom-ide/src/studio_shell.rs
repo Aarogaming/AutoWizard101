@@ -84,6 +84,9 @@ pub enum OnboardingStage {
 pub struct OnboardingWizardState {
     pub stage: OnboardingStage,
     pub attached_exe: Option<String>,
+    /// Selected or host-resolved target HWND carried into `AttachPacket` (`Observe`-only).
+    #[serde(default)]
+    pub attached_hwnd: Option<u64>,
     pub archetype: String,
     pub shadow_samples_collected: u32,
     pub dry_run_passed: bool,
@@ -94,6 +97,7 @@ impl Default for OnboardingWizardState {
         Self {
             stage: OnboardingStage::AttachWindow,
             attached_exe: None,
+            attached_hwnd: None,
             archetype: "3d-action".into(),
             shadow_samples_collected: 0,
             dry_run_passed: false,
@@ -121,7 +125,7 @@ impl OnboardingWizardState {
     pub fn build_attach_packet(&self, slug: &str) -> maelstrom_core::onboard_packet::AttachPacket {
         maelstrom_core::onboard_packet::AttachPacket {
             slug: slug.to_string(),
-            hwnd: None,
+            hwnd: self.attached_hwnd,
             process_name: self.attached_exe.clone(),
             mode: maelstrom_core::onboard_packet::OnboardPermissionMode::Observe,
             profile: maelstrom_core::onboard_packet::OnboardRunProfile::DryRun,
@@ -137,6 +141,9 @@ impl OnboardingWizardState {
         report: &maelstrom_core::onboard_packet::OnboardSessionReport,
     ) {
         use maelstrom_core::onboard_packet::OnboardTerminalDisposition;
+        if report.resolved_hwnd.is_some() {
+            self.attached_hwnd = report.resolved_hwnd;
+        }
         match report.disposition {
             OnboardTerminalDisposition::HardBlock | OnboardTerminalDisposition::Cancelled => {
                 self.dry_run_passed = false;
@@ -1638,8 +1645,32 @@ impl StudioShellState {
             if ui.button("Verify Cleanup").clicked() {
                 self.dispatch_pipe_action(r#"{"command":"cleanup-verify"}"#);
             }
+            if ui.button("Pause Host").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"pause"}"#);
+            }
+            if ui.button("Resume Host").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"resume"}"#);
+            }
             if ui.button("Stop Host").clicked() {
                 self.dispatch_pipe_action(r#"{"command":"stop"}"#);
+            }
+            if ui.button("Load Knowledge").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("w101").to_string();
+                let pipe = self.pipe_name.clone();
+                let ws_dir = format!("games/{slug}");
+                match self.load_workspace_knowledge_over_pipe(&pipe, &slug, &ws_dir) {
+                    Ok(resp) => self.last_pipe_response = Some(resp),
+                    Err(err) => self.last_pipe_response = Some(format!("load-knowledge error: {err}")),
+                }
+            }
+            if ui.button("Knowledge Summary").clicked() {
+                let pipe = self.pipe_name.clone();
+                match self.query_knowledge_summary_over_pipe(&pipe) {
+                    Ok(resp) => self.last_pipe_response = Some(resp),
+                    Err(err) => {
+                        self.last_pipe_response = Some(format!("knowledge-summary error: {err}"))
+                    }
+                }
             }
             if ui.button("Preflight Window").clicked() {
                 let slug = self.active_workspace.as_deref().unwrap_or("minecraft");

@@ -141,6 +141,8 @@ pub struct IdeState {
     pub studio_shell: studio_shell::StudioShellState,
     pub discovered_workspaces: Vec<String>,
     pub target_exe_query: String,
+    /// Windows `(hwnd, pid)` returned by the latest read-only Win32 image probe.
+    pub probed_windows: Vec<(u64, u32)>,
     pub host_live_status: Option<maelstrom_platform::deck_pipe_server::HostStatusSummary>,
     pub host_ll_hook_status: Option<maelstrom_platform::deck_pipe_server::LlHookStatusSummary>,
     pub multi_radix_preview: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
@@ -247,6 +249,7 @@ impl Default for IdeState {
                 Path::new("games"),
             ),
             target_exe_query: "WizardGraphicalClient.exe".to_string(),
+            probed_windows: Vec::new(),
             host_live_status: None,
             host_ll_hook_status: None,
             multi_radix_preview: Box::new(
@@ -498,8 +501,10 @@ impl IdeState {
     pub fn probe_client_windows_for_image(&mut self, exe_name: &str) -> usize {
         let matches =
             maelstrom_platform::onboard_attach::enumerate_windows_by_process_image(exe_name);
+        self.probed_windows = matches.clone();
         if let Some(&(hwnd, pid)) = matches.first() {
             self.studio_shell.onboarding.attached_exe = Some(exe_name.to_string());
+            self.studio_shell.onboarding.attached_hwnd = Some(hwnd);
             self.attached_client_title =
                 format!("{exe_name} (hwnd=0x{hwnd:X}, pid={pid}, Observe)");
             self.client_state_log.push(format!(
@@ -512,6 +517,77 @@ impl IdeState {
             ));
         }
         matches.len()
+    }
+
+    /// Selects a probed window `(hwnd, pid)` in Observe mode and, when `studio_shell.pipe_name`
+    /// is bound, sends `"connect"` over the host pipe and refreshes arbiter status (failing
+    /// closed on `hwnd == 0` or a rejected pipe reply).
+    pub fn attach_probed_window_observe(&mut self, hwnd: u64, pid: u32) -> Result<String, String> {
+        if hwnd == 0 {
+            return Err("invalid hwnd (0)".to_string());
+        }
+        let exe = self
+            .studio_shell
+            .onboarding
+            .attached_exe
+            .clone()
+            .unwrap_or_else(|| self.target_exe_query.clone());
+        if self.studio_shell.pipe_name.trim().is_empty() {
+            self.studio_shell.onboarding.attached_hwnd = Some(hwnd);
+            self.attached_client_title =
+                format!("{exe} (hwnd=0x{hwnd:X}, pid={pid}, Observe / offline)");
+            let msg = format!(
+                "[Win32Attach] Selected hwnd=0x{hwnd:X} (pid={pid}) locally (no host pipe bound)"
+            );
+            self.client_state_log.push(msg.clone());
+            return Ok(msg);
+        }
+        let cmd = format!(r#"{{"command":"connect","hwnd":{hwnd}}}"#);
+        let raw =
+            studio_shell::StudioShellState::send_pipe_command(&self.studio_shell.pipe_name, &cmd)?;
+        self.studio_shell.last_pipe_response = Some(raw.clone());
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("invalid connect response JSON: {e}"))?;
+        if parsed.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            let reason = parsed
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("connect refused");
+            self.client_state_log.push(format!(
+                "[HostPipe] connect hwnd=0x{hwnd:X} failed: {reason}"
+            ));
+            return Err(format!("host refused connect: {reason}"));
+        }
+        self.studio_shell.onboarding.attached_hwnd = Some(hwnd);
+        self.attached_client_title = format!("{exe} (hwnd=0x{hwnd:X}, pid={pid}, Observe / host)");
+        let _ = self.refresh_arbiter_from_pipe();
+        let msg = format!("[HostPipe] Connected RustJobDeckHost to hwnd=0x{hwnd:X} (pid={pid})");
+        self.client_state_log.push(msg.clone());
+        Ok(msg)
+    }
+
+    /// Detaches the selected window locally and sends `"disconnect"` when a host pipe is bound.
+    pub fn disconnect_window_observe(&mut self) {
+        self.studio_shell.onboarding.attached_hwnd = None;
+        if !self.studio_shell.pipe_name.trim().is_empty() {
+            match studio_shell::StudioShellState::send_pipe_command(
+                &self.studio_shell.pipe_name,
+                r#"{"command":"disconnect"}"#,
+            ) {
+                Ok(resp) => {
+                    self.studio_shell.last_pipe_response = Some(resp);
+                    let _ = self.refresh_arbiter_from_pipe();
+                    self.client_state_log.push(
+                        "[HostPipe] Disconnected target window on RustJobDeckHost".to_string(),
+                    );
+                }
+                Err(err) => {
+                    self.client_state_log
+                        .push(format!("[HostPipe] disconnect failed: {err}"));
+                }
+            }
+        }
+        self.attached_client_title = "Observe / Disconnected".to_string();
     }
 
     /// Triggers unified `F12` Boss-Key atomic teardown (`PROP-GATE-SFW-01`) locally and dispatches
@@ -576,7 +652,30 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     if ui.button("Refresh Workspaces").clicked() {
                         self.state.refresh_workspaces(Path::new("games"));
                     }
+                    if self.state.studio_shell.onboarding.attached_hwnd.is_some()
+                        && ui.button("Disconnect").clicked()
+                    {
+                        self.state.disconnect_window_observe();
+                    }
                 });
+                let probed = self.state.probed_windows.clone();
+                if !probed.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Probed Windows:");
+                        for (hwnd, pid) in probed {
+                            let is_attached =
+                                self.state.studio_shell.onboarding.attached_hwnd == Some(hwnd);
+                            let label = if is_attached {
+                                format!("● Attach 0x{hwnd:X} (pid {pid})")
+                            } else {
+                                format!("Attach 0x{hwnd:X} (pid {pid})")
+                            };
+                            if ui.button(label).clicked() {
+                                let _ = self.state.attach_probed_window_observe(hwnd, pid);
+                            }
+                        }
+                    });
+                }
                 ui.separator();
                 ui.label("Discovered Game Workspaces (games/*/manifest.json + Host Pipe):");
                 let slugs = self.state.discovered_workspaces.clone();
@@ -2034,5 +2133,69 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp_a);
         let _ = std::fs::remove_dir_all(&tmp_b);
+    }
+
+    #[test]
+    fn attach_probed_window_observe_rejects_zero_propagates_hwnd_to_packet_and_connects_pipe() {
+        let mut state = IdeState::default();
+        assert!(state.attach_probed_window_observe(0, 1234).is_err());
+
+        // Offline local selection carries hwnd into AttachPacket.
+        let offline = state
+            .attach_probed_window_observe(0xBEEF, 4321)
+            .expect("offline attach");
+        assert!(offline.contains("0xBEEF"), "{offline}");
+        let pkt = state.studio_shell.onboarding.build_attach_packet("w101");
+        assert_eq!(pkt.hwnd, Some(0xBEEF));
+
+        #[cfg(windows)]
+        {
+            let tmp = std::env::temp_dir()
+                .join(format!("maelstrom_ide_attach_pipe_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(&tmp).expect("mkdir");
+            let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(&tmp);
+            let pipe_srv = pipe.clone();
+            let tmp_srv = tmp.clone();
+            let handle = std::thread::spawn(move || {
+                let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
+                    &tmp_srv, None, None, 1,
+                )
+                .expect("open host");
+                let _ = maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
+                    &pipe_srv, None, &mut host,
+                );
+            });
+            std::thread::sleep(std::time::Duration::from_millis(80));
+
+            state.studio_shell.pipe_name = pipe.clone();
+            let live_msg = state
+                .attach_probed_window_observe(0xCAFE, 7777)
+                .expect("pipe connect");
+            assert!(live_msg.contains("0xCAFE"), "{live_msg}");
+            assert_eq!(state.studio_shell.onboarding.attached_hwnd, Some(0xCAFE));
+            assert_eq!(
+                state
+                    .host_live_status
+                    .as_ref()
+                    .and_then(|s| s.connected_hwnd),
+                Some(0xCAFE)
+            );
+
+            state.disconnect_window_observe();
+            assert_eq!(state.studio_shell.onboarding.attached_hwnd, None);
+            assert_eq!(
+                state
+                    .host_live_status
+                    .as_ref()
+                    .and_then(|s| s.connected_hwnd),
+                None
+            );
+
+            let _ =
+                studio_shell::StudioShellState::send_pipe_command(&pipe, r#"{"command":"stop"}"#);
+            let _ = handle.join();
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
     }
 }
