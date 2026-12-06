@@ -1,6 +1,6 @@
 {
   "ticks": [
-    { "tick": 1, "pin_screen": "patrol", "readings": [
+    { "tick": 1, "pin_screen": "patrol", "scan": { "card_id": "nav.walk", "elapsed_ms": 200, "valid_next": ["safe.idle_recover"] }, "readings": [
       { "sensor": "lease", "held": true, "paused": false, "stopped": false },
       { "sensor": "budget", "level": 12 },
       { "sensor": "heading", "degrees": 95 },
@@ -18,7 +18,7 @@
       { "sensor": "heading", "degrees": 95 },
       { "sensor": "flow", "class": 0 }
     ] },
-    { "tick": 3, "readings": [
+    { "tick": 3, "scan": { "card_id": "nav.walk", "elapsed_ms": 9000, "valid_next": ["nav.strafe"] }, "readings": [
       { "sensor": "flow", "class": 0 },
       { "sensor": "watchdog", "state": 1 }
     ], "evidence": {

@@ -15,7 +15,9 @@ use maelstrom_core::frame_sensors::{ApplySensors, FrameSensors, SensorBatch, Sen
 use maelstrom_core::multi_radix_frame::{
     should_wake_vlm_on_canvas_delta, MultiRadixStateFrame, TernaryBitPlane64x64, Trit, GRID_SIDE,
 };
+use maelstrom_core::plc_watchdog_supervisor::{CardScanRequest, CardScanSupervisor};
 use maelstrom_core::ternary_hdc::{encode_multimodal_frame, OnlineTernarySom, SomRouteVerdict};
+use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -35,6 +37,7 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         "core.state.sensor-adapter",
         "core.diagnosis.competing-hypotheses",
         "platform.vision.control-resolve",
+        "core.plc.watchdog-supervise",
     ],
 };
 
@@ -67,9 +70,28 @@ struct Menu {
     want: String,
 }
 
+/// A recorded card scan: how long the card ran and what it could escalate to.
+#[derive(Debug, Deserialize)]
+struct Scan {
+    /// Card the supervisor evaluates.
+    card_id: String,
+    /// Proper elapsed card duration in milliseconds, excluding loading pauses.
+    elapsed_ms: u64,
+    /// Recovery cards offered if the supervisor escalates.
+    #[serde(default)]
+    valid_next: Vec<String>,
+}
+
+/// Milliseconds one recorded tick stands for in supervisor time: 60 ticks per second, the
+/// frame rate the kinetic bus targets, rounded down. Only the circuit breaker's cooldown reads it.
+const MS_PER_TICK: u64 = 16;
+
 /// One recorded tick.
 #[derive(Debug, Deserialize)]
 struct Tick {
+    /// A card scan the supervisor evaluates this tick, using this tick's evidence if present.
+    #[serde(default)]
+    scan: Option<Scan>,
     /// Tick number as recorded.
     tick: u32,
     /// Sensor readings observed this tick.
@@ -155,7 +177,8 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
     let (mut wakes, mut dirty_total, mut readings_total, mut clamped) = (0u32, 0u32, 0u32, 0u32);
     let mut hypotheses: Vec<(FailureHypothesis, u32)> = Vec::new();
     let mut first_wake = None;
-    let (mut screens, mut clicks) = (Vec::new(), Vec::new());
+    let (mut screens, mut clicks, mut scans) = (Vec::new(), Vec::new(), Vec::new());
+    let mut supervisor = CardScanSupervisor::default();
     for t in &trace.ticks {
         let r = registry
             .call::<ApplySensors, _>(
@@ -196,6 +219,29 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
             };
             screens.push(verdict);
         }
+        if let Some(scan) = &t.scan {
+            let tags = BTreeMap::new();
+            let eval = supervisor.evaluate_card_scan(CardScanRequest {
+                card_id: &scan.card_id,
+                rungs: &[],
+                input_tags: &tags,
+                delta_time_ms: MS_PER_TICK as f64,
+                proper_elapsed_ms: scan.elapsed_ms,
+                now_ms: u64::from(t.tick) * MS_PER_TICK,
+                supervisor_paused: false,
+                hard_stop_or_takeover: false,
+                ach_evidence: t.evidence.unwrap_or_default(),
+                valid_next_card_ids: scan.valid_next.clone(),
+            });
+            scans.push(json!({
+                "tick": t.tick,
+                "card": scan.card_id,
+                "committed": eval.committed_cycle.is_ok(),
+                "watchdog": format!("{:?}", eval.watchdog_verdict),
+                "breaker": format!("{:?}", eval.breaker_state),
+                "escalated": eval.callout.is_some(),
+            }));
+        }
         // A recorded menu is only resolved on a tick that woke the vision model, the same
         // condition the live path would use to ask a model for it.
         if let (true, Some(menu)) = (woke, &t.menu) {
@@ -222,13 +268,14 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
         "first_wake_tick": first_wake,
         "diagnoses": hypotheses.iter().map(|(h, n)| json!({ "cause": format!("{h:?}"), "count": n })).collect::<Vec<_>>(),
         "screens": screens,
+        "card_scans": scans,
         "control_candidates": clicks,
         "frame_fingerprint": format!("{:016x}", fingerprint(frame.ro_cells())),
         "proposal_slots_pending": frame.rw_dirty_mask().count_ones(),
     }))
 }
 
-fn replay_text(registry: &MasterRegistry, text: &str) -> Result<Value, String> {
+pub(crate) fn replay_text(registry: &MasterRegistry, text: &str) -> Result<Value, String> {
     let trace: Trace = serde_json::from_str(text).map_err(|e| format!("trace is not valid: {e}"))?;
     if trace.ticks.is_empty() || trace.ticks.len() > MAX_TICKS {
         return Err(format!("trace must hold 1..={MAX_TICKS} ticks"));
@@ -288,6 +335,17 @@ mod tests {
         assert_eq!(clicks.len(), 1);
         assert_eq!(clicks[0]["tick"], 1);
         assert_eq!(clicks[0]["click_point"], json!([200, 220]));
+    }
+
+    #[test]
+    fn the_supervisor_commits_a_nominal_card_and_escalates_one_that_overran_its_window() {
+        let out = replay_text(&registry(), SNAG).unwrap();
+        let scans = out["card_scans"].as_array().unwrap();
+        assert_eq!(scans.len(), 2);
+        assert_eq!(scans[0]["committed"], true);
+        assert_eq!(scans[0]["escalated"], false);
+        // Tick 3 ran 9 s against a window the default supervisor bounds far lower.
+        assert_eq!(scans[1]["escalated"], true);
     }
 
     #[test]

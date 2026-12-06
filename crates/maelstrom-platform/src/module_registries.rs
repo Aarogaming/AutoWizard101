@@ -60,6 +60,8 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::offline_reflex_tools::REGISTRY,
     &crate::offline_vision_tools::REGISTRY,
     &crate::replay_harness::REGISTRY,
+    #[cfg(feature = "w101-builtin")]
+    &crate::trace_recorder::REGISTRY,
     &crate::onboard_attach::REGISTRY,
     &crate::operation_scheduler::REGISTRY,
     &crate::overlay_renderer::REGISTRY,

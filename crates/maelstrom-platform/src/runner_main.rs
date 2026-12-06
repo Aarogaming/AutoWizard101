@@ -79,6 +79,7 @@ OPTIONS:
     --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
     --frame-from-sensors '<json array>' [--tick N] [--wake-threshold N]  Fill the multi-radix frame from sensor readings.
     --replay-trace <file.json>  Replay a recorded sensor trace through the frame, wake gate and failure diagnosis.
+    --record-trace <session.json> [--out <trace.json>]  Convert a saved autonomy session into a replay trace (w101-builtin).
     --grid-diff <before.bgra> --after <after.bgra> --width W --height H [--roi x0,y0,x1,y1] [--threshold N]  Changed 64x64 luma cells between two saved frames.
     --plan-preview '{{"current":..,"goal":..,"actions":[..]}}'  GOAP plan preview (not executed).
     --resolve-control <label> --controls '[[label,[l,t,r,b]],...]' --size WxH  Click point for an observed control (candidate only).
@@ -292,6 +293,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
+    #[cfg(feature = "w101-builtin")]
+    if let Some(report) =
+        maelstrom_platform::trace_recorder::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
     }
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
