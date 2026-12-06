@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "workspace_id": "dodge",
+  "pack_revision": "dodge-starter-v0.1.0",
+  "game_build_fingerprint": "auto",
+  "presets": [
+    "reflex_2d_arena"
+  ],
+  "maelstrom_surface": {
+    "ui_mounts": [
+      {
+        "mount_id": "dodge.hud.score",
+        "skeleton_path": "/ui/hud/score",
+        "widget_kind": "label",
+        "sensor_ref": "dodge.score_text",
+        "obs_label": "obs.ui.score_text",
+        "extra_components": ["ui.state.visible"]
+      }
+    ],
+    "action_mounts": [
+      {
+        "binding_ref": "MoveUp",
+        "verb": "Navigate",
+        "act_label": "act.navigate.move_up",
+        "target_skeleton_path": "/world/arena_2d/avatar",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveDown",
+        "verb": "Navigate",
+        "act_label": "act.navigate.move_down",
+        "target_skeleton_path": "/world/arena_2d/avatar",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveLeft",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_left",
+        "target_skeleton_path": "/world/arena_2d/avatar",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveRight",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_right",
+        "target_skeleton_path": "/world/arena_2d/avatar",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "StartRound",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.interact",
+        "target_skeleton_path": "/world/arena_2d",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      }
+    ]
+  },
+  "marionette_process": {
+    "mode": "unsupported",
+    "backend_mounts": []
+  },
+  "archetypes": {
+    "dodge:hazard_orb": {
+      "parent_skeleton_path": "/world/arena_2d/hazards",
+      "components": ["reality.hazard.projectile"],
+      "status": "Verified",
+      "provenance": "ManualSeed"
+    }
+  },
+  "verb_bindings": {
+    "Observe": ["dodge.score_text"],
+    "Navigate": ["MoveUp", "MoveDown", "MoveLeft", "MoveRight"],
+    "Manipulate": ["StartRound"],
+    "Secure": ["MoveLeft", "MoveRight", "MoveUp", "MoveDown"]
+  }
+}

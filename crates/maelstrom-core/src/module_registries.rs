@@ -85,6 +85,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::mimicry::REGISTRY,
     &crate::mpck::REGISTRY,
     &crate::multiview_agreement::REGISTRY,
+    &crate::native_lexicon::REGISTRY,
     &crate::normalized_interaction::REGISTRY,
     &crate::privacy_gate::REGISTRY,
     &crate::repro_bundle::REGISTRY,

@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "workspace_id": "minecraft",
+  "pack_revision": "mc-starter-v0.2.0",
+  "game_build_fingerprint": "auto",
+  "presets": [
+    "vital_hud",
+    "spatial_3d_zone",
+    "modal_slot_inventory",
+    "continuous_survival_hotbar"
+  ],
+  "maelstrom_surface": {
+    "ui_mounts": [
+      {
+        "mount_id": "mc.hud.hearts",
+        "skeleton_path": "/ui/hud/health",
+        "widget_kind": "bar",
+        "roi_ref": "hud.hearts",
+        "sensor_ref": "vital.health_ratio",
+        "obs_label": "obs.vital.health_ratio",
+        "extra_components": ["ui.state.visible"]
+      },
+      {
+        "mount_id": "mc.hud.hunger",
+        "skeleton_path": "/ui/hud/stamina",
+        "widget_kind": "bar",
+        "roi_ref": "hud.hunger",
+        "sensor_ref": "vital.hunger_ratio",
+        "obs_label": "obs.vital.stamina_ratio",
+        "extra_components": ["ui.state.visible"]
+      },
+      {
+        "mount_id": "mc.hud.actionbar",
+        "skeleton_path": "/ui/prompts/interact",
+        "widget_kind": "prompt",
+        "roi_ref": "hud.actionbar",
+        "sensor_ref": "hud.prompt_text",
+        "obs_label": "obs.ui.prompt_text"
+      },
+      {
+        "mount_id": "mc.hud.hotbar",
+        "skeleton_path": "/ui/hud/hotbar",
+        "widget_kind": "slot",
+        "roi_ref": "hud.hotbar",
+        "extra_components": ["ui.state.visible", "ui.state.interactive"]
+      },
+      {
+        "mount_id": "mc.hud.crosshair",
+        "skeleton_path": "/ui/hud/crosshair",
+        "widget_kind": "label",
+        "roi_ref": "hud.crosshair",
+        "extra_components": ["ui.state.visible"]
+      }
+    ],
+    "action_mounts": [
+      {
+        "binding_ref": "MoveForward",
+        "verb": "Navigate",
+        "act_label": "act.navigate.forward",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Interact",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.interact",
+        "target_skeleton_path": "/world/active_zone/voxel_focus",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Attack",
+        "verb": "Secure",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/world/active_zone/voxel_focus",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Jump",
+        "verb": "Navigate",
+        "act_label": "act.navigate.jump",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Sprint",
+        "verb": "Navigate",
+        "act_label": "act.navigate.sprint",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Sneak",
+        "verb": "Navigate",
+        "act_label": "act.navigate.sneak",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "OpenInventory",
+        "verb": "PrepareTool",
+        "act_label": "act.manipulate.open_inventory",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      }
+    ]
+  },
+  "marionette_process": {
+    "mode": "save_and_package_only",
+    "backend_mounts": [
+      {
+        "mount_id": "mc.save.world_name",
+        "skeleton_path": "/world/active_zone",
+        "channel": {
+          "kind": "save_artifact",
+          "field_path": "level.world_name"
+        },
+        "observation_key": "backend.world.zone_id",
+        "backend_label": "backend.world.zone_id",
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "mc.save.spawn_pose",
+        "skeleton_path": "/world/active_zone/player",
+        "channel": {
+          "kind": "save_artifact",
+          "field_path": "level.spawn_xyz"
+        },
+        "observation_key": "backend.spatial.pose3d",
+        "backend_label": "backend.spatial.pose3d",
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "mc.pkg.bedrock_build_drift",
+        "skeleton_path": "/world",
+        "channel": {
+          "kind": "package_build",
+          "check_id": "bedrock.appx_and_pe_drift"
+        },
+        "observation_key": "backend.build.drift_state",
+        "backend_label": "backend.build.drift_state",
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      }
+    ]
+  },
+  "archetypes": {
+    "minecraft:creeper": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob"
+      ],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "explosion_radius",
+          "components": ["reality.hazard.aoe"]
+        }
+      ]
+    },
+    "minecraft:redstone_wheat_plot": {
+      "parent_skeleton_path": "/world/active_zone/affordances",
+      "components": [
+        "reality.affordance.harvestable",
+        "reality.affordance.interactable"
+      ],
+      "properties": {
+        "knowledge.prop.stack_limit": {
+          "kind": "int",
+          "data": 64
+        }
+      },
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "dispenser_lever",
+          "components": ["reality.affordance.interactable"]
+        },
+        {
+          "segment": "output_chest",
+          "components": ["reality.affordance.container"]
+        }
+      ]
+    },
+    "minecraft:ui_survival_inventory": {
+      "parent_skeleton_path": "/ui/modals/primary_window",
+      "components": ["ui.layer.modals", "ui.widget.grid"],
+      "widget_kind": "slot",
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "craft_grid_2x2",
+          "components": ["ui.widget.grid", "ui.state.interactive"],
+          "widget_kind": "slot"
+        },
+        {
+          "segment": "marketplace_upsell_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "keep_out": true
+        }
+      ]
+    }
+  },
+  "verb_bindings": {
+    "Observe": ["vital.health_ratio", "vital.hunger_ratio"],
+    "Navigate": ["MoveForward", "Jump", "Sprint", "Sneak"],
+    "Manipulate": ["Interact", "OpenInventory"],
+    "PrepareTool": ["OpenInventory"],
+    "Secure": ["Attack", "Interact"],
+    "Verify": ["hud.prompt_text"]
+  }
+}

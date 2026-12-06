@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
 use maelstrom_core::replay_scorecard::{
     score_replay_report_json, ReplayGateStatus, ReplayScorecardThresholds,
 };
@@ -79,6 +80,29 @@ pub fn verify_packs(root: &Path) -> Result<usize, String> {
                     "games/{slug}/hud-calib.json has empty 'hud' object map"
                 ));
             }
+        }
+
+        let lexicon_path = ws.join("lexicon.json");
+        if !lexicon_path.exists() {
+            return Err(format!(
+                "games/{slug}/lexicon.json missing (required for Native Lexicon & Shadow-ECS mapping)"
+            ));
+        }
+        let lexicon_raw = fs::read_to_string(&lexicon_path)
+            .map_err(|e| format!("read {}: {e}", lexicon_path.display()))?;
+        let lexicon = GameLexiconPack::from_json(&lexicon_raw)
+            .map_err(|e| format!("games/{slug}/lexicon.json invalid: {e}"))?;
+        lexicon
+            .validate_against_manifest(&manifest)
+            .map_err(|e| format!("games/{slug}/lexicon.json manifest mismatch: {e}"))?;
+        let mut shadow_world = ShadowEcsWorld::from_pack(&lexicon)
+            .map_err(|e| format!("games/{slug}/lexicon.json shadow world failed: {e}"))?;
+        for (idx, arch_id) in lexicon.archetypes.keys().enumerate() {
+            shadow_world
+                .spawn_archetype(arch_id, &format!("v{idx}"))
+                .map_err(|e| {
+                    format!("games/{slug}/lexicon.json archetype '{arch_id}' spawn failed: {e}")
+                })?;
         }
         verified_workspaces += 1;
     }

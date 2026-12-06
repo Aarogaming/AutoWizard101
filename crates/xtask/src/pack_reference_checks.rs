@@ -203,6 +203,144 @@ fn check_decks(
     Ok(decks.into_keys().collect())
 }
 
+fn resolve_dotted_roi(hud_calib: Option<&Value>, roi: &str) -> bool {
+    let Some(mut cur) = hud_calib else {
+        return false;
+    };
+    for seg in roi.split('.') {
+        let Some(next) = cur.get(seg) else {
+            return false;
+        };
+        cur = next;
+    }
+    true
+}
+
+fn check_archetype_children_rois(
+    slug: &str,
+    owner: &str,
+    children: &[Value],
+    hud_calib: Option<&Value>,
+    report: &mut Report,
+    errors: &mut Vec<String>,
+) -> Result<(), String> {
+    for child in children {
+        let seg = text(child, "segment", owner)?;
+        let scoped = format!("{owner}/{seg}");
+        if let Some(roi) = child.get("roi_ref").and_then(Value::as_str) {
+            report.references += 1;
+            if !resolve_dotted_roi(hud_calib, roi) {
+                errors.push(format!(
+                    "games/{slug}: lexicon archetype '{scoped}' references roi_ref '{roi}' missing from hud-calib.json"
+                ));
+            }
+        }
+        if let Some(grand) = child.get("children") {
+            let grand_items = items(grand, &scoped)?;
+            check_archetype_children_rois(slug, &scoped, grand_items, hud_calib, report, errors)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_lexicon(
+    folder: &Path,
+    pack: &Pack,
+    raw: &Value,
+    report: &mut Report,
+    errors: &mut Vec<String>,
+) -> Result<(), String> {
+    let slug = &pack.slug;
+    let what = format!("games/{slug}/lexicon.json");
+    let hud_calib = optional(&folder.join("hud-calib.json"), "HUD calib")?;
+    let mem_bindings = optional(&folder.join("memory-bindings.json"), "Memory bindings")?;
+
+    if let Some(ui_mounts) = raw
+        .get("maelstrom_surface")
+        .and_then(|s| s.get("ui_mounts"))
+    {
+        for mount in items(ui_mounts, &what)? {
+            let mount_id = text(mount, "mount_id", &what)?;
+            if let Some(sensor) = mount.get("sensor_ref").and_then(Value::as_str) {
+                pack.resolve(sensor, true, mount_id, report, errors);
+            }
+            if let Some(roi) = mount.get("roi_ref").and_then(Value::as_str) {
+                report.references += 1;
+                if !resolve_dotted_roi(hud_calib.as_ref(), roi) {
+                    errors.push(format!(
+                        "games/{slug}: lexicon ui_mount '{mount_id}' references roi_ref '{roi}' missing from hud-calib.json"
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(action_mounts) = raw
+        .get("maelstrom_surface")
+        .and_then(|s| s.get("action_mounts"))
+    {
+        for act in items(action_mounts, &what)? {
+            let binding_ref = text(act, "binding_ref", &what)?;
+            let caller = format!("lexicon.action:{binding_ref}");
+            pack.resolve(binding_ref, false, &caller, report, errors);
+        }
+    }
+
+    if let Some(backend_mounts) = raw
+        .get("marionette_process")
+        .and_then(|p| p.get("backend_mounts"))
+    {
+        for b in items(backend_mounts, &what)? {
+            let mount_id = text(b, "mount_id", &what)?;
+            if let Some(channel) = b.get("channel") {
+                if channel.get("kind").and_then(Value::as_str) == Some("memory_binding") {
+                    let key = text(channel, "binding_key", &what)?;
+                    report.references += 1;
+                    let present = mem_bindings
+                        .as_ref()
+                        .and_then(|m| m.get("bindings"))
+                        .and_then(|b| b.get(key))
+                        .is_some();
+                    if !present {
+                        errors.push(format!(
+                            "games/{slug}: lexicon backend_mount '{mount_id}' references memory_binding '{key}' missing from memory-bindings.json"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(archetypes) = raw.get("archetypes").and_then(Value::as_object) {
+        for (arch_id, body) in archetypes {
+            if let Some(children) = body.get("children") {
+                let child_items = items(children, &format!("{what} {arch_id}"))?;
+                check_archetype_children_rois(
+                    slug,
+                    arch_id,
+                    child_items,
+                    hud_calib.as_ref(),
+                    report,
+                    errors,
+                )?;
+            }
+        }
+    }
+
+    if let Some(verbs) = raw.get("verb_bindings").and_then(Value::as_object) {
+        for (verb, targets) in verbs {
+            let caller = format!("lexicon.verb:{verb}");
+            for target in items(targets, &caller)? {
+                let Some(cap) = target.as_str() else {
+                    return Err(format!("{what}: {caller} entry is not a string"));
+                };
+                pack.resolve(cap, true, &caller, report, errors);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `(slug, card) -> defining source`, `None` where the register says nothing defines it.
 type Register = BTreeMap<(String, String), Option<String>>;
 
@@ -282,6 +420,10 @@ pub fn verify(root: &Path) -> Result<Report, String> {
                     }
                 }
             }
+        }
+
+        if let Some(raw) = optional(&folder.join("lexicon.json"), "Lexicon")? {
+            check_lexicon(&folder, &pack, &raw, &mut report, &mut errors)?;
         }
 
         let dependents: BTreeSet<&String> = pack
@@ -434,6 +576,16 @@ mod tests {
             REGISTER,
             "g ext.card src/cards.cs\ng ghost -\ng gone -\n",
             "nothing depends on g gone",
+        );
+        f.fails(
+            "games/g/lexicon.json",
+            r#"{"maelstrom_surface":{"ui_mounts":[{"mount_id":"m1","roi_ref":"hud.missing"}]}}"#,
+            "missing from hud-calib.json",
+        );
+        f.fails(
+            "games/g/lexicon.json",
+            r#"{"marionette_process":{"backend_mounts":[{"mount_id":"b1","channel":{"kind":"memory_binding","binding_key":"world.missing"}}]}}"#,
+            "missing from memory-bindings.json",
         );
     }
 }

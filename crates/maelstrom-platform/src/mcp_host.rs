@@ -674,6 +674,23 @@ pub struct SpecialistJsonPayloadArgs {
     pub request_json: String,
 }
 
+/// Arguments for `inspect_shadow_ecs_skeleton`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectShadowEcsSkeletonArgs {
+    /// Workspace slug (`"w101"`, `"minecraft"`, `"dodge"`) under `games/`.
+    #[serde(default)]
+    pub slug: Option<String>,
+    /// Optional inline `GameLexiconPack` JSON overriding `slug`.
+    #[serde(default)]
+    pub lexicon_json: Option<String>,
+    /// Optional archetype ID (`"w101:enemy-variant-924"`) to instantiate before querying.
+    #[serde(default)]
+    pub spawn_archetype: Option<String>,
+    /// Optional native lexicon label (`"reality.entity.hostile"`) to query in the world.
+    #[serde(default)]
+    pub query_component: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
@@ -1876,6 +1893,16 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<ValidateMemoryPlaneProfileArgs>,
     ) -> String {
         self.validate_memory_plane_profile_sync(args.slug.as_deref(), args.profile_json.as_deref())
+    }
+
+    #[tool(
+        description = "Instantiate a game's Shadow-ECS skeleton and dual-plane (Maelstrom Surface + Marionette Process) lexicon mounts, optionally spawning an archetype and running a native component query (Observe)"
+    )]
+    async fn inspect_shadow_ecs_skeleton(
+        &self,
+        Parameters(args): Parameters<InspectShadowEcsSkeletonArgs>,
+    ) -> String {
+        self.inspect_shadow_ecs_skeleton_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -3978,6 +4005,111 @@ impl MaelstromMcpServer {
             serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
         }
     }
+
+    /// Loads and validates a [`maelstrom_core::native_lexicon::GameLexiconPack`], invokes
+    /// [`maelstrom_core::native_lexicon::InspectLexiconPack`] via `MasterRegistry`, instantiates
+    /// [`maelstrom_core::native_lexicon::ShadowEcsWorld`], and optionally runs an `EcsQuery`.
+    pub fn inspect_shadow_ecs_skeleton_sync(&self, args: &InspectShadowEcsSkeletonArgs) -> String {
+        use maelstrom_core::native_lexicon::{
+            EcsQuery, GameLexiconPack, InspectLexiconPack, NativeLabel, NativeLexiconInspector,
+            ShadowEcsWorld,
+        };
+
+        if let Err(denied) = self.authorize_tool("inspect_shadow_ecs_skeleton") {
+            return denied;
+        }
+
+        let (raw_lexicon, manifest_opt) = if let Some(inline) = args
+            .lexicon_json
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            (inline.to_string(), None)
+        } else if let Some(slug) = args.slug.as_deref().filter(|s| !s.trim().is_empty()) {
+            let base = self
+                .games_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("games"));
+            let lex_path = base.join(slug).join("lexicon.json");
+            let Ok(raw) = std::fs::read_to_string(&lex_path) else {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("unable to read {}", lex_path.display())
+                })
+                .to_string();
+            };
+            let manifest = self.read_workspace_manifest(slug).ok();
+            (raw, manifest)
+        } else {
+            return serde_json::json!({
+                "ok": false,
+                "error": "provide slug or lexicon_json"
+            })
+            .to_string();
+        };
+
+        let mut master = maelstrom_core::data_service::MasterRegistry::default();
+        if let Err(e) = master.register(maelstrom_core::module_registries::STACK) {
+            return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string();
+        }
+        let inspector = NativeLexiconInspector;
+        let summary = match master.call::<InspectLexiconPack, _>(&inspector, &raw_lexicon) {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+            }
+        };
+
+        let pack = match GameLexiconPack::from_json(&raw_lexicon) {
+            Ok(p) => p,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        if let Some(manifest) = &manifest_opt {
+            if let Err(e) = pack.validate_against_manifest(manifest) {
+                return serde_json::json!({ "ok": false, "error": e }).to_string();
+            }
+        }
+        let mut world = match ShadowEcsWorld::from_pack(&pack) {
+            Ok(w) => w,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        if let Some(arch) = args
+            .spawn_archetype
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            if let Err(e) = world.spawn_archetype(arch, "mcp0") {
+                return serde_json::json!({ "ok": false, "error": e }).to_string();
+            }
+        }
+        let matched_paths: Vec<String> = if let Some(comp_raw) = args
+            .query_component
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let label = match NativeLabel::parse(comp_raw) {
+                Ok(l) => l,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            };
+            world
+                .query(&EcsQuery::new().with(label))
+                .into_iter()
+                .map(|n| n.path.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        serde_json::json!({
+            "ok": true,
+            "summary": summary,
+            "live_entity_count": world.entity_count(),
+            "matched_paths": matched_paths,
+            "telemetry_projection": world.project_telemetry(false),
+        })
+        .to_string()
+    }
 }
 
 /// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
@@ -4195,6 +4327,7 @@ impl MaelstromMcpServer {
             "inspect_bedrock_build_drift" => call_param!(inspect_bedrock_build_drift),
             "decode_minecraft_save_facts" => call_param!(decode_minecraft_save_facts),
             "validate_memory_plane_profile" => call_param!(validate_memory_plane_profile),
+            "inspect_shadow_ecs_skeleton" => call_param!(inspect_shadow_ecs_skeleton),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4425,7 +4558,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 85);
+        assert_eq!(server.tool_router.list_all().len(), 86);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -4689,13 +4822,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 85);
+        assert_eq!(catalog.len(), 86);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            51
+            52
         );
         assert_eq!(
             catalog
@@ -4965,13 +5098,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 85);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 86);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":85"));
+            .contains("\"tool_count\":86"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -4992,7 +5125,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 85);
+        assert_eq!(tools.len(), 86);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -5181,5 +5314,40 @@ mod tests {
                 .unwrap();
         assert_eq!(mem_prof["ok"], true, "{mem_prof}");
         assert_eq!(mem_prof["binding_count"], 3, "{mem_prof}");
+
+        // Shadow-ECS & dual-plane lexicon inspection across all 3 shipped workspaces under Observe ceiling.
+        for (slug, expected_mode) in [
+            ("w101", "memory_and_ui_tree"),
+            ("minecraft", "save_and_package_only"),
+            ("dodge", "unsupported"),
+        ] {
+            let res: serde_json::Value = serde_json::from_str(
+                &observe.inspect_shadow_ecs_skeleton_sync(&InspectShadowEcsSkeletonArgs {
+                    slug: Some(slug.into()),
+                    lexicon_json: None,
+                    spawn_archetype: (slug == "w101").then(|| "w101:enemy-variant-924".to_string()),
+                    query_component: (slug == "w101").then(|| "reality.entity.hostile".to_string()),
+                }),
+            )
+            .unwrap();
+            assert_eq!(res["ok"], true, "{slug}: {res}");
+            assert_eq!(res["summary"]["process_mode"], expected_mode, "{res}");
+            if slug == "w101" {
+                assert!(
+                    res["summary"]["dual_plane_node_count"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        >= 2,
+                    "{res}"
+                );
+                let paths = res["matched_paths"].as_array().unwrap();
+                assert!(
+                    paths
+                        .iter()
+                        .any(|p| p.as_str().unwrap_or("").contains("enemy-variant-924")),
+                    "{res}"
+                );
+            }
+        }
     }
 }

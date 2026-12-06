@@ -63,6 +63,7 @@ pub mod mpck;
 pub mod mpck_si_bridge;
 pub mod multi_radix_frame;
 pub mod multiview_agreement;
+pub mod native_lexicon;
 pub mod negative_contracts;
 pub mod normalized_interaction;
 pub mod onboard_packet;
