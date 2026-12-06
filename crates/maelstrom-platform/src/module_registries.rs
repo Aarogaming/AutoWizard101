@@ -21,7 +21,9 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 pub const STACK: &[&ModuleRegistry] = &[
     &REGISTRY,
     &crate::adapter_sensors::REGISTRY,
+    &crate::attachment_lifecycle::REGISTRY,
     &crate::audit_chain::REGISTRY,
+    &crate::bedrock_build::REGISTRY,
     &crate::build_diff::REGISTRY,
     &crate::calibration::REGISTRY,
     &crate::cli_dispatcher::REGISTRY,
@@ -53,6 +55,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::frame_inspect::REGISTRY,
     &crate::marionette::REGISTRY,
     &crate::menu_vlm::REGISTRY,
+    &crate::minecraft_save::REGISTRY,
     &crate::navigation_inspect::REGISTRY,
     &crate::observed_control::REGISTRY,
     &crate::offline_core_tools::REGISTRY,

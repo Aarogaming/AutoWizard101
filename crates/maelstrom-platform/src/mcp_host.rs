@@ -232,6 +232,35 @@ pub struct ReadResidentDataSnapshotArgs {
     pub topic_mask: Option<u32>,
 }
 
+/// Arguments for inspecting a Minecraft Bedrock installation directory read-only (`Observe`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectBedrockBuildDriftArgs {
+    /// Bedrock installation directory containing `AppxManifest.xml` and `Minecraft.Windows.exe`.
+    pub install_root: String,
+    /// Optional expected build fingerprint (`"bedrock-...-sha256:<64hex>"` or `"auto"`).
+    pub expected_fingerprint: Option<String>,
+}
+
+/// Arguments for decoding Minecraft save artifacts read-only (`Observe`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DecodeMinecraftSaveFactsArgs {
+    /// Optional `options.txt` text contents.
+    pub options_text: Option<String>,
+    /// Optional `stats/<uuid>.json` JSON string.
+    pub stats_json: Option<String>,
+    /// Optional `advancements/<uuid>.json` JSON string.
+    pub advancements_json: Option<String>,
+}
+
+/// Arguments for validating a soft-coded Marionette `memory-bindings.json` profile (`Observe`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValidateMemoryPlaneProfileArgs {
+    /// Optional workspace slug (`"w101"`) to load `<games_dir>/<slug>/memory-bindings.json`.
+    pub slug: Option<String>,
+    /// Optional inline `memory-bindings.json` text.
+    pub profile_json: Option<String>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ValidateAdapterManifestArgs {
     pub slug: Option<String>,
@@ -1805,6 +1834,50 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(
+        description = "Inspect the Marionette 16-verb per-game capability matrix and default HostAttachmentLifecycle state (Observe)"
+    )]
+    async fn inspect_marionette_matrix(&self) -> String {
+        self.inspect_marionette_matrix_sync()
+    }
+
+    #[tool(
+        description = "Inspect a Minecraft Bedrock install directory (AppxManifest.xml + Minecraft.Windows.exe SHA-256 & drift tier) read-only (Observe)"
+    )]
+    async fn inspect_bedrock_build_drift(
+        &self,
+        Parameters(args): Parameters<InspectBedrockBuildDriftArgs>,
+    ) -> String {
+        self.inspect_bedrock_build_drift_sync(
+            &args.install_root,
+            args.expected_fingerprint.as_deref(),
+        )
+    }
+
+    #[tool(
+        description = "Decode Minecraft options.txt, stats JSON, and advancements JSON into structured world facts and logical observations (Observe)"
+    )]
+    async fn decode_minecraft_save_facts(
+        &self,
+        Parameters(args): Parameters<DecodeMinecraftSaveFactsArgs>,
+    ) -> String {
+        self.decode_minecraft_save_facts_sync(
+            args.options_text.as_deref(),
+            args.stats_json.as_deref(),
+            args.advancements_json.as_deref(),
+        )
+    }
+
+    #[tool(
+        description = "Validate a soft-coded Marionette memory-bindings.json profile and verify read-only pointer-chain contract registration (Observe)"
+    )]
+    async fn validate_memory_plane_profile(
+        &self,
+        Parameters(args): Parameters<ValidateMemoryPlaneProfileArgs>,
+    ) -> String {
+        self.validate_memory_plane_profile_sync(args.slug.as_deref(), args.profile_json.as_deref())
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1924,6 +1997,173 @@ impl MaelstromMcpServer {
             None => serde_json::json!({ "command": "data-snapshot" }),
         };
         Self::exchange_pipe_frame(&resolved_pipe, &req.to_string())
+    }
+
+    /// Evaluates the Marionette per-game verb coverage matrix and default `HostAttachmentLifecycle` (`Observe`).
+    pub fn inspect_marionette_matrix_sync(&self) -> String {
+        if let Err(denied) = self.authorize_tool("inspect_marionette_matrix") {
+            return denied;
+        }
+        let srv = crate::data_server::MaelstromDataServer::default();
+        let reg = srv.categorized.modules();
+        let matrix = crate::marionette::run(&[String::from("--marionette-matrix")], reg)
+            .and_then(Result::ok)
+            .unwrap_or_else(|| serde_json::json!({}));
+        let lifecycle = crate::attachment_lifecycle::HostAttachmentLifecycle::new();
+        let blackboard = maelstrom_core::logical_contract::LogicalBlackboard::new();
+        let lc_summary = reg
+            .call::<crate::attachment_lifecycle::InspectAttachmentLifecycle, _>(
+                &crate::attachment_lifecycle::AttachmentLifecycleInspector,
+                (&lifecycle, &blackboard),
+            )
+            .ok();
+        serde_json::json!({
+            "ok": true,
+            "matrix": matrix,
+            "lifecycle": lc_summary,
+        })
+        .to_string()
+    }
+
+    /// Inspects a Bedrock installation directory read-only via `"minecraft.client.build-drift"` (`Observe`).
+    pub fn inspect_bedrock_build_drift_sync(
+        &self,
+        install_root: &str,
+        expected_fingerprint: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("inspect_bedrock_build_drift") {
+            return denied;
+        }
+        let trimmed = install_root.trim();
+        if trimmed.is_empty() {
+            return serde_json::json!({ "ok": false, "error": "install_root required" })
+                .to_string();
+        }
+        let srv = crate::data_server::MaelstromDataServer::default();
+        match srv
+            .categorized
+            .modules()
+            .call::<crate::bedrock_build::InspectBedrockBuildDrift, _>(
+                &crate::bedrock_build::BedrockBuildInspector,
+                crate::bedrock_build::BedrockBuildDriftRequest {
+                    install_root: std::path::Path::new(trimmed),
+                    expected_fingerprint,
+                },
+            ) {
+            Ok(Ok(report)) => serde_json::json!({ "ok": true, "report": report }).to_string(),
+            Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+            Err(call_err) => {
+                serde_json::json!({ "ok": false, "error": format!("{call_err:?}") }).to_string()
+            }
+        }
+    }
+
+    /// Decodes Minecraft save JSON/`options.txt` inputs read-only via `"minecraft.save.world-facts"` (`Observe`).
+    pub fn decode_minecraft_save_facts_sync(
+        &self,
+        options_text: Option<&str>,
+        stats_json: Option<&str>,
+        advancements_json: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("decode_minecraft_save_facts") {
+            return denied;
+        }
+        let srv = crate::data_server::MaelstromDataServer::default();
+        match srv
+            .categorized
+            .modules()
+            .call::<crate::minecraft_save::DecodeMinecraftWorldFacts, _>(
+                &crate::minecraft_save::MinecraftSaveDecoder,
+                crate::minecraft_save::MinecraftWorldFactsRequest {
+                    level_dat_bytes: None,
+                    options_text,
+                    stats_json,
+                    advancements_json,
+                },
+            ) {
+            Ok(Ok(report)) => {
+                let observations = report.to_logical_observations(1, 0).unwrap_or_default();
+                serde_json::json!({
+                    "ok": true,
+                    "report": report,
+                    "logical_observation_count": observations.len(),
+                })
+                .to_string()
+            }
+            Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+            Err(call_err) => {
+                serde_json::json!({ "ok": false, "error": format!("{call_err:?}") }).to_string()
+            }
+        }
+    }
+
+    /// Validates a soft-coded Marionette `memory-bindings.json` profile (`Observe`).
+    pub fn validate_memory_plane_profile_sync(
+        &self,
+        slug: Option<&str>,
+        profile_json: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("validate_memory_plane_profile") {
+            return denied;
+        }
+        let raw_res: Result<String, String> = if let Some(inline) = profile_json {
+            Ok(inline.to_string())
+        } else if let Some(ws) = slug.map(str::trim).filter(|s| !s.is_empty()) {
+            if ws.contains("..") || ws.contains('/') || ws.contains('\\') {
+                Err("invalid workspace slug".into())
+            } else if let Some(ref gdir) = self.games_dir {
+                let path = gdir.join(ws).join("memory-bindings.json");
+                std::fs::read_to_string(&path)
+                    .map_err(|e| format!("read '{}': {e}", path.display()))
+            } else {
+                Err("games_dir not configured".into())
+            }
+        } else {
+            Err("provide slug or profile_json".into())
+        };
+
+        let raw = match raw_res {
+            Ok(s) => s,
+            Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+        };
+        let profile = match maelstrom_core::memory_plane::MemoryPlaneProfile::from_json(&raw) {
+            Ok(p) => p,
+            Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+        };
+        let srv = crate::data_server::MaelstromDataServer::default();
+        let empty_mem = maelstrom_core::memory_reader::SparseMockMemory::default();
+        let expected_sha = profile
+            .expected_exe_sha256()
+            .unwrap_or_default()
+            .to_string();
+        let dry_ctx = maelstrom_core::memory_plane::MemoryEvaluationContext {
+            observed_image_sha256: expected_sha.clone(),
+            modules: std::collections::BTreeMap::new(),
+            require_verified_status: false,
+            timestamp_ns: 1,
+            epoch_generation: 1,
+        };
+        let dry_eval = srv
+            .categorized
+            .modules()
+            .call::<maelstrom_core::memory_plane::EvaluateMemoryBindings, _>(
+                &maelstrom_core::memory_plane::MemoryPlaneEvaluator,
+                maelstrom_core::memory_plane::MemoryBindingsRequest {
+                    profile: &profile,
+                    ctx: &dry_ctx,
+                    snapshot_memory: &empty_mem,
+                },
+            )
+            .ok()
+            .and_then(Result::ok);
+        serde_json::json!({
+            "ok": true,
+            "game_id": profile.game_id,
+            "pinned_exe_sha256": expected_sha,
+            "binding_count": profile.bindings.len(),
+            "unmapped_dryrun_refusals": dry_eval.map(|r| r.refusals.len()).unwrap_or(0),
+        })
+        .to_string()
     }
 
     fn exchange_pipe_frame(pipe_name: &str, command_json: &str) -> String {
@@ -3951,6 +4191,10 @@ impl MaelstromMcpServer {
             "w101_plan_navigation_leg" => call_param!(w101_plan_navigation_leg),
             "w101_evaluate_autopilot_tick" => call_param!(w101_evaluate_autopilot_tick),
             "read_resident_data_snapshot" => call_param!(read_resident_data_snapshot),
+            "inspect_marionette_matrix" => poll_ready(self.inspect_marionette_matrix()),
+            "inspect_bedrock_build_drift" => call_param!(inspect_bedrock_build_drift),
+            "decode_minecraft_save_facts" => call_param!(decode_minecraft_save_facts),
+            "validate_memory_plane_profile" => call_param!(validate_memory_plane_profile),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4181,7 +4425,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 81);
+        assert_eq!(server.tool_router.list_all().len(), 85);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -4445,13 +4689,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 81);
+        assert_eq!(catalog.len(), 85);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            47
+            51
         );
         assert_eq!(
             catalog
@@ -4721,13 +4965,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 81);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 85);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":81"));
+            .contains("\"tool_count\":85"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -4748,7 +4992,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 81);
+        assert_eq!(tools.len(), 85);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -4901,5 +5145,41 @@ mod tests {
         {
             assert_eq!(parsed["ok"], false, "{parsed}");
         }
+    }
+
+    #[test]
+    fn marionette_matrix_save_facts_and_w101_memory_profile_work_under_observe_ceiling() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let observe = MaelstromMcpServer::with_privilege_ceiling(
+            vec![],
+            Some(repo_root.join("games")),
+            None,
+            McpToolPrivilege::Observe,
+        );
+
+        let mat: serde_json::Value =
+            serde_json::from_str(&observe.inspect_marionette_matrix_sync()).unwrap();
+        assert_eq!(mat["ok"], true, "{mat}");
+        assert_eq!(mat["matrix"]["gaps"]["w101"], 0, "{mat}");
+        assert_eq!(mat["matrix"]["gaps"]["minecraft"], 0, "{mat}");
+
+        let save: serde_json::Value =
+            serde_json::from_str(&observe.decode_minecraft_save_facts_sync(
+                Some("key_key.jump:key.keyboard.space\n"),
+                Some(r#"{"DataVersion":1,"stats":{"minecraft:custom":{"minecraft:jump":7}}}"#),
+                None,
+            ))
+            .unwrap();
+        assert_eq!(save["ok"], true, "{save}");
+        assert_eq!(save["report"]["key_bindings"]["Jump"], 0x20, "{save}");
+
+        let mem_prof: serde_json::Value =
+            serde_json::from_str(&observe.validate_memory_plane_profile_sync(Some("w101"), None))
+                .unwrap();
+        assert_eq!(mem_prof["ok"], true, "{mem_prof}");
+        assert_eq!(mem_prof["binding_count"], 3, "{mem_prof}");
     }
 }

@@ -8,7 +8,9 @@
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
 pub mod adapter_sensors;
+pub mod attachment_lifecycle;
 pub mod audit_chain;
+pub mod bedrock_build;
 pub mod build_diff;
 pub mod calibration;
 pub mod cli_dispatcher;
@@ -40,9 +42,10 @@ pub mod ll_input_hooks;
 pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]
 pub mod macro_cli;
-pub mod mcp_host;
 pub mod marionette;
+pub mod mcp_host;
 pub mod menu_vlm;
+pub mod minecraft_save;
 pub mod module_registries;
 pub mod mpck_tools;
 pub mod navigation_inspect;

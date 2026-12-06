@@ -3,19 +3,22 @@
 The owner asked for a "Marionette"-style backend: one service covering everything Maelstrom does to a game process that is not in the foreground. `ADR_MAELSTROM_INDEPENDENT` says not to recreate Marionette by name; the owner has since asked for it explicitly, so it is built as a thin facade, not a second host.
 
 ## What it is
-`crates/maelstrom-platform/src/marionette.rs` holds a verb matrix. Each verb names the registered capability that serves it for Wizard101 and for Minecraft, or says why it does not apply, or lists a gap. `--marionette-matrix` (dispatch in `runner_main.rs`, landing with the next runner commit) prints the matrix with live registry status. No new lease, recorder or pipe exists; callers keep using the deck pipe, MCP host and runner commands.
+- `crates/maelstrom-platform/src/marionette.rs` holds the 16-verb matrix (`VERBS`). Each verb names the registered capability that serves it for Wizard101 and for Minecraft, or states why it does not apply. `--marionette-matrix` prints the matrix with live registry status. No new lease, recorder or pipe exists; callers keep using the deck pipe, MCP host and runner commands.
+- `crates/maelstrom-core/src/logical_contract.rs` (`core.contract.logical-blackboard`) provides the shared `LogicalKey`, `TargetDescriptor`, `LogicalValue`, `Observation`, `Command` and epoch-fenced `LogicalBlackboard` uniting Maelstrom (`Surface`) and Marionette (`Process`) planes while forbidding memory-write/freeze verbs.
+- `crates/maelstrom-core/src/memory_plane.rs` (`core.memory.profile-bindings`) evaluates soft-coded JSON pointer-chain profiles (`games/w101/memory-bindings.json`) read-only over `MemoryReader` with SHA-256 build-pin, user-space pointer, bounds and torn-read equality fences.
+- `crates/maelstrom-platform/src/attachment_lifecycle.rs` (`platform.lifecycle.host-attach`) enforces a single host-owned attach/detach epoch controller that detaches both Surface and Process planes and wipes the blackboard on target crash, exit, PID recycle or binary drift.
 
 ## Tiers
-- `observe`: zero OS input (attach, probe, capture, OCR, memory read, decode, plan).
+- `observe`: zero OS input (attach, probe, capture, OCR, UI controls, memory read, save decode, build drift, plan).
 - `play`: only `input-lease`, the single input owner. Bounded, scoped and authorized per `AGENTS.md`.
 
 ## Boundaries
-Client-side only, no server contact, no packet work, no game-file writes. Generic verbs are served by the same capability for both games; the per-game part is pack data (identity rule, HUD calibration, menu graph).
+Client-side only, no server contact, no packet work, no game-file writes, no process memory writes. Generic verbs are served by the same capability for both games; the per-game part is pack data (identity rule, HUD calibration, menu graph, read-only memory bindings).
 
-## Open gaps (a test pins this list; it may only shrink)
-- `ui-controls` (both games): `desktop_uia` has no registered capability.
-- `minecraft/build-drift`: no Bedrock build reader.
-- `minecraft/world-facts`: save decoders (options, stats, advancements, level.dat) exist only in `xtask`; port to the platform crate behind a `minecraft.save.*` capability.
+## Closed gaps (pinned at 0 open gaps in `marionette::tests::the_gap_list_only_shrinks`)
+- `ui-controls` (both games): served by `platform.desktop.inspect-controls` (`crates/maelstrom-platform/src/desktop_uia.rs`).
+- `minecraft/build-drift`: served by `minecraft.client.build-drift` (`crates/maelstrom-platform/src/bedrock_build.rs`, reading `AppxManifest.xml` `<Identity>` + PE64 code sections / `VS_FIXEDFILEINFO` + SHA-256).
+- `minecraft/world-facts`: served by `minecraft.save.world-facts` (`crates/maelstrom-platform/src/minecraft_save.rs`, decoding Bedrock LE and Java BE/gzip `level.dat`, `options.txt`, `stats`, and `advancements`).
 
 ## Verification
-`cargo test -p maelstrom-platform --lib marionette` (default and `--features w101-builtin`) checks that every named capability resolves. Live attach behavior is not covered by this change.
+`cargo test -p maelstrom-platform --lib marionette` (default and `--features w101-builtin`) checks that every named capability resolves with 0 open gaps. Offline unit tests cover mock/synthetic fixtures only; live attach behavior is not claimed by these offline checks.

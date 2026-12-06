@@ -79,7 +79,7 @@ pub const VERBS: &[Verb] = &[
         name: "build-drift",
         tier: Tier::Observe,
         w101: By("platform.client.build-drift"),
-        minecraft: Gap("build drift reads W101 WAD metadata; Bedrock has no equivalent reader"),
+        minecraft: By("minecraft.client.build-drift"),
     },
     Verb {
         name: "window-capture",
@@ -96,8 +96,8 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "ui-controls",
         tier: Tier::Observe,
-        w101: Gap("desktop_uia has no registered capability"),
-        minecraft: Gap("desktop_uia has no registered capability"),
+        w101: By("platform.desktop.inspect-controls"),
+        minecraft: By("platform.desktop.inspect-controls"),
     },
     Verb {
         name: "menu-resolve",
@@ -141,9 +141,7 @@ pub const VERBS: &[Verb] = &[
         name: "world-facts",
         tier: Tier::Observe,
         w101: By("w101.memory.struct-decoders"),
-        minecraft: Gap(
-            "save decoders (options, stats, advancements, level.dat) live only in xtask",
-        ),
+        minecraft: By("minecraft.save.world-facts"),
     },
     Verb {
         name: "post-patch-realign",
@@ -254,15 +252,8 @@ mod tests {
             .filter(|(_, _, c)| matches!(c, Gap(_)))
             .map(|(g, n, _)| format!("{g}/{n}"))
             .collect();
-        assert_eq!(
-            gaps,
-            [
-                "minecraft/build-drift",
-                "w101/ui-controls",
-                "minecraft/ui-controls",
-                "minecraft/world-facts"
-            ]
-        );
+        let expected: [&str; 0] = [];
+        assert_eq!(gaps, expected);
     }
 
     #[test]
