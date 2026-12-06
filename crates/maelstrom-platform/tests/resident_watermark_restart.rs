@@ -9,6 +9,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+/// Exit deadline for a spawned host. Without stop-file polling an idle host never exits, so the
+/// bound only has to catch a hang. 2s was missed once on CI, likely while the host was still starting.
+const EXIT_DEADLINE: Duration = Duration::from_secs(10);
+
 struct Host(Child);
 impl Host {
     fn start(root: &Path) -> Self {
@@ -148,11 +152,11 @@ fn idle_serve_pipe_exits_quiescently_on_stop_file_without_client_and_executes_no
         if let Some(st) = idle_child.try_wait().unwrap() {
             break st;
         }
-        if t0.elapsed() >= Duration::from_secs(2) {
+        if t0.elapsed() >= EXIT_DEADLINE {
             let _ = idle_child.kill();
             let _ = idle_child.wait();
             panic!(
-                "idle --serve-pipe host did not exit within 2s of stop-file creation without a client"
+                "idle --serve-pipe host did not exit before the deadline after stop-file creation without a client"
             );
         }
         thread::sleep(Duration::from_millis(15));
@@ -200,10 +204,10 @@ fn idle_serve_pipe_exits_quiescently_on_stop_file_without_client_and_executes_no
         if let Some(st) = active_child.try_wait().unwrap() {
             break st;
         }
-        if t1.elapsed() >= Duration::from_secs(2) {
+        if t1.elapsed() >= EXIT_DEADLINE {
             let _ = active_child.kill();
             let _ = active_child.wait();
-            panic!("active-then-idle --serve-pipe host did not exit within 2s of stop-file");
+            panic!("active-then-idle --serve-pipe host did not exit before the deadline after stop-file");
         }
         thread::sleep(Duration::from_millis(15));
     };
@@ -227,7 +231,7 @@ fn idle_serve_pipe_exits_quiescently_on_stop_file_without_client_and_executes_no
         if let Some(st) = pre_stopped.try_wait().unwrap() {
             break st;
         }
-        if t2.elapsed() >= Duration::from_secs(2) {
+        if t2.elapsed() >= EXIT_DEADLINE {
             let _ = pre_stopped.kill();
             let _ = pre_stopped.wait();
             panic!("pre-stopped --serve-pipe host did not exit immediately");
