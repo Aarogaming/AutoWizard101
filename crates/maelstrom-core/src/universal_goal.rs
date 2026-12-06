@@ -18,6 +18,21 @@
 
 #![forbid(unsafe_code)]
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.goals.universal-ir",
+        inputs: &["goal-intents"],
+        outputs: &["capability-steps", "schedule"],
+        subscribes: &[crate::data_service::DataTopic::Intent],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

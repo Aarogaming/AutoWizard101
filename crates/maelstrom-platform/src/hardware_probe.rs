@@ -6,6 +6,21 @@
 //! Zero external crates; read-only OS queries only; fails closed to safe `Eco` defaults if any
 //! OS query is unavailable.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.hardware.probe",
+        inputs: &["host"],
+        outputs: &["hardware-profile"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::hardware_profile::{compute_autoscale_plan, AutoScalePlan, HardwareProfile};
 
 /// Probes the current host machine's CPU cores, SIMD flags, physical RAM, and highest-VRAM DXGI

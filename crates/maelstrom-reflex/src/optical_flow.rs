@@ -1,6 +1,21 @@
 //! `optical_flow`: Lucas-Kanade sparse optical flow & Shi-Tomasi feature tracking
 //! (`optical-flow-lk`) for `FlowROI` stagnation detection and visual odometry.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.optical-flow",
+        inputs: &["luma-frames"],
+        outputs: &["flow-estimate"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use optical_flow_lk::{
     FloatDetectorContext, FloatImageView, FloatTrackerContext, ScoreThreshold, TrackParams,
     TrackStatus, DEFAULT_FB_THRESHOLD,

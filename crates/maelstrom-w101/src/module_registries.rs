@@ -85,4 +85,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::w101_timer_monitor::REGISTRY,
     &crate::world_topology_pack::REGISTRY,
     &crate::w101_game_pack::REGISTRY,
+    &crate::memory_decoders::REGISTRY,
+    &crate::navigation_conductor::REGISTRY,
+    &crate::pet_pavilion_orchestrator::REGISTRY,
 ];

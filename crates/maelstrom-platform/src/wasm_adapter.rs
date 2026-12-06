@@ -1,6 +1,21 @@
 //! `wasm_adapter`: Sandboxed `.wasm` adapter runtime (`PROP-PLUGIN-WASM-01`)
 //! using `wasmtime` with fuel metering and zero Win32/FS/network host imports.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.adapter.wasm-sandbox",
+        inputs: &["wasm-module"],
+        outputs: &["adapter-calls"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::virtual_patch::sha256_hex;
 use wasmtime::{Config, Engine, Module, Store, StoreLimits, StoreLimitsBuilder};
 

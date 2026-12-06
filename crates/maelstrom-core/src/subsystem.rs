@@ -14,6 +14,21 @@
 
 #![forbid(unsafe_code)]
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.subsystems.arbitration",
+        inputs: &["subsystem-steps"],
+        outputs: &["arbitrated-step"],
+        subscribes: &[crate::data_service::DataTopic::Actions, crate::data_service::DataTopic::Intent],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

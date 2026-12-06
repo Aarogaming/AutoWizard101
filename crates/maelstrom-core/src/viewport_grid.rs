@@ -4,6 +4,21 @@
 //! Provides the mathematical foundation for Maelstrom's zero-copy frame subscription
 //! and multi-resolution capture/interaction pipeline.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.vision.viewport-grid",
+        inputs: &["viewport"],
+        outputs: &["pane-rects", "scaled-points"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 

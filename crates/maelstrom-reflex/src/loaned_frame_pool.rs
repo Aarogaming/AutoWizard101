@@ -8,6 +8,21 @@
 //! `DeltaVision`, `ZNCC`, `WinRT-OCR`, and `ShadowObserver` with `0` per-tick `Vec::clone()`
 //! allocations once steady-state slots are recycled.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.frames.loaned-pool",
+        inputs: &["frames"],
+        outputs: &["loaned-slots"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::sync::Arc;
 
 /// Immutable published frame shared across zero-copy perception readers.

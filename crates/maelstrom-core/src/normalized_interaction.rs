@@ -6,6 +6,21 @@
 //! aspect-ratio letterboxing/pillarboxing. Synthesizes humanized `KinematicPlan`
 //! trajectories (WindMouse / Bézier) with Fitts's law timing and stochastic jitter.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.input.normalized-scaling",
+        inputs: &["normalized-points", "viewport"],
+        outputs: &["pixel-actions"],
+        subscribes: &[crate::data_service::DataTopic::Actions],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use core::fmt;
 use serde::{Deserialize, Serialize};

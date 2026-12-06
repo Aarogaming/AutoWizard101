@@ -16,6 +16,21 @@
 //!    - Out-of-set non-banned actions project deterministically to an explicit permitted
 //!      `safe_fallback` (e.g., `"hold"` / `"pass"`) or `Withheld` with an auditable reason.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.sensing.multiview-agreement",
+        inputs: &["sensor-views", "proposal"],
+        outputs: &["agreement-verdict", "admissible-action"],
+        subscribes: &[crate::data_service::DataTopic::Context, crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use alloc::format;

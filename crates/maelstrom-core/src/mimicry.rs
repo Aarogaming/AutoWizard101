@@ -6,6 +6,21 @@
 //! traces and decompose them into reusable `PrimitiveCommand`s without hardcoded keymaps or
 //! coordinate requirements.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.learning.demonstration-mimicry",
+        inputs: &["demonstration-traces"],
+        outputs: &["replay-plans", "binding-candidates"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge, crate::data_service::DataTopic::Intent],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

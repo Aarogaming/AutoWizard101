@@ -90,8 +90,8 @@ through exported C symbols, a crate's public re-export or tests is listed too.
 
 ## Not done
 
-- `unregistered_modules.txt` lists the modules with only a discovered entry: files that had other
-  agents' uncommitted changes, `lib` and binary files, `maelstrom-ide` and `xtask` (the data server
+- `unregistered_modules.txt` lists the modules with only a discovered entry: `lib` and binary files,
+  `maelstrom-ide` and `xtask` (the data server
   cannot load them), `runner_main`, the stubs `bazaar_bot` and `player_controller`, the unexported
   `gameplay_pause_clock` and the private `resident_observations`.
 - Only the calls above are typed. Starting and stopping sessions, out-of-duel combat resets,

@@ -1255,7 +1255,8 @@ mod adapter_snapshot_tests {
     fn every_module_is_in_the_master_registry_under_one_contract() {
         let mut srv = MaelstromDataServer::new("build");
         let master = srv.categorized.modules();
-        assert!(module_catalog::DISCOVERED.len() > 100);
+        // Discovery found the whole tree, however many modules now declare their own entry.
+        assert!(module_catalog::DISCOVERED.len() + declared_len() > 100);
         assert_eq!(
             master.len(),
             module_catalog::DISCOVERED.len() + declared_len()

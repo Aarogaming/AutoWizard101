@@ -15,6 +15,21 @@
 //!    - Deadlines (`timeout_ms`) are strictly enforced for individual edges and the overall graph.
 //!    - No execution scripts or delegates: graphs define versioned data and action IDs only.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.routines.graph-runner",
+        inputs: &["routine-graph", "observations"],
+        outputs: &["decisions", "receipts"],
+        subscribes: &[crate::data_service::DataTopic::Intent, crate::data_service::DataTopic::Actions],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -16,6 +16,21 @@
 //!    Monitors `DispatchSupervisor`. If the supervisor enters a paused state (loading screen, window blur,
 //!    human mouse activity), any pending arrow key presses and mouse clicks are immediately released.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.pets.pavilion-training",
+        inputs: &["pet-state", "observations"],
+        outputs: &["input-events"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Actions, maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

@@ -4,6 +4,21 @@
 //! "Reality Fabric" (inherited skills, typed data providers, abstract-intent function bindings,
 //! and mutable skeleton slots with `Candidate -> Verified` promotion and last-known-good rollback).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.adapter.manifest",
+        inputs: &["adapter-manifest-json"],
+        outputs: &["validated-manifest"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

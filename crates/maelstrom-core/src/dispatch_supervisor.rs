@@ -10,6 +10,21 @@
 //! - SAFE mode: Explicit per-session caution mode where implicit pauses NEVER auto-resume.
 //! - Explicit Pause and Hard Stop: Persistent latches that can never be auto-cleared.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.safety.dispatch-gate",
+        inputs: &["pause-triggers", "clock"],
+        outputs: &["dispatch-snapshot"],
+        subscribes: &[crate::data_service::DataTopic::Governance, crate::data_service::DataTopic::Actions],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 

@@ -2,6 +2,21 @@
 //! `windowed_watchdog`: Hardware-style Windowed Watchdogs (`min_ms` + `max_ms`)
 //! and 3-strike DevOps Circuit Breakers (`Closed | Open | HalfOpen`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.safety.windowed-watchdog",
+        inputs: &["heartbeats"],
+        outputs: &["watchdog-verdict", "breaker-state"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

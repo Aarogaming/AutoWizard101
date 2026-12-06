@@ -3,6 +3,21 @@
 //! Earliest Deadline First (`EDF`) arbitration, and Temporal-style deterministic
 //! `WorkflowEventLog` replay (`PROP-DURABLE-SCHED-01`). Strictly in-process; never `schtasks`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.scheduling.durable",
+        inputs: &["deadlines", "workflow-events"],
+        outputs: &["schedule-decisions"],
+        subscribes: &[crate::data_service::DataTopic::Intent, crate::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

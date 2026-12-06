@@ -3,6 +3,21 @@
 //! Replaces per-tick JSON reconstruction with one-time index compilation per accepted
 //! `pack_revision` so decision evaluators borrow facts in O(log N) / O(1) without allocations.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.knowledge.revision-index",
+        inputs: &["knowledge-records"],
+        outputs: &["entity-lookup"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;

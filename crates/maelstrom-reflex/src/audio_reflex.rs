@@ -3,6 +3,21 @@
 //! Enables sub-150ms acoustic reflex triggers (e.g., parry chimes, fishing splashes,
 //! rhythm prompts) without game-specific coupling.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.audio.goertzel-cues",
+        inputs: &["pcm-audio", "cue-specs"],
+        outputs: &["cue-matches"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use core::f32::consts::PI;
 
 /// Computes normalized Goertzel magnitude squared for `target_freq_hz` over `samples`.

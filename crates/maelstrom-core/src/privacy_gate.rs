@@ -3,6 +3,21 @@
 //! `F12` Boss-Key atomic teardown (`PROP-GATE-SFW-01`), and read-only bus sink trait
 //! (`PROP-SINK-MATURE-01`) with zero `GameInputLease` access.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.privacy.content-gate",
+        inputs: &["workspace-privacy-config"],
+        outputs: &["visibility-verdict"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 

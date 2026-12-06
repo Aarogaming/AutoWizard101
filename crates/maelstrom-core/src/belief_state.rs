@@ -3,6 +3,21 @@
 //! typed spatial reference frames (`ScreenPx` → `WorldFrame`), `PhysicsConstants`,
 //! and non-linear drive utility arbitration (`PROP-PHYSICS-01`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.belief.state",
+        inputs: &["sensor-readings"],
+        outputs: &["belief-estimate"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 /// Typed spatial reference frames preventing accidental coordinate mixing at compile time.

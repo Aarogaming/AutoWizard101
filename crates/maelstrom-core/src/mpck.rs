@@ -21,6 +21,21 @@
 //!    [`MpckAdmissionRecord`] in the `audit` block plus [`ReviewDisposition::Approved`] on every
 //!    overlay hunk.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.pack.cartridge",
+        inputs: &["mpck-bytes"],
+        outputs: &["admission-verdict"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge, crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};

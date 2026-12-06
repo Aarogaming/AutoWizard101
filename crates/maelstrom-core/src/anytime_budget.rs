@@ -12,6 +12,21 @@
 //!    remaining optional stages are deterministically skipped and logged with zero overrun.
 //! 3. **Zero Unbounded Growth:** [`StageTimingProfile`] uses a fixed 64-slot ring buffer.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.scheduling.anytime-budget",
+        inputs: &["stage-timings"],
+        outputs: &["stage-decisions"],
+        subscribes: &[crate::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

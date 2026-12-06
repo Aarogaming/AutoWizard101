@@ -14,6 +14,21 @@
 //!    Games (e.g. Wizard101) register configuration tables and domain evaluators onto Maelstrom,
 //!    never duplicating input dispatch, safety vetoes, key latching, or BFS/intercept solvers.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.vm.command-sink",
+        inputs: &["game-pack", "leases"],
+        outputs: &["permitted-commands"],
+        subscribes: &[crate::data_service::DataTopic::Actions, crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -106,3 +106,11 @@ For Codex: `runner_main.rs` and platform `lib.rs` are in the active
 need `w101-builtin`. A saved snapshot beside a saved frame reports host and pixel conflicts without
 resolving them; a saved dance round replays to proposals that are never dispatched. 23 modules stay
 in `unused_modules.txt`; the remaining ones have the reasons given above. No live run.
+
+## Declarations for the formerly held modules
+
+The owner directed that the other agents' stalled work be landed. 46 files that differed from HEAD
+only in formatting were committed first (`75d02478`); 40 more modules then gained a `REGISTRY`,
+written from headers and signatures like the earlier ones. The undeclared list is 51: `lib` and
+binary files, `maelstrom-ide`, `xtask`, `runner_main`, two stubs, `gameplay_pause_clock`,
+`resident_observations` and files still being edited. No live run.

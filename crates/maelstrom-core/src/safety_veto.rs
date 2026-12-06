@@ -4,6 +4,21 @@
 //! and unauthorized volume changes) at the perception/dispatch boundary so no
 //! domain orchestrator can accidentally bypass account-safety invariants.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.safety.veto-filter",
+        inputs: &["proposed-action"],
+        outputs: &["veto-outcome"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

@@ -2,6 +2,21 @@
 //! game configs (Minecraft `options.txt`, Skyrim `ControlMap_Custom.txt`) so
 //! workspaces inherit actual player bindings without manual re-entry.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.input.keybind-import",
+        inputs: &["game-config-text"],
+        outputs: &["virtual-key-bindings"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 
 /// Maps common GLFW / LWJGL / symbolic key tokens into Win32 Virtual-Key codes.

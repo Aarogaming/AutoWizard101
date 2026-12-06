@@ -6,6 +6,21 @@
 //! with `WorldTopologyPack` (`world_topology.json`), Quest Helper compass bearings, opportunistic
 //! world collectibles, Mark/Recall fast-travel bookmarks, and escalating geometry-snag recovery.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.navigation.conductor",
+        inputs: &["goal-zone", "observed-nodes"],
+        outputs: &["leg-requests", "stall-actions"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Intent, maelstrom_core::data_service::DataTopic::Actions],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

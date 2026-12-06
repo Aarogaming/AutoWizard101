@@ -3,6 +3,21 @@
 //! and directed screen-transition graph (`(prev_hash, action_id) -> next_hash`)
 //! for <1 ms off-graph / unexpected-popup detection.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.vision.state-hash",
+        inputs: &["bgra-frame"],
+        outputs: &["edge-phash", "transition-verdict"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use serde::{Deserialize, Serialize};

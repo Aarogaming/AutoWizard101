@@ -26,6 +26,21 @@
 //!    - Normalized point hit-testing mapping click coordinates to cards, gear buttons, tabs, or page buttons.
 //!    - Bidirectional conversion between `maelstrom_core::MacroCard` / `Deck` and `SpellbookCard` / `SpellbookFolio`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.spellbook.folio-layout",
+        inputs: &["spellbook-cards"],
+        outputs: &["folio-layout", "hit-targets"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -2,6 +2,21 @@
 //! for Wizard101 client memory layouts (`ActorBody` pose, `ClientZone`, MSVC strings),
 //! matching `tools/w101_pose_reader.py` and `tools/w101_zone_reader.py`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.memory.struct-decoders",
+        inputs: &["memory-bytes"],
+        outputs: &["pose-zone-duel-readings"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 pub use maelstrom_core::memory_reader::{MemoryReader, SparseMockMemory};
 
 pub const ACTOR_BODY_MARKER_PLAYER: u32 = 8;

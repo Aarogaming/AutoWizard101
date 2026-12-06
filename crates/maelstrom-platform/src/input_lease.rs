@@ -7,6 +7,21 @@
 //! - Byte 0 == empty or `b'0'` is clean; `b'1'` indicates unconfirmed prior ownership.
 //! - Arms `b'1'` + `sync_all()` before granting input; disarms `b'0'` + `sync_all()` on `Drop`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.input.os-lease",
+        inputs: &["lease-directory"],
+        outputs: &["lease-state"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

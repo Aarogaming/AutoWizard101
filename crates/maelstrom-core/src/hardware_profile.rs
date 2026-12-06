@@ -11,6 +11,21 @@
 //! [`AutoScalePlan::step_down_on_pressure`] if `AnytimeTickBudget::late_discards` or OS memory
 //! pressure rises.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.hardware.autoscale",
+        inputs: &["host-hardware"],
+        outputs: &["autoscale-plan"],
+        subscribes: &[crate::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 

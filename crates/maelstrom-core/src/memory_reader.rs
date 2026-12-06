@@ -10,6 +10,21 @@
 //! - Read-only trait surface (`read_bytes(&mut self, addr, len)` only; zero write methods).
 //! - Deterministic `SparseMockMemory` test harness rejects any unmapped byte read fail-closed.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.memory.read-contract",
+        inputs: &["address-range"],
+        outputs: &["bytes"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;

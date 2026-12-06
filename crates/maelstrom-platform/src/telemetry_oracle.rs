@@ -2,6 +2,21 @@
 //! stability tracking (`PROP-MEM-AUTO-01`), strictly gated off by default
 //! and hard-blocked on anti-cheat-flagged targets.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.telemetry.engine-reflection",
+        inputs: &["memory-policy"],
+        outputs: &["source-choice"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

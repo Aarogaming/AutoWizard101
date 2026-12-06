@@ -1,6 +1,21 @@
 //! `rust_installer`: Pure-Rust per-user installer & SHA-256 manifest verifier,
 //! replacing C#'s `Installer/InstallEngine.cs` without any Python runtime dependency.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.install.per-user",
+        inputs: &["install-manifest"],
+        outputs: &["installed-payload", "verify-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -12,6 +12,21 @@
 //!    or user takeover interventions.
 //! 3. Single input ownership: Complies with affine capability token semantics.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.input.locomotion-pulses",
+        inputs: &["steering-commands"],
+        outputs: &["key-pulses"],
+        subscribes: &[crate::data_service::DataTopic::Actions],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 

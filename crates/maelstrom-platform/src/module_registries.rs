@@ -102,4 +102,17 @@ pub const STACK: &[&ModuleRegistry] = &[
     &maelstrom_fallback::turn_calibration::REGISTRY,
     #[cfg(feature = "w101-builtin")]
     &maelstrom_fallback::wad_reader::REGISTRY,
+    &crate::hardware_probe::REGISTRY,
+    #[cfg(feature = "w101-builtin")]
+    &crate::input_lease::REGISTRY,
+    &crate::keybind_import::REGISTRY,
+    &crate::rust_installer::REGISTRY,
+    &crate::scoped_hook::REGISTRY,
+    &crate::session_lifecycle::REGISTRY,
+    &crate::telemetry_oracle::REGISTRY,
+    &crate::wasm_adapter::REGISTRY,
+    &maelstrom_reflex::audio_reflex::REGISTRY,
+    &maelstrom_reflex::loaned_frame_pool::REGISTRY,
+    &maelstrom_reflex::optical_flow::REGISTRY,
+    &maelstrom_reflex::template_finder::REGISTRY,
 ];

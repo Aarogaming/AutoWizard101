@@ -1,6 +1,21 @@
 //! trace_context — opaque correlation IDs shared across C#/Rust/Python receipts.
 //! IDs are not secrets, identity or authority; they only reconstruct a run chain.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.trace.correlation-ids",
+        inputs: &["operation-id"],
+        outputs: &["trace-span-ids"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 

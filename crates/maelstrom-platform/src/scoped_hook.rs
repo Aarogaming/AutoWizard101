@@ -2,6 +2,21 @@
 //! `tools/w101_ui_tree.py`'s `_ScopedHook` (signature verification before install,
 //! exact displaced-byte backup, and verified read-back restoration on teardown).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.hook.scoped-transaction",
+        inputs: &["hook-spec"],
+        outputs: &["install-restore-receipt"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Abstract read/write memory transport (unit-tested offline; live Win32 use requires
 /// explicit owner authorization under `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`).
 pub trait HookMemoryTransport {

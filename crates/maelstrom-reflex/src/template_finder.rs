@@ -1,6 +1,21 @@
 //! `template_finder`: Zero-GC multi-scale ZNCC template matching and IOU/velocity
 //! entity tracklet tracking over raw BGRA pixel buffers.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.template-match",
+        inputs: &["bgra-frame", "template"],
+        outputs: &["matches", "tracklets"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use fast_image_resize as fr;
 use std::collections::HashMap;
 

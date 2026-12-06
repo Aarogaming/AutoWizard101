@@ -1,6 +1,21 @@
 //! `session_lifecycle`: Out-of-game `SessionAnchor` disambiguation (`PROP-LIFECYCLE-01`)
 //! and GPU/VRAM `ResourceGovernor` (`PROP-QOS-GOV-01`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.session.lifecycle-qos",
+        inputs: &["client-fault", "gpu-stats"],
+        outputs: &["session-anchor", "qos-decision"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance, maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 /// Stable multi-instance session identity replacing fragile process-name matching.

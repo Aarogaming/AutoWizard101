@@ -3,6 +3,21 @@
 //! Episode Provenance Headers & LRU quota pruner (`PROP-REPLAY-IDX-01`), and
 //! LAN Trust Boundary SHA-256 artifact verification (`PROP-SEC-01`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.diagnostics.repro-bundle",
+        inputs: &["episode-artifacts"],
+        outputs: &["bundle", "eviction-list"],
+        subscribes: &[crate::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

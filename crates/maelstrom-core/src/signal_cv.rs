@@ -3,6 +3,21 @@
 //! deadband hysteresis, allostasis ($\Delta / \Delta t$) rate triggers, and Eurorack-style
 //! `Gate` DSP blocks (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.signal.control-voltage",
+        inputs: &["normalized-signal"],
+        outputs: &["gate-signals"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 /// hot_path
