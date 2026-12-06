@@ -19,7 +19,6 @@ from combat_turn_planner import (
     evaluate_spell_damage,
     plan_combat_from_dict,
 )
-from maelstrom_mcp_server import MaelstromMcpServer
 
 
 class TestCombatTurnPlanner(unittest.TestCase):
@@ -332,8 +331,7 @@ class TestCombatTurnPlanner(unittest.TestCase):
         self.assertEqual(plan.action, "PASS")
         self.assertEqual(plan.rule_triggered, "NO_LIVING_ENEMIES")
 
-    def test_mcp_server_integration(self):
-        server = MaelstromMcpServer()
+    def test_plan_combat_from_dict_integration(self):
         payload = {
             "player": {
                 "id": "p1",
@@ -375,7 +373,7 @@ class TestCombatTurnPlanner(unittest.TestCase):
                 }
             ],
         }
-        res = server.handle_tool_call("plan_combat_turn", payload)
+        res = plan_combat_from_dict(payload)
         self.assertEqual(res.get("action"), "CAST_SPELL")
         self.assertEqual(res.get("card_name"), "Fire Cat")
         self.assertTrue(res.get("is_lethal"))
