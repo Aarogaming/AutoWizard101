@@ -5,14 +5,12 @@ maelstrom_core::ipc_bus
 maelstrom_core::pack_store
 maelstrom_core::trace_context
 maelstrom_fallback::bazaar_bot
-maelstrom_fallback::pet_dance
 maelstrom_navigation::ffi
 maelstrom_navigation::location
 maelstrom_navigation::planner
 maelstrom_navigation::prompt
 maelstrom_navigation::rust::core_waypoint_feedback
 maelstrom_navigation::world
-maelstrom_platform::combat_fusion
 maelstrom_platform::keybind_import
 maelstrom_platform::menu_vlm
 maelstrom_platform::session_lifecycle

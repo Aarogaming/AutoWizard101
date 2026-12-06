@@ -76,6 +76,10 @@ OPTIONS:
     --frame-digest <BGRA> --width <W> --height <H> [--against <BGRA>] [--tolerance <N>]
                                Offline: digest a saved raw frame, or compare two.
     --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
+    --fuse-hand <SNAPSHOT> --frame <BGRA> --width <W> --height <H> --slots <RECTS>
+                               Offline: set a saved host snapshot beside a saved frame; reports conflicts.
+    --pet-dance <SAMPLES> --expected <3..7>
+                               Offline: replay saved pet-dance samples; proposals are evidence only.
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.

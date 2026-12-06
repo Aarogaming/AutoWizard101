@@ -71,6 +71,8 @@ the caller already holds; it does not construct or choose one.
 | `core.vision.tick-digest` | `maelstrom-runner --frame-digest` | command fails |
 | `reflex.vision.pane-signature` | `--frame-digest --against` | command fails |
 | `w101.adapter.admission-policy` | `maelstrom-runner --check-adapter` | command fails |
+| `platform.combat.fuse-observations` | `maelstrom-runner --fuse-hand` | command fails |
+| `fallback.pet.dance-sequence` | `maelstrom-runner --pet-dance` | command fails |
 
 Callers start with the W101 stack. `PlatformRuntimeRunner` replaces that with the data service's
 master registry, again whenever it changes, and the engine passes it to its subsystems.

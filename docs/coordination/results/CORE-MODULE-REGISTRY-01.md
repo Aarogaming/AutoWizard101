@@ -99,3 +99,10 @@ passed, 2 ignored; `maelstrom-platform` lib with `w101-builtin` 258 passed, 1 ig
 
 For Codex: `runner_main.rs` and platform `lib.rs` are in the active
 `CORE-MC-ADAPTER-SEPARATION-01` claim; each gained a small addition. Rebase isolated copies.
+
+## Two more offline callers
+
+`--fuse-hand` (`combat_fusion`) and `--pet-dance` (`pet_dance`) join the inspection commands; both
+need `w101-builtin`. A saved snapshot beside a saved frame reports host and pixel conflicts without
+resolving them; a saved dance round replays to proposals that are never dispatched. 23 modules stay
+in `unused_modules.txt`; the remaining ones have the reasons given above. No live run.

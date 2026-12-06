@@ -376,6 +376,40 @@ impl PetDanceSequence {
     }
 }
 
+/// Contract of `fallback.pet.dance-sequence`: take one sample of a dance round.
+pub struct ObserveDance;
+
+/// One timed sample of the dance screen.
+pub struct DanceObservation {
+    pub time_ms: f64,
+    pub size: (u32, u32),
+    pub phase: DancePhase,
+    pub cue: DanceCue,
+    pub fade_of: DanceCue,
+    /// NaN when the sample carries no opacity reading.
+    pub opacity: f64,
+}
+
+impl maelstrom_core::data_service::Capability for ObserveDance {
+    const ID: &'static str = "fallback.pet.dance-sequence";
+    type Request<'a> = DanceObservation;
+    type Response = DanceDecision;
+}
+
+impl maelstrom_core::data_service::CapabilityProviderMut<ObserveDance> for PetDanceSequence {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, sample: DanceObservation) -> DanceDecision {
+        self.observe(
+            sample.time_ms,
+            sample.size,
+            sample.phase,
+            sample.cue,
+            sample.fade_of,
+            sample.opacity,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

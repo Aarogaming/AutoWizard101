@@ -167,6 +167,40 @@ pub fn publish_recorded_tick_to_data_server(
     Ok((rev, obs))
 }
 
+/// Contract of `platform.combat.fuse-observations`: set one frame beside one host snapshot.
+pub struct FuseHostFrame;
+
+/// A host snapshot and a caller-owned BGRA8 frame with the hand slot rectangles to read.
+pub struct FuseRequest<'a> {
+    pub host: &'a HostTelemetry,
+    pub frame: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+    pub slot_rects: &'a [NormalizedRect],
+}
+
+/// Answers [`FuseHostFrame`].
+pub struct CombatFuser;
+
+impl maelstrom_core::data_service::Capability for FuseHostFrame {
+    const ID: &'static str = "platform.combat.fuse-observations";
+    type Request<'a> = FuseRequest<'a>;
+    type Response = FusedObservation;
+}
+
+impl maelstrom_core::data_service::CapabilityProvider<FuseHostFrame> for CombatFuser {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, request: FuseRequest<'_>) -> FusedObservation {
+        fuse(
+            request.host,
+            request.frame,
+            request.width,
+            request.height,
+            request.slot_rects,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
