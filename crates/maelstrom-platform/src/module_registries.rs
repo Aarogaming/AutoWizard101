@@ -49,6 +49,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::mcp_host::REGISTRY,
     &crate::mpck_tools::REGISTRY,
     &crate::offline_game_pack::REGISTRY,
+    &crate::navigation_inspect::REGISTRY,
     &crate::offline_inspect::REGISTRY,
     &crate::onboard_attach::REGISTRY,
     &crate::operation_scheduler::REGISTRY,

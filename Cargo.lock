@@ -2598,6 +2598,7 @@ dependencies = [
  "chrono",
  "maelstrom-core",
  "maelstrom-fallback",
+ "maelstrom-navigation",
  "maelstrom-reflex",
  "maelstrom-w101",
  "rmcp",

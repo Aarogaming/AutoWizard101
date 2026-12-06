@@ -76,6 +76,7 @@ OPTIONS:
     --frame-digest <BGRA> --width <W> --height <H> [--against <BGRA>] [--tolerance <N>]
                                Offline: digest a saved raw frame, or compare two.
     --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
+    --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
     --fuse-hand <SNAPSHOT> --frame <BGRA> --width <W> --height <H> --slots <RECTS>
                                Offline: set a saved host snapshot beside a saved frame; reports conflicts.
     --pet-dance <SAMPLES> --expected <3..7>
@@ -251,6 +252,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
+    if let Some(report) =
+        maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
     if let Some(report) =
         maelstrom_platform::offline_inspect::run(&args, registry().categorized.modules())
     {

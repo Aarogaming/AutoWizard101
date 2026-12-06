@@ -7,7 +7,6 @@ maelstrom_core::trace_context
 maelstrom_fallback::bazaar_bot
 maelstrom_navigation::ffi
 maelstrom_navigation::location
-maelstrom_navigation::planner
 maelstrom_navigation::prompt
 maelstrom_navigation::rust::core_waypoint_feedback
 maelstrom_navigation::world

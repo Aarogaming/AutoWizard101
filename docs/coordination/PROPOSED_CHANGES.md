@@ -969,3 +969,8 @@ local-agent, 2026-12-04, HEAD `b7b0a5c0`. Full text: [drafts/PROP-MC-ACHIEVEMENT
 - Evidence gate: versioned world/seed corpus with calibration/held-out splits; compiler negatives for unknown verbs, missing reward, unpinned build and over-budget steps; milestone replay with takeover/hard-stop and zero stuck keys; held-out reward verification before any tuned candidate enters the pack; Observe before one bounded owner-scoped Play run.
 - Duplication: extends `PROP-DURABLE-SCHED-01`, `PROP-FNREQ-01`, `PROP-ACTUATION-01`, `PROP-AUTOFILL-RUST-01`, `PROP-REPLAY-IDX-01` and the operation-shape parts of `PROP-W101-FETCH-QUEST-LOOP-01`; reuses roadmap O1/O2 and the Minecraft pack; no second input owner and no W101 semantics port.
 - Status: proposed; slices A–D offline, slice E needs owner scope and coordinator build slot; no mod install, download, game-file write, network manipulation or unattended loop.
+
+### 2026-12-05 — `maelstrom-navigation` as a platform path dependency (agent-decided)
+- Dependency: `maelstrom-navigation` (workspace crate, `kernel` profile, no external dependencies) added to `maelstrom-platform`, used by `navigation_inspect` (`--plan-zones`).
+- 4-vector verdict: `alloc 0`, `ambient 0`, `abi 0`, `safety 0` — **Admit**. A kernel crate below the `control` ring, so the one-way profile rule holds; it sends no input and opens no client handle.
+- Scope: offline zone-route planning only; the other navigation modules stay on the unused list until they get callers.
