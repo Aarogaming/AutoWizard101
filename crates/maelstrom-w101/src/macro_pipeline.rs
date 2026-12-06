@@ -42,6 +42,11 @@ const DEFAULT_WAYPOINT_EPSILON: f64 = 40.0;
 /// Default navigation node arrival tolerance (world units) matching `tools/macro_pipeline.py`.
 const DEFAULT_WAYPOINT_TOLERANCE: f64 = 45.0;
 
+/// Conservative 2D world-unit walk speed (`<50%` of Wizard101's ~450 u/s base speed) used to
+/// scale `navigate_path` timeout budgets so long straight RDP-simplified corridors do not expire
+/// prematurely (`P-30`).
+const CONSERVATIVE_WALK_UNITS_PER_SEC: f64 = 200.0;
+
 /// Maximum heading error tolerance (radians) before emitting an `A` or `D` steering key.
 const STEER_DEADBAND_RAD: f64 = 0.15;
 
@@ -433,6 +438,11 @@ impl MacroCompiler {
                         })
                         .collect();
                     let wp_count = waypoints.len() as f64;
+                    let total_dist: f64 = waypoints
+                        .windows(2)
+                        .map(|pair| (pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y))
+                        .sum();
+                    let distance_budget_s = total_dist / CONSERVATIVE_WALK_UNITS_PER_SEC + 10.0;
                     nodes.push(MacroNode {
                         node_id: next_id("nav"),
                         kind: "navigate_path".to_string(),
@@ -440,7 +450,7 @@ impl MacroCompiler {
                             waypoints,
                             tolerance: DEFAULT_WAYPOINT_TOLERANCE,
                         },
-                        timeout_s: (wp_count * 6.0).max(10.0),
+                        timeout_s: round_n((wp_count * 6.0).max(distance_budget_s).max(10.0), 1),
                     });
                 }
                 movement_pts.clear();
@@ -749,6 +759,8 @@ impl MacroExecutor {
                     self.advance_node();
                     return MacroTickAction::PathComplete;
                 }
+                // Reaching an intermediate waypoint proves forward progress; reset leg clock (`P-30`).
+                self.node_started_ms = Some(telemetry.time_ms);
                 target = waypoints[self.active_path_index];
                 if !target.x.is_finite() || !target.y.is_finite() {
                     return MacroTickAction::Unknown {
@@ -1242,5 +1254,85 @@ mod tests {
             }
             other => panic!("expected SteerWalk, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn long_straight_corridor_gets_distance_scaled_budget_and_waypoint_progress_resets_timer() {
+        // 6,000 world units along a straight X corridor simplifies to 2 RDP endpoints; budget must
+        // scale with distance (> 35s) instead of clamping at 2 * 6 = 12s (`P-30`).
+        let steps = vec![
+            PairedDemonstrationStep {
+                input_event: RawInputEvent {
+                    time_ms: 0.0,
+                    event_type: "key_down".into(),
+                    control: Some("W".into()),
+                    x: None,
+                    y: None,
+                },
+                telemetry: TelemetrySnapshot::new(0.0, 0.0, 0.0, 0.0, 0.0),
+            },
+            PairedDemonstrationStep {
+                input_event: RawInputEvent {
+                    time_ms: 5_000.0,
+                    event_type: "key_up".into(),
+                    control: Some("W".into()),
+                    x: None,
+                    y: None,
+                },
+                telemetry: TelemetrySnapshot::new(5_000.0, 3_000.0, 0.0, 0.0, 0.0),
+            },
+            PairedDemonstrationStep {
+                input_event: RawInputEvent {
+                    time_ms: 10_000.0,
+                    event_type: "key_up".into(),
+                    control: Some("W".into()),
+                    x: None,
+                    y: None,
+                },
+                telemetry: TelemetrySnapshot::new(10_000.0, 6_000.0, 0.0, 0.0, 0.0),
+            },
+        ];
+        let compiled = MacroCompiler::default().compile(&steps);
+        assert_eq!(compiled.len(), 1);
+        assert!(
+            compiled[0].timeout_s >= 40.0,
+            "expected distance-scaled timeout >= 40s, got {}",
+            compiled[0].timeout_s
+        );
+
+        // Reaching waypoint 0 at t = 1_800 ms on a 2.0 s per-leg budget resets the clock for leg 1.
+        let mut exec = MacroExecutor::new(vec![MacroNode {
+            node_id: "nav_multi".into(),
+            kind: "navigate_path".into(),
+            payload: MacroNodePayload::NavigatePath {
+                waypoints: vec![
+                    MacroWaypoint {
+                        x: 100.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                    MacroWaypoint {
+                        x: 400.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                ],
+                tolerance: 20.0,
+            },
+            timeout_s: 2.0,
+        }]);
+        assert!(matches!(
+            exec.tick(&TelemetrySnapshot::new(0.0, 0.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::SteerWalk { .. }
+        ));
+        assert!(matches!(
+            exec.tick(&TelemetrySnapshot::new(1_800.0, 100.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::SteerWalk { .. }
+        ));
+        // At t = 3_200 ms (1.4 s after waypoint 0), leg 1 is still within its fresh 2.0 s window.
+        assert!(matches!(
+            exec.tick(&TelemetrySnapshot::new(3_200.0, 250.0, 0.0, 0.0, 0.0)),
+            MacroTickAction::SteerWalk { .. }
+        ));
     }
 }

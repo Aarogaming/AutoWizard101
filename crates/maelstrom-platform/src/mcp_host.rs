@@ -221,6 +221,17 @@ pub struct SendDeckPipeCommandArgs {
     pub command_json: String,
 }
 
+/// Arguments for reading a categorized `DataService` snapshot from a resident `RustJobDeckHost` (`Observe`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadResidentDataSnapshotArgs {
+    /// Explicit Windows named pipe path (`\\.\pipe\...`). Optional if `data_root` is provided.
+    pub pipe_name: Option<String>,
+    /// Data root directory used to derive the canonical named pipe when `pipe_name` is omitted.
+    pub data_root: Option<String>,
+    /// Optional 32-bit `DataTopicMask` filter (`None` reads `DataTopicMask::ALL`).
+    pub topic_mask: Option<u32>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ValidateAdapterManifestArgs {
     pub slug: Option<String>,
@@ -1780,6 +1791,20 @@ impl MaelstromMcpServer {
         self.w101_evaluate_autopilot_tick_sync(&args.request_json)
     }
 
+    #[tool(
+        description = "Read a categorized DataService snapshot from a resident RustJobDeckHost over its named pipe without Actuate privilege (Observe)"
+    )]
+    async fn read_resident_data_snapshot(
+        &self,
+        Parameters(args): Parameters<ReadResidentDataSnapshotArgs>,
+    ) -> String {
+        self.read_resident_data_snapshot_sync(
+            args.pipe_name.as_deref(),
+            args.data_root.as_deref(),
+            args.topic_mask,
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1864,6 +1889,44 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("send_deck_pipe_command") {
             return denied;
         }
+        Self::exchange_pipe_frame(pipe_name, command_json)
+    }
+
+    /// Queries the read-only `"data-snapshot"` endpoint on a resident `RustJobDeckHost` (`Observe`
+    /// privilege tier) so MCP clients read the shared `DataService` without `Actuate` authority.
+    pub fn read_resident_data_snapshot_sync(
+        &self,
+        pipe_name: Option<&str>,
+        data_root: Option<&str>,
+        topic_mask: Option<u32>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("read_resident_data_snapshot") {
+            return denied;
+        }
+        let resolved_pipe = match (
+            pipe_name.map(str::trim).filter(|s| !s.is_empty()),
+            data_root.map(str::trim).filter(|s| !s.is_empty()),
+        ) {
+            (Some(p), _) => p.to_string(),
+            (None, Some(root)) => {
+                crate::deck_pipe_server::pipe_name_for_root(std::path::Path::new(root))
+            }
+            (None, None) => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": "missing pipe_name or data_root",
+                })
+                .to_string();
+            }
+        };
+        let req = match topic_mask {
+            Some(mask) => serde_json::json!({ "command": "data-snapshot", "topic_mask": mask }),
+            None => serde_json::json!({ "command": "data-snapshot" }),
+        };
+        Self::exchange_pipe_frame(&resolved_pipe, &req.to_string())
+    }
+
+    fn exchange_pipe_frame(pipe_name: &str, command_json: &str) -> String {
         #[cfg(windows)]
         {
             match std::fs::OpenOptions::new()
@@ -3887,6 +3950,7 @@ impl MaelstromMcpServer {
             "w101_minigame_fishing_bridge" => call_param!(w101_minigame_fishing_bridge),
             "w101_plan_navigation_leg" => call_param!(w101_plan_navigation_leg),
             "w101_evaluate_autopilot_tick" => call_param!(w101_evaluate_autopilot_tick),
+            "read_resident_data_snapshot" => call_param!(read_resident_data_snapshot),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4117,7 +4181,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 80);
+        assert_eq!(server.tool_router.list_all().len(), 81);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -4374,16 +4438,20 @@ mod tests {
         assert!(observe
             .probe_wasm_adapter_sync("", 0, 10)
             .contains("privilege_denied"));
+        // Observe ceiling permits `read_resident_data_snapshot` (fails closed on missing args, not privilege_denied).
+        let data_err = observe.read_resident_data_snapshot_sync(None, None, None);
+        assert!(!data_err.contains("privilege_denied"), "{data_err}");
+        assert!(data_err.contains("missing pipe_name"), "{data_err}");
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 80);
+        assert_eq!(catalog.len(), 81);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            46
+            47
         );
         assert_eq!(
             catalog
@@ -4653,13 +4721,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 80);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 81);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":80"));
+            .contains("\"tool_count\":81"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -4680,7 +4748,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 80);
+        assert_eq!(tools.len(), 81);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),

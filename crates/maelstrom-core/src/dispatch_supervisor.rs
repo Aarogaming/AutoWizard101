@@ -260,9 +260,21 @@ impl DispatchSupervisor {
     }
 
     /// Resumes dispatch from SAFE mode or after an explicit pause / fault hold.
-    /// Fails if stopped, stopping, unverified, or recovery hold required.
+    ///
+    /// Fails closed if stopped, stopping, unverified, recovery hold is required, or in `Normal`
+    /// mode while an implicit pause quiet window or pre-resume countdown is still active (`AGENTS.md`
+    /// resume rule: Normal-mode implicit pauses must complete sustained quiet + visible countdown).
     pub fn resume(&mut self, _now_ms: f64, is_verified: bool, recovery_required: bool) -> bool {
         if matches!(self.state, DispatchState::Stopped | DispatchState::Stopping) {
+            return false;
+        }
+        if self.mode == OperatingMode::Normal
+            && !self.explicit_latch
+            && matches!(
+                self.state,
+                DispatchState::ImplicitlyPaused | DispatchState::ResumePending
+            )
+        {
             return false;
         }
         if !is_verified || recovery_required {
@@ -600,5 +612,26 @@ mod tests {
         supervisor.quiet_required_ms = f64::NAN;
         supervisor.observe(50_000.0, true, false);
         assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+    }
+
+    #[test]
+    fn normal_mode_resume_cannot_skip_implicit_pause_quiet_or_countdown() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        supervisor.implicit_pause(PauseTrigger::MouseActivity, 100.0);
+
+        // Calling resume() during Normal-mode ImplicitlyPaused or ResumePending must not skip
+        // the sustained quiet window or visible pre-resume countdown.
+        assert!(!supervisor.resume(200.0, true, false));
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+
+        supervisor.observe(3100.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+        assert!(!supervisor.resume(3200.0, true, false));
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+
+        // Once countdown finishes via observe(), Normal mode resumes cleanly.
+        supervisor.observe(6100.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::Running);
     }
 }

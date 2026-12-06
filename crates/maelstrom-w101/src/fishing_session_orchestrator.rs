@@ -697,9 +697,10 @@ mod tests {
         assert_eq!(step_paused.phase, FishingSessionPhase::Paused);
         assert!(step_paused.events.is_empty());
 
-        // Resume supervisor -> unpauses orchestrator back to selecting lure
-        sup.resume(2000.0, true, false);
-        let step_resumed = orch.step(2000.0, 47, None, None, false, &sup, true);
+        // Complete Normal-mode quiet window + countdown -> unpauses orchestrator back to casting
+        sup.observe(4000.0, true, false);
+        sup.observe(7000.0, true, false);
+        let step_resumed = orch.step(7000.0, 47, None, None, false, &sup, true);
         assert_eq!(step_resumed.phase, FishingSessionPhase::AimingAndCasting);
     }
 }

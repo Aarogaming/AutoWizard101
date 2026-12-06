@@ -569,12 +569,13 @@ mod tests {
         let paused_step = streamer.step(40.0, &supervisor, true, false);
         assert!(matches!(paused_step, StreamStep::Paused { .. }));
 
-        // Resume supervisor explicitly
-        supervisor.resume(50.0, true, false);
+        // Complete Normal-mode quiet window (3000ms) + pre-resume countdown (3000ms)
+        supervisor.observe(3030.0, true, false);
+        supervisor.observe(6030.0, true, false);
         assert!(supervisor.may_dispatch(true, false));
 
         // Stepping streamer resumes drag, re-pressing MouseDown to continue path
-        let resume_step = streamer.step(50.0, &supervisor, true, false);
+        let resume_step = streamer.step(6030.0, &supervisor, true, false);
         if let StreamStep::Events(events) = resume_step {
             assert!(events.contains(&InputEvent::MouseDown { button: 1 }));
             assert!(streamer.is_button_down());

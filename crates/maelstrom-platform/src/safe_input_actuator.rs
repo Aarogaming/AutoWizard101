@@ -28,6 +28,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
+/// Standard movement, camera, modifier, interact, and Escape virtual-key codes verified during
+/// live host teardown and `cleanup-verify` OS checks (`W/A/S/D`, arrows, `Space`, `Shift`,
+/// `Ctrl`, `Alt`, `X`, `Escape`).
+pub const DEFAULT_GAMEPLAY_CLEANUP_VKS: &[u32] = &[
+    0x57, 0x41, 0x53, 0x44, // W, A, S, D
+    0x25, 0x26, 0x27, 0x28, // Left, Up, Right, Down
+    0x20, 0x10, 0x11, 0x12, // Space, Shift, Ctrl, Alt
+    0x58, 0x1B, // X (interact), Escape
+];
+
 /// Abstraction for low-level OS window message delivery.
 pub trait RawInputBackend: Send + Sync {
     fn post_key_down(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError>;

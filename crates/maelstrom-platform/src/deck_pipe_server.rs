@@ -1973,7 +1973,10 @@ impl RustJobDeckHost {
             self,
             &mut steps,
             "cleanup-verify",
-            serde_json::json!({ "command": "cleanup-verify" }),
+            serde_json::json!({
+                "command": "cleanup-verify",
+                "check_os_keys": live_observe,
+            }),
         );
 
         if out_dir.is_none() {
@@ -2451,6 +2454,7 @@ impl RustJobDeckHost {
                     "data-knowledge-summary",
                     "data-ingest-adapter-snapshot",
                     "data-subscriber-readback",
+                    "data-snapshot",
                     "data-subscribe",
                     "data-poll-subscriber",
                     "data-unsubscribe",
@@ -2596,12 +2600,23 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "stopped-latch-active" })
                         .to_string();
                 }
+                let ll_latched = self.ll_latched();
+                let recovery_required = self.recovery_notice_exists();
+                if !self
+                    .dispatch_supervisor
+                    .resume(now_ms as f64, !ll_latched, recovery_required)
+                {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "resume-refused",
+                        "paused": self.paused,
+                        "supervisor_state": self.dispatch_supervisor.state(),
+                        "ll_latched": ll_latched,
+                        "recovery_required": recovery_required,
+                    })
+                    .to_string();
+                }
                 self.paused = false;
-                let _ = self.dispatch_supervisor.resume(
-                    now_ms as f64,
-                    !self.ll_latched(),
-                    self.recovery_notice_exists(),
-                );
                 self.publish_host_governance("OperatorResume");
                 serde_json::json!({ "ok": true, "paused": false }).to_string()
             }
@@ -3905,11 +3920,33 @@ impl RustJobDeckHost {
                 let recovery_exists = self.recovery_notice_exists();
                 let lease_held = self.lease.is_some();
                 let actuator_clean = self.live_actuator.verify_cleanup().is_ok();
+                let requested_vks: Option<Vec<u32>> =
+                    if let Some(arr) = parsed.get("vks").and_then(|v| v.as_array()) {
+                        Some(
+                            arr.iter()
+                                .filter_map(|n| n.as_u64().map(|vk| vk as u32))
+                                .collect(),
+                        )
+                    } else if parsed
+                        .get("check_os_keys")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        Some(crate::safe_input_actuator::DEFAULT_GAMEPLAY_CLEANUP_VKS.to_vec())
+                    } else {
+                        None
+                    };
+                let (os_keys_checked, os_keys_clean) = match requested_vks {
+                    Some(ref vks) => (vks.len(), self.live_actuator.verify_os_cleanup(vks).is_ok()),
+                    None => (0usize, true),
+                };
                 serde_json::json!({
-                    "ok": !recovery_exists && !lease_held && actuator_clean,
+                    "ok": !recovery_exists && !lease_held && actuator_clean && os_keys_clean,
                     "lease_held": lease_held,
                     "recovery_required": recovery_exists,
                     "actuator_clean": actuator_clean,
+                    "os_keys_checked": os_keys_checked,
+                    "os_keys_clean": os_keys_clean,
                 })
                 .to_string()
             }
@@ -6438,6 +6475,22 @@ impl RustJobDeckHost {
                     .to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            }
+            "data-snapshot" => {
+                use maelstrom_core::data_service::DataTopicMask;
+
+                let mask = parsed
+                    .get("topic_mask")
+                    .and_then(|v| v.as_u64())
+                    .map(|m| DataTopicMask(m as u32))
+                    .unwrap_or(DataTopicMask::ALL);
+                let snapshot = self.data_server.categorized.snapshot_filtered(mask);
+                serde_json::json!({
+                    "ok": true,
+                    "topic_mask": mask.0,
+                    "snapshot": snapshot,
+                })
+                .to_string()
             }
             "data-subscribe" => {
                 use maelstrom_core::data_service::DataTopicMask;
@@ -14294,5 +14347,64 @@ mod tests {
             out["haar_active_tiles"].as_u64().unwrap_or(0) > 0,
             "checkerboard luma projection should raise Haar detail energy: {out}"
         );
+    }
+
+    #[test]
+    fn resume_fails_closed_on_ll_latch_recovery_notice_and_implicit_pause_and_data_snapshot_works()
+    {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 100).expect("open host");
+
+        // 1. Explicit pause -> recovery notice blocks resume without clearing `paused`.
+        let _ = host.handle_command(r#"{"command":"pause"}"#, 110);
+        std::fs::write(
+            tmp.path().join("input-recovery-required.txt"),
+            b"stuck-key-audit",
+        )
+        .expect("write recovery");
+        let refused_rec: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"resume"}"#, 120))
+                .expect("json");
+        assert_eq!(refused_rec["ok"], false, "{refused_rec}");
+        assert_eq!(refused_rec["paused"], true, "{refused_rec}");
+        assert_eq!(refused_rec["recovery_required"], true, "{refused_rec}");
+        std::fs::remove_file(tmp.path().join("input-recovery-required.txt")).expect("rm recovery");
+
+        // 2. LL human_takeover latch blocks resume.
+        host.ll_hook_state
+            .human_takeover
+            .store(true, std::sync::atomic::Ordering::Release);
+        let refused_ll: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"resume"}"#, 130))
+                .expect("json");
+        assert_eq!(refused_ll["ok"], false, "{refused_ll}");
+        assert_eq!(refused_ll["ll_latched"], true, "{refused_ll}");
+        host.ll_hook_state
+            .human_takeover
+            .store(false, std::sync::atomic::Ordering::Release);
+
+        // 3. Once latches and recovery notice clear, explicit pause resumes cleanly.
+        let resumed: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"resume"}"#, 140))
+                .expect("json");
+        assert_eq!(resumed["ok"], true, "{resumed}");
+        assert_eq!(resumed["paused"], false, "{resumed}");
+
+        // 4. Normal-mode ImplicitlyPaused refuses manual `resume` shortcut before quiet+countdown.
+        host.dispatch_supervisor.implicit_pause(
+            maelstrom_core::dispatch_supervisor::PauseTrigger::MouseActivity,
+            200.0,
+        );
+        let refused_imp: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"resume"}"#, 250))
+                .expect("json");
+        assert_eq!(refused_imp["ok"], false, "{refused_imp}");
+
+        // 5. Read-only `data-snapshot` returns categorized DataService state.
+        let snap: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"data-snapshot"}"#, 260))
+                .expect("json");
+        assert_eq!(snap["ok"], true, "{snap}");
+        assert!(snap.get("snapshot").is_some(), "{snap}");
     }
 }

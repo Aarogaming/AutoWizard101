@@ -149,6 +149,7 @@ pub fn validate_request_id(raw: &str) -> Result<&str, String> {
 pub struct DurableOperationScheduler {
     data_root: PathBuf,
     _lock_file: File,
+    _ops_lock_file: File,
     pending_count: usize,
     reconciled_interrupted: Vec<String>,
     damaged_journals: Vec<DamagedOperationJournal>,
@@ -158,9 +159,12 @@ pub struct DurableOperationScheduler {
 }
 
 impl DurableOperationScheduler {
+    /// Opens the single-owner durable scheduler over `data_root`, acquiring exclusive non-blocking
+    /// OS locks on both `<data_root>/scheduler.lock` and `<data_root>/operations/scheduler.lock`
+    /// so neither a second Rust host nor a legacy scheduler can share the root concurrently.
     pub fn open(data_root: &Path, now_ms: u64) -> Result<Self, String> {
-        fs::create_dir_all(data_root.join("operations"))
-            .map_err(|e| format!("create operations dir: {e}"))?;
+        let ops_dir = data_root.join("operations");
+        fs::create_dir_all(&ops_dir).map_err(|e| format!("create operations dir: {e}"))?;
         let lock_path = data_root.join("scheduler.lock");
         let lock_file = OpenOptions::new()
             .create(true)
@@ -170,11 +174,21 @@ impl DurableOperationScheduler {
             .map_err(|e| format!("open scheduler.lock: {e}"))?;
         lock_scheduler_file(&lock_file)?;
 
+        let ops_lock_path = ops_dir.join("scheduler.lock");
+        let ops_lock_file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&ops_lock_path)
+            .map_err(|e| format!("open operations/scheduler.lock: {e}"))?;
+        lock_scheduler_file(&ops_lock_file)?;
+
         let (reconciled_interrupted, damaged_journals) =
             reconcile_interrupted_journals(data_root, now_ms)?;
         Ok(Self {
             data_root: data_root.to_path_buf(),
             _lock_file: lock_file,
+            _ops_lock_file: ops_lock_file,
             pending_count: 0,
             reconciled_interrupted,
             damaged_journals,
@@ -804,11 +818,22 @@ fn reconcile_interrupted_journals(
         Err(_) => return Ok((interrupted, damaged)),
     };
     for entry in entries.flatten() {
+        let dir_op_id = entry.file_name().to_string_lossy().to_string();
         let journal_path = entry.path().join("journal.jsonl");
         if !journal_path.is_file() {
+            let legacy_dir = entry.path().join("journal");
+            if legacy_dir.is_dir() {
+                reconcile_legacy_dir_journal(
+                    &dir_op_id,
+                    &legacy_dir,
+                    &journal_path,
+                    now_ms,
+                    &mut interrupted,
+                    &mut damaged,
+                )?;
+            }
             continue;
         }
-        let dir_op_id = entry.file_name().to_string_lossy().to_string();
         let records = match read_journal_file(&journal_path) {
             Ok(r) => r,
             Err(err) => {
@@ -848,6 +873,89 @@ fn reconcile_interrupted_journals(
     interrupted.sort();
     damaged.sort_by(|a, b| a.operation_id.cmp(&b.operation_id));
     Ok((interrupted, damaged))
+}
+
+/// Reconciles a legacy directory-style operation journal (`operations/<id>/journal/*.json`) once
+/// by inspecting sorted JSON entries and writing a terminal `journal.jsonl` record if interrupted.
+fn reconcile_legacy_dir_journal(
+    dir_op_id: &str,
+    legacy_dir: &Path,
+    journal_path: &Path,
+    now_ms: u64,
+    interrupted: &mut Vec<String>,
+    damaged: &mut Vec<DamagedOperationJournal>,
+) -> Result<(), String> {
+    let mut json_files: Vec<PathBuf> = fs::read_dir(legacy_dir)
+        .map_err(|e| format!("read legacy journal dir {}: {e}", legacy_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    json_files.sort();
+
+    let mut last_kind = String::from("legacy");
+    let mut last_terminal = false;
+    for jf in &json_files {
+        let raw = match fs::read_to_string(jf) {
+            Ok(s) => s,
+            Err(err) => {
+                damaged.push(DamagedOperationJournal {
+                    operation_id: dir_op_id.to_string(),
+                    error: format!("read {}: {err}", jf.display()),
+                });
+                return Ok(());
+            }
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                damaged.push(DamagedOperationJournal {
+                    operation_id: dir_op_id.to_string(),
+                    error: format!("parse {}: {err}", jf.display()),
+                });
+                return Ok(());
+            }
+        };
+        if let Some(k) = parsed
+            .get("kind")
+            .or_else(|| parsed.get("Kind"))
+            .and_then(|v| v.as_str())
+        {
+            last_kind = k.to_string();
+        }
+        let state_str = parsed
+            .get("state")
+            .or_else(|| parsed.get("State"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        last_terminal = matches!(
+            state_str.trim().to_ascii_lowercase().as_str(),
+            "succeeded" | "completed" | "failed" | "cancelled" | "canceled" | "interrupted"
+        );
+    }
+
+    if !json_files.is_empty() && last_terminal {
+        return Ok(());
+    }
+
+    let rec = OperationJournalEntry {
+        operation_id: dir_op_id.to_string(),
+        kind: last_kind,
+        state: OperationState::Interrupted,
+        timestamp_ms: now_ms,
+        detail: "reconciled-legacy-dir-journal-on-startup".into(),
+    };
+    let line = serde_json::to_string(&rec).map_err(|e| format!("serialize legacy: {e}"))?;
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(journal_path)
+        .map_err(|e| format!("reconcile legacy open: {e}"))?;
+    writeln!(f, "{line}").map_err(|e| format!("reconcile legacy write: {e}"))?;
+    f.sync_all()
+        .map_err(|e| format!("reconcile legacy flush: {e}"))?;
+    interrupted.push(dir_op_id.to_string());
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1333,5 +1441,50 @@ mod tests {
             );
         }
         assert_eq!(sched.load_workflow_resume_step("safe-wf").unwrap(), 0);
+    }
+
+    #[test]
+    fn scheduler_interlocks_operations_subdir_lock_and_reconciles_legacy_dir_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ops_dir = dir.path().join("operations");
+        fs::create_dir_all(&ops_dir).expect("mkdir operations");
+
+        #[cfg(windows)]
+        {
+            let ext_lock = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .open(ops_dir.join("scheduler.lock"))
+                .expect("open ext lock");
+            lock_scheduler_file(&ext_lock).expect("lock ext");
+            assert!(
+                DurableOperationScheduler::open(dir.path(), 500).is_err(),
+                "external operations/scheduler.lock must block DurableOperationScheduler::open"
+            );
+            drop(ext_lock);
+        }
+
+        // Legacy C# unfinished directory journal (`operations/legacy-1/journal/001.json`)
+        let leg_dir = ops_dir.join("legacy-1").join("journal");
+        fs::create_dir_all(&leg_dir).expect("mkdir legacy journal");
+        fs::write(
+            leg_dir.join("001.json"),
+            r#"{"Kind":"w101.dance","State":"Running"}"#,
+        )
+        .expect("write legacy running");
+
+        {
+            let sched = DurableOperationScheduler::open(dir.path(), 600).expect("open 1");
+            assert_eq!(sched.reconciled_interrupted(), &["legacy-1"]);
+            let entries = sched.read_journal("legacy-1").expect("read reconciled");
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].state, OperationState::Interrupted);
+            assert_eq!(entries[0].kind, "w101.dance");
+        }
+
+        // Reopening reports legacy-1 zero additional times because journal.jsonl is now terminal.
+        let sched2 = DurableOperationScheduler::open(dir.path(), 601).expect("open 2");
+        assert!(sched2.reconciled_interrupted().is_empty());
     }
 }
