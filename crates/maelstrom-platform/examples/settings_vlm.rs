@@ -1,5 +1,4 @@
-#[path = "../src/menu_vlm.rs"]
-mod menu_vlm;
+use maelstrom_platform::menu_vlm;
 use maelstrom_core::data_service::{DataTopic, DataTopicMask};
 use maelstrom_platform::{
     data_server::MaelstromDataServer, wgc_capture::WgcWindowCapturer,

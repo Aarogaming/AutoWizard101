@@ -1,6 +1,53 @@
 //! One attempt to activate a named menu control and verify the resulting screen.
 //! The resident controller supplies trusted observations in client pixels, validates
 //! the live lease and takeover latches at dispatch, and owns button release.
+//!
+//! Registered as `platform.vision.control-resolve`: resolving a label to a click point is pure;
+//! the click itself is a caller-supplied closure and never happens inside this module.
+use maelstrom_core::data_service::{CallSpec, Capability, CapabilityProvider, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.vision.control-resolve",
+        inputs: &["observed-controls", "label"],
+        outputs: &["click-point"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
+/// Contract of `platform.vision.control-resolve`: where to click a named control, if unambiguous.
+pub struct ResolveControl;
+
+/// Observed controls, the client size and the label wanted.
+pub struct ControlQuery<'a> {
+    /// Visible controls in client pixels: label, left/top/right/bottom.
+    pub controls: &'a [(&'a str, [u32; 4])],
+    /// Client width and height.
+    pub size: [u32; 2],
+    /// Label to find, matched ignoring ASCII case.
+    pub label: &'a str,
+}
+
+impl Capability for ResolveControl {
+    const ID: &'static str = "platform.vision.control-resolve";
+    type Request<'a> = ControlQuery<'a>;
+    type Response = Result<[u32; 2], String>;
+}
+
+/// Answers [`ResolveControl`] with [`control_center`].
+pub struct ControlResolver;
+
+impl CapabilityProvider<ResolveControl> for ControlResolver {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, q: ControlQuery<'_>) -> Result<[u32; 2], String> {
+        control_center(q.controls, q.size, q.label)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// The pinned client surface an observation or click belongs to.
 pub struct Surface {

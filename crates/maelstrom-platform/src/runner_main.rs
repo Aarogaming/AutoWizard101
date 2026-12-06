@@ -79,6 +79,8 @@ OPTIONS:
     --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
     --frame-from-sensors '<json array>' [--tick N] [--wake-threshold N]  Fill the multi-radix frame from sensor readings.
     --replay-trace <file.json>  Replay a recorded sensor trace through the frame, wake gate and failure diagnosis.
+    --resolve-control <label> --controls '[[label,[l,t,r,b]],...]' --size WxH  Click point for an observed control (candidate only).
+    --transcribe-menu <bgra-file> --width W --height H --count N --model M  Read menu labels via a local loopback model.
     --cue-energy <wav> --hz F  Goertzel energy of one frequency in a saved 16-bit mono WAV.
     --audio-cues <wav> --cue id:target_hz:offband_hz:min_power:min_snr  Best cue match (repeatable).
     --flow-synthetic WxH [--shift PX] [--threshold PX]  Motion class on generated frames.
@@ -265,6 +267,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
+    if let Some(report) =
+        maelstrom_platform::offline_menu_tools::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
     if let Some(report) =
         maelstrom_platform::frame_inspect::run(&args, registry().categorized.modules())
     {

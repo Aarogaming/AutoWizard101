@@ -1,5 +1,61 @@
 //! Read-only local visual transcription. Images and requests are bounded, and the endpoint
 //! is fixed to loopback. A transcription is an observation candidate, never an input.
+//!
+//! Registered as `platform.vision.menu-transcribe` so the data service can route to it; the
+//! only side effect is one bounded HTTP request to a model the user runs on this machine.
+use maelstrom_core::data_service::{
+    Capability, CapabilityProvider, CallSpec, ModuleRegistry,
+};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.vision.menu-transcribe",
+        inputs: &["bgra-region", "model-name", "control-count"],
+        outputs: &["menu-labels"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
+/// Local Ollama-style endpoint (`127.0.0.1:11434`); the model is the user's own process.
+pub const LOCAL_MODEL_ENDPOINT: std::net::SocketAddr =
+    std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 11434);
+
+/// Contract of `platform.vision.menu-transcribe`.
+pub struct TranscribeMenu;
+
+/// A BGRA region and how many controls to read from it.
+pub struct MenuRegion<'a> {
+    /// Model name the loopback endpoint should run.
+    pub model: &'a str,
+    /// Tightly packed BGRA pixels.
+    pub pixels: &'a [u8],
+    /// Region width in pixels.
+    pub width: u32,
+    /// Region height in pixels.
+    pub height: u32,
+    /// Number of controls to transcribe, left to right.
+    pub count: usize,
+}
+
+impl Capability for TranscribeMenu {
+    const ID: &'static str = "platform.vision.menu-transcribe";
+    type Request<'a> = (std::net::SocketAddr, MenuRegion<'a>);
+    type Response = std::result::Result<Labels, String>;
+}
+
+/// Answers [`TranscribeMenu`] with [`transcribe_at`].
+pub struct LoopbackTranscriber;
+
+impl CapabilityProvider<TranscribeMenu> for LoopbackTranscriber {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, (addr, r): (std::net::SocketAddr, MenuRegion<'_>)) -> std::result::Result<Labels, String> {
+        transcribe_at(addr, r.model, r.pixels, r.width, r.height, r.count).map_err(|e| e.to_string())
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -70,10 +126,25 @@ fn base64(data: &[u8]) -> String {
 
 /// Transcribe a row of controls in visual order, without revealing the sought label.
 pub fn transcribe(model: &str, pixels: &[u8], w: u32, h: u32, count: usize) -> Result<Labels> {
+    transcribe_at(LOCAL_MODEL_ENDPOINT, model, pixels, w, h, count)
+}
+
+/// [`transcribe`] against an explicit endpoint; refuses anything but loopback, which is also what
+/// lets tests stand up a fake model on an ephemeral port.
+pub fn transcribe_at(
+    addr: SocketAddr,
+    model: &str,
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    count: usize,
+) -> Result<Labels> {
+    if !addr.ip().is_loopback() || count == 0 || count > 32 {
+        return Err("endpoint must be loopback and count 1..=32".into());
+    }
     let request = serde_json::to_vec(
         &json!({"model":model,"stream":false,"keep_alive":0,"prompt":format!("Transcribe each of the {count} button labels in the image from left to right. Copy the visible text literally. Return null for blank, obscured, or unreadable text. Do not infer a missing label from its neighbors."),"format":{"type":"object","required":["labels"],"properties":{"labels":{"type":"array","minItems":count,"maxItems":count,"items":{"type":["string","null"]}}}},"images":[base64(&png(pixels,w,h)?)],"options":{"temperature":0,"num_predict":128}}),
     )?;
-    let addr = SocketAddr::from(([127, 0, 0, 1], 11434));
     let mut conn = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
     conn.set_write_timeout(Some(Duration::from_secs(4)))?;
     conn.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -143,7 +214,7 @@ pub fn unique_candidate(
 /// Publish only if the installed context schema preserves the complete observation.
 /// Missing schema has no subscriber side effects.
 pub fn publish_advisory(
-    server: &mut maelstrom_platform::data_server::MaelstromDataServer,
+    server: &mut crate::data_server::MaelstromDataServer,
     observation: &serde_json::Value,
 ) -> Result<bool> {
     use maelstrom_core::data_service::{ContextDomainState, DataTopic};
@@ -157,4 +228,65 @@ pub fn publish_advisory(
     }
     server.publish_domain_json_with_delivery(DataTopic::Context as u32, &ctx.to_string())?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// Serves one canned HTTP reply on an ephemeral loopback port and returns its address.
+    fn fake_model(reply: &'static str) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                // Drain the whole request (headers plus Content-Length body) before replying;
+                // closing with unread bytes would reset the connection under the client.
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    seen.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&seen);
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let want = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("Content-Length: "))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if body.len() >= want {
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let _ = conn.write_all(reply.as_bytes());
+            }
+        });
+        addr
+    }
+
+    const OK: &str = "HTTP/1.0 200 OK\r\n\r\n{\"done\":true,\"response\":\"{\\\"labels\\\":[\\\"Resume Game\\\",null]}\"}";
+
+    #[test]
+    fn a_valid_reply_yields_labels_in_order_with_blanks_as_none() {
+        let pixels = vec![255u8; 4 * 16 * 16];
+        let labels = transcribe_at(fake_model(OK), "m", &pixels, 16, 16, 2).unwrap();
+        assert_eq!(labels.labels, vec![Some("Resume Game".to_string()), None]);
+    }
+
+    #[test]
+    fn wrong_counts_provider_errors_and_non_loopback_endpoints_are_refused() {
+        let pixels = vec![255u8; 4 * 16 * 16];
+        // The reply holds two labels but three were requested.
+        assert!(transcribe_at(fake_model(OK), "m", &pixels, 16, 16, 3).is_err());
+        let failed = "HTTP/1.0 500 Oops\r\n\r\n{}";
+        assert!(transcribe_at(fake_model(failed), "m", &pixels, 16, 16, 2).is_err());
+        let remote = SocketAddr::from(([192, 0, 2, 1], 11434));
+        assert!(transcribe_at(remote, "m", &pixels, 16, 16, 2).is_err());
+        assert!(transcribe_at(fake_model(OK), "m", &pixels, 16, 15, 2).is_err());
+    }
 }

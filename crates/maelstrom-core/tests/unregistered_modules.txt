@@ -27,8 +27,6 @@ maelstrom-ide/spellbook_painter
 maelstrom-ide/studio_shell
 maelstrom-platform/cli_session
 maelstrom-platform/lib
-maelstrom-platform/menu_vlm
-maelstrom-platform/observed_control
 maelstrom-platform/resident_observations
 maelstrom-platform/runner_main
 maelstrom-platform/safe_input_actuator
