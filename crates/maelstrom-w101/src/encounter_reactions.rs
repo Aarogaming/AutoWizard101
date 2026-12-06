@@ -1,7 +1,7 @@
 //! Offline PvE challenge predicates. Inputs are resolved events, not proposed casts.
 //! Historical source scope and excluded interactions are documented in COMBAT-PVE-GROUNDING-01.
 
-use maelstrom_core::data_service::ModuleRegistry;
+use maelstrom_core::data_service::{Capability, CapabilityProvider, ModuleRegistry};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -15,6 +15,56 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     }],
     calls: &[],
 };
+
+/// Contract of `w101.combat.pve-challenge-predicates`: evaluate one resolved-event predicate.
+pub struct EvaluateChallenge;
+
+/// A resolved-event question; the caller supplies the evidence, nothing is proposed or cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeQuery {
+    /// Aphrodite II pollination, given whether the previous round hit a tendril.
+    AphroditePollinates(Option<bool>),
+    /// Death Shane's Vampire reaction to a heal.
+    ShaneVampireTarget {
+        /// Whether Death Shane is still alive.
+        shane_alive: bool,
+        /// Wizard responsible for the heal, if one resolved.
+        healing_wizard: Option<usize>,
+    },
+}
+
+/// The predicate's answer, matching the query variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeAnswer {
+    /// `None` means previous-round evidence was missing.
+    Pollinates(Option<bool>),
+    /// Wizard the Vampire reacts against, if any.
+    VampireTarget(Option<usize>),
+}
+
+impl Capability for EvaluateChallenge {
+    const ID: &'static str = "w101.combat.pve-challenge-predicates";
+    type Request<'a> = ChallengeQuery;
+    type Response = ChallengeAnswer;
+}
+
+/// Answers [`EvaluateChallenge`] with the pure predicates below.
+pub struct ChallengePredicates;
+
+impl CapabilityProvider<EvaluateChallenge> for ChallengePredicates {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, query: ChallengeQuery) -> ChallengeAnswer {
+        match query {
+            ChallengeQuery::AphroditePollinates(hit) => {
+                ChallengeAnswer::Pollinates(aphrodite_pollinates(hit))
+            }
+            ChallengeQuery::ShaneVampireTarget {
+                shane_alive,
+                healing_wizard,
+            } => ChallengeAnswer::VampireTarget(shane_vampire_target(shane_alive, healing_wizard)),
+        }
+    }
+}
 
 /// Aphrodite II's opening pollination check for rounds after the first.
 /// None distinguishes missing previous-round evidence from a confirmed round without a hit.
@@ -68,5 +118,26 @@ mod tests {
         assert_eq!(shane_vampire_target(true, Some(4)), Some(4));
         assert_eq!(shane_vampire_target(false, Some(4)), None);
         assert_eq!(shane_vampire_target(true, None), None);
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn capability_matches_the_plain_predicates() {
+        let p = ChallengePredicates;
+        assert_eq!(
+            p.invoke(ChallengeQuery::AphroditePollinates(Some(false))),
+            ChallengeAnswer::Pollinates(Some(true))
+        );
+        assert_eq!(
+            p.invoke(ChallengeQuery::ShaneVampireTarget {
+                shane_alive: true,
+                healing_wizard: Some(2)
+            }),
+            ChallengeAnswer::VampireTarget(Some(2))
+        );
     }
 }

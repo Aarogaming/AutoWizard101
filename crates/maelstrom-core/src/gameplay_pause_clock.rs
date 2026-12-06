@@ -1,6 +1,67 @@
 //! Staged pure native GameplayPauseClock port. This accounts scene time; it is
 //! not a UI pause/resume controller and never grants input ownership/freshness.
-//! Kept unexported until crate-root integration is separately reviewed.
+//! Exported from the crate root once its registry and parity test were wired (pure `f64`
+//! arithmetic, no I/O, no ambient clock: callers pass wall time in).
+
+use crate::data_service::{Capability, CapabilityProvider, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.clock.gameplay-pause-replay",
+        inputs: &["scene-samples"],
+        outputs: &["clock-state"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
+/// Contract of `core.clock.gameplay-pause-replay`: replay recorded scene samples through a
+/// fresh clock and return its final state. Accounting only; grants no input ownership.
+pub struct ReplayScenes;
+
+/// One recorded scene sample.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneSample {
+    /// Elapsed run wall time in milliseconds.
+    pub wall_ms: f64,
+    /// Whether a loading screen was observed.
+    pub loading: bool,
+    /// Whether gameplay was observed.
+    pub gameplay_observed: bool,
+}
+
+/// Budgets and samples to replay.
+pub struct ReplayRequest<'a> {
+    /// Startup/loading budget in milliseconds.
+    pub pause_budget_ms: f64,
+    /// Gameplay budget in milliseconds.
+    pub gameplay_budget_ms: f64,
+    /// Samples in order.
+    pub samples: &'a [SceneSample],
+}
+
+impl Capability for ReplayScenes {
+    const ID: &'static str = "core.clock.gameplay-pause-replay";
+    type Request<'a> = ReplayRequest<'a>;
+    type Response = Result<ClockState, ClockError>;
+}
+
+/// Answers [`ReplayScenes`]; an invalid sample aborts with the clock's own error.
+pub struct ClockReplayer;
+
+impl CapabilityProvider<ReplayScenes> for ClockReplayer {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: ReplayRequest<'_>) -> Result<ClockState, ClockError> {
+        let mut clock = GameplayPauseClock::new(r.pause_budget_ms, r.gameplay_budget_ms)?;
+        for s in r.samples {
+            clock.advance(s.wall_ms, s.loading, s.gameplay_observed)?;
+        }
+        Ok(clock.state())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockError {

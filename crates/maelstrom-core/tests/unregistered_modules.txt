@@ -1,5 +1,4 @@
 # Modules without a REGISTRY. This list may only shrink; see docs/MODULE_REGISTRY.md.
-maelstrom-core/gameplay_pause_clock
 maelstrom-core/lib
 maelstrom-fallback/bazaar_bot
 maelstrom-fallback/bin/combat_log/party

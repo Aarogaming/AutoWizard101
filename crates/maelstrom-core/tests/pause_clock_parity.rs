@@ -1,3 +1,9 @@
+// The module now names `crate::data_service`; alias the library's so this path-included copy
+// resolves it (the parity test still exercises the same source file).
+mod data_service {
+    pub use maelstrom_core::data_service::*;
+}
+
 #[path = "../src/gameplay_pause_clock.rs"]
 mod gameplay_pause_clock;
 

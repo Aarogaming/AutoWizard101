@@ -36,6 +36,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::delta_vision::REGISTRY,
     &crate::differential_lineage::REGISTRY,
     &crate::game_card::REGISTRY,
+    &crate::gameplay_pause_clock::REGISTRY,
     &crate::goap::REGISTRY,
     &crate::hypothesis_ledger::REGISTRY,
     &crate::intelligence_ladder::REGISTRY,

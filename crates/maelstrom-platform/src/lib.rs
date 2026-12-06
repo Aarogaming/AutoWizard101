@@ -43,6 +43,7 @@ pub mod module_registries;
 pub mod mpck_tools;
 pub mod offline_game_pack;
 pub mod navigation_inspect;
+pub mod offline_core_tools;
 pub mod offline_inspect;
 pub mod offline_reflex_tools;
 pub mod onboard_attach;

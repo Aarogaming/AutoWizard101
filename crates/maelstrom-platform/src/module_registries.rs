@@ -50,6 +50,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::mpck_tools::REGISTRY,
     &crate::offline_game_pack::REGISTRY,
     &crate::navigation_inspect::REGISTRY,
+    &crate::offline_core_tools::REGISTRY,
     &crate::offline_inspect::REGISTRY,
     &crate::offline_reflex_tools::REGISTRY,
     &crate::onboard_attach::REGISTRY,

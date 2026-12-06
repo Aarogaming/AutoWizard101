@@ -39,6 +39,7 @@ pub mod differential_lineage;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod folio;
+pub mod gameplay_pause_clock;
 pub mod game_card;
 pub mod goap;
 pub mod hardware_profile;

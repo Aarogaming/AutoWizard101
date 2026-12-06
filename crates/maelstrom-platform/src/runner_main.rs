@@ -82,6 +82,11 @@ OPTIONS:
     --flow-synthetic WxH [--shift PX] [--threshold PX]  Motion class on generated frames.
     --kinetic-replay N [--capacity C]  Replay N synthetic frames through a private bounded ring.
     --hdc-compare SEED_A,SEED_B  Bind two seeded hypervectors; reports fast path vs scalar.
+    --packet-roundtrip slug,mode,meter,hash  Archive and validate a sidecar packet in memory.
+    --loopback-line <text>  Carry one line through a private in-process local socket.
+    --mint-trace <op> --source <s> --at-ms <ms>  Root and child trace IDs.
+    --replay-clock "100:load;200:play" --pause-ms N --play-ms N  Gameplay pause clock replay.
+    --challenge aphrodite|shane-vampire --arg <v>  Encounter challenge predicate (w101-builtin).
     --fuse-hand <SNAPSHOT> --frame <BGRA> --width <W> --height <H> --slots <RECTS>
                                Offline: set a saved host snapshot beside a saved frame; reports conflicts.
     --pet-dance <SAMPLES> --expected <3..7>
@@ -259,6 +264,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
+    if let Some(report) =
+        maelstrom_platform::offline_core_tools::run(&args, registry().categorized.modules())
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());

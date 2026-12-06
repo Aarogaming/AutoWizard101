@@ -1,7 +1,7 @@
 //! trace_context — opaque correlation IDs shared across C#/Rust/Python receipts.
 //! IDs are not secrets, identity or authority; they only reconstruct a run chain.
 
-use crate::data_service::ModuleRegistry;
+use crate::data_service::{Capability, CapabilityProvider, ModuleRegistry};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -115,6 +115,41 @@ impl TraceContext {
     }
     pub fn span_hex(&self) -> String {
         self.span_id.to_string()
+    }
+}
+
+/// Contract of `core.trace.correlation-ids`: mint a root context and one child span.
+pub struct MintTrace;
+
+/// Inputs for [`MintTrace`]. The clocks are supplied by the caller (no ambient time).
+pub struct MintRequest<'a> {
+    /// Operation the chain belongs to.
+    pub operation_id: &'a str,
+    /// Source of the root span.
+    pub source: &'a str,
+    /// Root start, in milliseconds; must be non-zero.
+    pub started_ms: u64,
+    /// Source of the child span.
+    pub child_source: &'a str,
+    /// Child start, in milliseconds; must be non-zero.
+    pub child_started_ms: u64,
+}
+
+impl Capability for MintTrace {
+    const ID: &'static str = "core.trace.correlation-ids";
+    type Request<'a> = MintRequest<'a>;
+    type Response = Result<(TraceContext, TraceContext), String>;
+}
+
+/// Answers [`MintTrace`]. IDs are opaque correlation values, never authority.
+pub struct TraceMinter;
+
+impl CapabilityProvider<MintTrace> for TraceMinter {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, r: MintRequest<'_>) -> Result<(TraceContext, TraceContext), String> {
+        let root = TraceContext::root(r.operation_id, r.source, r.started_ms)?;
+        let child = root.child(r.child_source, r.child_started_ms)?;
+        Ok((root, child))
     }
 }
 
