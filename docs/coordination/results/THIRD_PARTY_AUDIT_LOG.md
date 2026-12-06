@@ -76,3 +76,50 @@ None. This snapshot is advisory only.
 ### Non-authority statement
 
 No build, test suite, native run, dependency add, install, capture, audio, input dispatch, live game action, or workstream decision was performed. Only read-only commands and the new audit/task files were written.
+
+---
+
+## A-002 — 2026-12-02 — HEAD `4eabe01e`
+
+### Current state snapshot
+
+- HEAD: `4eabe01e docs: add third-party audit log and first snapshot`, with `Local-Gate: passed (board, claims, response, encoding; affected; tree 3e5379e1e07a)`.
+- `python tools/check_project_board.py --allow-missing-local --strict-claims`: exit code 0, `Project board valid: 30 workstreams`.
+- `python tools/check_response_format.py --strict`: `2 marked file(s), 0 warning(s)`.
+- `python tools/check_text_encoding.py --quiet`: `0 violation(s), 0 excluded file(s)`.
+- `python tools/local_gate.py --audit`: `0 commit(s)` without `Local-Gate:` stamps.
+
+### Dirty-path drift
+
+`git status --short` now shows 16 dirty paths from active lanes:
+
+- Modified: crates/maelstrom-core/src/data_service.rs, crates/maelstrom-core/src/lib.rs, crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs, crates/maelstrom-platform/src/combat_fusion.rs, crates/maelstrom-platform/src/deck_pipe_server.rs, crates/maelstrom-reflex/examples/signal_drills.rs, docs/coordination/LIVE_QUALIFICATION_RECORD.md, docs/coordination/PIPELINE.md, docs/coordination/PROPOSED_CHANGES.md, docs/coordination/claims.json, tools/fixtures/target-practice/BENCHMARK.md, tools/fixtures/target-practice/drill_benchmark.py, tools/fixtures/target-practice/drills.html.
+- Staged add plus unstaged modification: tools/fixtures/target-practice/soak_report.py.
+- Untracked: crates/maelstrom-core/src/recording_env.rs, tools/fixtures/target-practice/SKIN_REPLAY.md.
+
+These paths are not owned by this audit task. No audit action touched them.
+
+### Gate drift
+
+- `python tools/check_claim_evidence.py --strict`: exit code 1, `0 warning(s), 34 new registry violation(s), 0 stale baseline entr(ies)`.
+- The violations are all "owned path not committed" on shared files currently dirty by active lanes: crates/maelstrom-core/src/lib.rs, crates/maelstrom-platform/src/deck_pipe_server.rs, crates/maelstrom-platform/src/combat_fusion.rs, crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs, docs/coordination/LIVE_QUALIFICATION_RECORD.md, docs/coordination/PROPOSED_CHANGES.md, and related paths.
+- This is expected in a shared checkout where several agents are mid-task. It is not evidence that those lanes are wrong; it is a current-state warning that claim evidence cannot be final until their files are committed or released.
+
+### Findings
+
+1. The audit task's own commit passed all gates.
+2. Repo-wide strict claim evidence is red because other lanes are actively dirty.
+3. `local_gate.py --audit` is clean: no unstamped commits.
+4. Response format and encoding remain clean.
+
+### Decisions
+
+None. Advisory only.
+
+### Non-authority statement
+
+Only read-only checks and this append were performed. No code, dependency, build, live, capture, input or workstream decision occurred.
+
+### Codex qualification evidence — Rust OCR and subscribers, 2026-12-02
+
+[Qualification report](RUST-OCR-SUBSCRIBER-QUAL-01.md). Evidence from d0e76cd3 and the identified candidate blobs distinguishes live capture, an explicit replay bridge, and outstanding resident subscriber wiring.

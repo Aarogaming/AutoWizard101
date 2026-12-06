@@ -1,0 +1,218 @@
+{
+  "cards": [
+    {
+      "name": "Fireblade",
+      "template": 603748810,
+      "instance": 6083483,
+      "school": "Fire",
+      "cost": 0,
+      "effects": [
+        {
+          "kind": 28,
+          "amount": 35,
+          "turns": 0,
+          "target": 9
+        }
+      ]
+    },
+    {
+      "name": "Wand-Shadow-T8-Blade-140",
+      "template": 1177639027,
+      "instance": 6083521,
+      "school": "Shadow",
+      "cost": 0,
+      "effects": [
+        {
+          "kind": 1,
+          "amount": 140,
+          "turns": 0,
+          "target": 8
+        }
+      ]
+    },
+    {
+      "name": "Colossal",
+      "template": 485049421,
+      "instance": 6083461,
+      "school": "Sun",
+      "cost": 0,
+      "effects": [
+        {
+          "kind": 52,
+          "amount": 275,
+          "turns": 0,
+          "target": 1
+        }
+      ]
+    },
+    {
+      "name": "Power Link",
+      "template": 84605331,
+      "instance": 6083502,
+      "school": "Fire",
+      "cost": 4,
+      "effects": [
+        {
+          "kind": 1,
+          "amount": 55,
+          "turns": 0,
+          "target": 8
+        },
+        {
+          "kind": 76,
+          "amount": 345,
+          "turns": 3,
+          "target": 8
+        },
+        {
+          "kind": 3,
+          "amount": 40,
+          "turns": 0,
+          "target": 11
+        },
+        {
+          "kind": 77,
+          "amount": 240,
+          "turns": 3,
+          "target": 11
+        }
+      ]
+    },
+    {
+      "name": "Fire Dragon",
+      "template": 921541606,
+      "instance": 6083511,
+      "school": "Fire",
+      "cost": 7,
+      "effects": [
+        {
+          "kind": 1,
+          "amount": 540,
+          "turns": 0,
+          "target": 5
+        },
+        {
+          "kind": 76,
+          "amount": 435,
+          "turns": 3,
+          "target": 5
+        }
+      ]
+    },
+    {
+      "name": "Wand-Fire-T8-Blade-006",
+      "template": 322641447,
+      "instance": 6083518,
+      "school": "Fire",
+      "cost": 0,
+      "effects": [
+        {
+          "kind": 1,
+          "amount": 140,
+          "turns": 0,
+          "target": 8
+        }
+      ]
+    },
+    {
+      "name": "Satyr",
+      "template": 84793363,
+      "instance": 4880285,
+      "school": "Life",
+      "cost": 4,
+      "effects": [
+        {
+          "kind": 3,
+          "turns": 0,
+          "amount": 860,
+          "target": 11
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "school": "Fire",
+      "gear": 0.8,
+      "pool": [
+        0,
+        0,
+        1,
+        2,
+        3,
+        3,
+        4,
+        4,
+        5,
+        6
+      ],
+      "hp": 5034
+    },
+    {
+      "school": "Life",
+      "gear": 0.45,
+      "pool": [
+        6,
+        6,
+        3,
+        1,
+        5,
+        4,
+        0
+      ],
+      "hp": 3600
+    },
+    {
+      "school": "Death",
+      "gear": 0.55,
+      "pool": [
+        1,
+        3,
+        5,
+        5,
+        6,
+        4
+      ],
+      "hp": 4200
+    }
+  ],
+  "twofaceHp": [
+    18880,
+    3730
+  ],
+  "startingHand": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "sourceSha256": "2AEC591C641E7158A997C245AA70A5843365B8C1054ED8AEAC168A3CF6E53249",
+  "enemyPools": [
+    {
+      "hp": 780,
+      "hit": 100,
+      "kind": "light patrol",
+      "school": "Life"
+    },
+    {
+      "hp": 1500,
+      "hit": 240,
+      "kind": "heavy patrol",
+      "school": "Ice"
+    },
+    {
+      "hp": 980,
+      "hit": 350,
+      "kind": "burst patrol",
+      "school": "Storm"
+    },
+    {
+      "hp": 2900,
+      "hit": 210,
+      "kind": "elite",
+      "school": "Death"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "card_id":"minecraft.place_and_reacquire.v1",
+  "steps":[
+    {"id":"place_one","intent":"Interact","pre":1,"post":2},
+    {"id":"look_away","intent":"TurnCamera","pre":3,"post":4},
+    {"id":"find_again","intent":"TurnCamera","pre":7,"post":8}
+  ],
+  "goal_mask":15,
+  "facts":["fresh target, known mode, selected block, empty destination","new matching block and mode-correct inventory delta","block left view after turn","matching dimension, coordinate and type on fresh return observation"]
+}
