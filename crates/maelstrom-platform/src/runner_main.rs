@@ -113,6 +113,8 @@ OPTIONS:
                                Offline: replay saved pet-dance samples; proposals are evidence only.
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
+    --prepare-live-qualification [--root <DIR>]
+                               Offline preflight checklist for live W101 qualification (replaces prepare_live_qualification.py; exit 0=ready, 2=missing artifacts).
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --query-knowledge-db <DB> <entities|claims|search> [--kind <K>] [--uncertainty <U>] [--entity-id <ID>] [--text <Q>] [--limit <N>]
@@ -1188,6 +1190,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(2);
             }
         }
+    }
+
+    if args.iter().any(|a| a == "--prepare-live-qualification") {
+        use maelstrom_platform::client_preflight::{
+            parse_prepare_live_qual_args, prepare_live_qualification_report,
+        };
+        let root = match parse_prepare_live_qual_args(&args) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        };
+        let report = prepare_live_qualification_report(&root);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if report
+            .get("readyForLiveQualification")
+            .and_then(|v| v.as_bool())
+            != Some(true)
+        {
+            std::process::exit(2);
+        }
+        return Ok(());
     }
 
     if args.iter().any(|a| a == "--verify-fixture-manifest") {

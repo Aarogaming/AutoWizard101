@@ -224,6 +224,226 @@ pub fn pin_manifest_from_executable(
     Ok((pinned, full_sha, updated_json))
 }
 
+/// Strictly parses `maelstrom-runner --prepare-live-qualification [--root <DIR>]`.
+pub fn parse_prepare_live_qual_args(args: &[String]) -> Result<std::path::PathBuf, String> {
+    if args.first().map(String::as_str) != Some("--prepare-live-qualification") {
+        return Err(String::from(
+            "--prepare-live-qualification must be the first argument",
+        ));
+    }
+    match args.len() {
+        1 => Ok(std::path::PathBuf::from(".")),
+        3 if args[1] == "--root" && !args[2].trim().is_empty() => {
+            Ok(std::path::PathBuf::from(&args[2]))
+        }
+        _ => Err(String::from(
+            "usage: --prepare-live-qualification [--root <DIR>]",
+        )),
+    }
+}
+
+/// Offline preflight validator & operator checklist builder for live Wizard101 qualification
+/// (pure-Rust replacement for `tools/prepare_live_qualification.py`, checking real Rust release
+/// binaries instead of retired C#/FFI DLLs). Performs zero process attaches and zero input.
+pub fn prepare_live_qualification_report(root: &Path) -> serde_json::Value {
+    let mut checks = Vec::new();
+
+    // 1. Pose calibration strict validation (`games/w101/calib.json`)
+    let calib_path = root.join("games/w101/calib.json");
+    let (calib_ok, calib_detail) = match fs::read(&calib_path)
+        .ok()
+        .and_then(|raw| crate::offline_game_pack::decode_strict_json(&raw).ok())
+    {
+        Some(val) => {
+            let layout_id = val.get("layout_id").and_then(|v| v.as_str()).unwrap_or("");
+            let pose_gain = val.get("pose_gain").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let deadband = val
+                .get("pose_deadband")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(-1.0);
+            let ok = !layout_id.trim().is_empty()
+                && pose_gain.is_finite()
+                && pose_gain > 0.0
+                && deadband.is_finite()
+                && deadband >= 0.0;
+            let detail = if ok {
+                format!("layout_id={layout_id}, pose_gain={pose_gain}")
+            } else {
+                String::from("invalid layout_id, pose_gain, or pose_deadband in calib.json")
+            };
+            (ok, detail)
+        }
+        None => (
+            false,
+            String::from("missing or invalid games/w101/calib.json"),
+        ),
+    };
+    checks.push(serde_json::json!({
+        "name": "calib_w101_schema",
+        "ok": calib_ok,
+        "detail": calib_detail,
+    }));
+
+    // 2. HUD ROI calibration validation (`games/w101/hud-calib.json`)
+    let hud_path = root.join("games/w101/hud-calib.json");
+    let required_sections = [
+        "characterSelect",
+        "fishing",
+        "silverChest",
+        "petGames",
+        "fairgrounds",
+        "spellbook",
+        "backpack",
+        "gardenCanary",
+    ];
+    let (hud_ok, hud_detail) = match fs::read(&hud_path)
+        .ok()
+        .and_then(|raw| crate::offline_game_pack::decode_strict_json(&raw).ok())
+    {
+        Some(val) => {
+            if let Some(obj) = val.as_object() {
+                let missing: Vec<&str> = required_sections
+                    .iter()
+                    .copied()
+                    .filter(|k| !obj.contains_key(*k))
+                    .collect();
+                if missing.is_empty() {
+                    (true, String::from("all 8 HUD calibration sections present"))
+                } else {
+                    (false, format!("missing sections: {missing:?}"))
+                }
+            } else {
+                (false, String::from("hud-calib.json must be a JSON object"))
+            }
+        }
+        None => (false, String::from("missing games/w101/hud-calib.json")),
+    };
+    checks.push(serde_json::json!({
+        "name": "hud_calib_schema",
+        "ok": hud_ok,
+        "detail": hud_detail,
+    }));
+
+    // 3. Pinned pack manifest build fingerprint (`games/w101/manifest.json`)
+    let manifest_path = root.join("games/w101/manifest.json");
+    let (pin_ok, pin_detail) = match fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw).ok())
+    {
+        Some(m) => match m.validate_live_qualification_ready() {
+            Ok(()) => (true, m.game_build_fingerprint.unwrap_or_default()),
+            Err(err) => (false, err),
+        },
+        None => (
+            false,
+            String::from("missing or invalid games/w101/manifest.json"),
+        ),
+    };
+    checks.push(serde_json::json!({
+        "name": "manifest_build_pin",
+        "ok": pin_ok,
+        "detail": pin_detail,
+    }));
+
+    // 4. Canonical Rust release runner binary (`target/release/maelstrom-runner.exe`)
+    let runner_exe = root.join("target/release/maelstrom-runner.exe");
+    let runner_ok = runner_exe.is_file();
+    checks.push(serde_json::json!({
+        "name": "rust_runner_release_exe",
+        "ok": runner_ok,
+        "detail": if runner_ok {
+            runner_exe.display().to_string()
+        } else {
+            String::from("run cargo build --release --locked -p maelstrom-platform --features w101-builtin before live run")
+        },
+    }));
+
+    // 5. Canonical Rust Studio preview binary (`target/release/maelstrom-rust-preview.exe`)
+    let studio_exe = root.join("target/release/maelstrom-rust-preview.exe");
+    let studio_ok = studio_exe.is_file();
+    checks.push(serde_json::json!({
+        "name": "rust_studio_release_exe",
+        "ok": studio_ok,
+        "detail": if studio_ok {
+            studio_exe.display().to_string()
+        } else {
+            String::from("run cargo build --release --locked -p maelstrom-ide --bin maelstrom-rust-preview before live Studio run")
+        },
+    }));
+
+    let suites = serde_json::json!([
+        {
+            "id": "W101-DANCE-VISIT-02",
+            "workstream": "W101-DANCE",
+            "domain": "Pet Pavilion Dance",
+            "preconditions": [
+                "Wizard standing outside Pet Pavilion Dance Game sigil with Energy >= 10",
+                "Window focused & native Idle verified"
+            ],
+            "pass_criteria": [
+                "Play completes 5 arrows/rounds, closes reward without snack feed, returns to verified native Idle"
+            ]
+        },
+        {
+            "id": "W101-NAVIGATION-01",
+            "workstream": "W101-NAVIGATION",
+            "domain": "Overworld Navigation & World Gate",
+            "preconditions": [
+                "Wizard in Wizard City Commons at baseline pose",
+                "hud-calib.json + calib.json loaded cleanly"
+            ],
+            "pass_criteria": [
+                "Bounded W pulse + calibrated yaw tracking advance pose along Commons connector without wall hang"
+            ]
+        },
+        {
+            "id": "W101-COMBAT-QUALIFY-11",
+            "workstream": "W101-COMBAT",
+            "domain": "End-to-End Combat & Quest Loop",
+            "preconditions": [
+                "Lean mob/boss deck equipped",
+                "Solo duel circle entered on Unicorn Way"
+            ],
+            "pass_criteria": [
+                "Live hand inspection -> Rust CombatTurnEvaluator selection -> clean Victory exit -> Quest objective increment"
+            ]
+        },
+        {
+            "id": "W101-GARDENING-LIVE-01",
+            "workstream": "W101-GARDENING",
+            "domain": "68-Plot UKP Canary & Multi-Wizard Circuit",
+            "preconditions": [
+                "Wizard at Red Barn Farm / house garden center anchor facing synced canary plot",
+                "Wilt-Revive >=80% Elder & >=0.90 confidence guard enabled"
+            ],
+            "pass_criteria": [
+                "Canary tooltip OCR/BGRA progress read >=0.90 conf; Energy gear swap & slot switch verified"
+            ]
+        },
+        {
+            "id": "W101-FISHING-LIVE-01",
+            "workstream": "W101-DANCE",
+            "domain": "Acoustic WASAPI Fishing + Silver Chest",
+            "preconditions": [
+                "Wizard facing Wizard City Commons pond with Windows default audio loopback active"
+            ],
+            "pass_criteria": [
+                "Lure armed -> cast -> Goertzel splash detected <150ms -> Spacebar catch -> energy/reward verified"
+            ]
+        }
+    ]);
+
+    let all_ok = checks
+        .iter()
+        .all(|c| c.get("ok").and_then(|v| v.as_bool()) == Some(true));
+    serde_json::json!({
+        "schemaVersion": 1,
+        "readyForLiveQualification": all_ok,
+        "checks": checks,
+        "suites": suites,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +525,33 @@ mod tests {
         assert_eq!(sha.len(), 64);
         assert!(updated_manifest.contains(&pinned));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn prepare_live_qualification_validates_repo_calibs_and_fails_closed_on_empty_dir() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let report = prepare_live_qualification_report(&repo_root);
+        assert_eq!(report["suites"].as_array().expect("suites").len(), 5);
+        let by_name = |name: &str| -> bool {
+            report["checks"]
+                .as_array()
+                .expect("checks")
+                .iter()
+                .find(|c| c["name"] == name)
+                .and_then(|c| c["ok"].as_bool())
+                .unwrap_or(false)
+        };
+        assert!(by_name("calib_w101_schema"), "{report}");
+        assert!(by_name("hud_calib_schema"), "{report}");
+        assert!(by_name("manifest_build_pin"), "{report}");
+
+        let empty = tempfile::tempdir().expect("tempdir");
+        let missing = prepare_live_qualification_report(empty.path());
+        assert_eq!(missing["readyForLiveQualification"], false);
+        assert!(missing["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .all(|c| c["ok"] == false));
     }
 }

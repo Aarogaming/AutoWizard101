@@ -322,6 +322,53 @@ pub fn build_knowledge_revision_index(
     ))
 }
 
+/// Loads entities and relationships for `game_id` from SQLite and derives a deterministic
+/// `rev-<12hex>` SHA-256 revision tag when `pack_revision` is `None` or blank
+/// (`tools/game_knowledge_index.py::build_revision_index` parity).
+pub fn build_knowledge_revision_index_auto(
+    db_path: &Path,
+    game_id: &str,
+    pack_revision: Option<&str>,
+) -> Result<KnowledgeRevisionIndex, String> {
+    if let Some(explicit) = pack_revision.map(str::trim).filter(|s| !s.is_empty()) {
+        return build_knowledge_revision_index(db_path, game_id, explicit);
+    }
+    let idx = build_knowledge_revision_index(db_path, game_id, "__pending__")?;
+    let mut canonical = Vec::new();
+    for ent in idx.entities_by_id.values() {
+        let note = ent
+            .attributes
+            .get("identity_note")
+            .map(String::as_str)
+            .unwrap_or("");
+        let line = serde_json::json!({
+            "display_name": ent.display_name,
+            "domain_id": ent.domain_id,
+            "entity_id": ent.entity_id,
+            "game_id": game_id.trim(),
+            "identity_note": note,
+            "kind": ent.kind,
+        })
+        .to_string();
+        canonical.extend_from_slice(line.as_bytes());
+    }
+    for rels in idx.outgoing_edges.values() {
+        for rel in rels {
+            let line = serde_json::json!({
+                "object_entity_id": rel.object_entity_id,
+                "relationship_id": rel.relationship_id,
+                "subject_entity_id": rel.subject_entity_id,
+                "type_id": rel.relation_type,
+            })
+            .to_string();
+            canonical.extend_from_slice(line.as_bytes());
+        }
+    }
+    let full_sha = maelstrom_core::virtual_patch::sha256_hex(&canonical);
+    let derived_rev = format!("rev-{}", &full_sha[..12]);
+    build_knowledge_revision_index(db_path, game_id, &derived_rev)
+}
+
 /// Valid entity kinds enforced by `research/game_knowledge_schema.sql` and
 /// `tools/game_knowledge_query.py`.
 const KNOWLEDGE_ENTITY_KINDS: &[&str] = &[
@@ -860,5 +907,57 @@ mod tests {
 
         // Read-only guarantee: DB bytes are unchanged.
         assert_eq!(fs::read(&db_path).expect("bytes after query"), before_bytes);
+    }
+
+    #[test]
+    fn build_revision_index_auto_matches_python_oracle_parity_fixture() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let schema = manifest_dir
+            .join("..")
+            .join("..")
+            .join("research")
+            .join("game_knowledge_schema.sql");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("knowledge.sqlite");
+        build_knowledge_db(&db_path, &schema).expect("build db");
+
+        let conn = Connection::open(&db_path).expect("open rw");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO games(game_id, title) VALUES ('maelstrom.game.w101', 'Wizard101');
+             INSERT INTO domains(game_id, domain_id, title) VALUES ('maelstrom.game.w101', 'combat', 'Combat');
+             INSERT INTO entities(entity_id, game_id, domain_id, kind, display_name)
+               VALUES ('maelstrom.entity.spell.power_link', 'maelstrom.game.w101', 'combat', 'spell', 'Power Link'),
+                      ('maelstrom.entity.enemy.twoface', 'maelstrom.game.w101', 'combat', 'enemy', 'Twoface');
+             INSERT INTO relationships(relationship_id, game_id, subject_entity_id, type_id, object_entity_id)
+               VALUES ('maelstrom.relationship.1', 'maelstrom.game.w101', 'maelstrom.entity.spell.power_link', 'uses', 'maelstrom.entity.enemy.twoface');",
+        )
+        .expect("seed index parity");
+        drop(conn);
+
+        let idx = build_knowledge_revision_index_auto(&db_path, "maelstrom.game.w101", None)
+            .expect("build auto index");
+        assert!(
+            idx.pack_revision.starts_with("rev-") && idx.pack_revision.len() == 16,
+            "got: {}",
+            idx.pack_revision
+        );
+        let idx_repeat = build_knowledge_revision_index_auto(&db_path, "maelstrom.game.w101", None)
+            .expect("repeat auto index");
+        assert_eq!(idx.pack_revision, idx_repeat.pack_revision);
+
+        let by_name = idx
+            .borrow_by_name("  power link ")
+            .expect("case-insensitive trimmed lookup");
+        assert_eq!(by_name.entity_id, "maelstrom.entity.spell.power_link");
+        assert_eq!(by_name.kind, "spell");
+
+        let outgoing = idx.borrow_outgoing("maelstrom.entity.spell.power_link");
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!(outgoing[0].relation_type, "uses");
+        assert_eq!(
+            outgoing[0].object_entity_id,
+            "maelstrom.entity.enemy.twoface"
+        );
     }
 }

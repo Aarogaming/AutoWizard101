@@ -11,7 +11,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import perception_calibrator as pc
-import prepare_live_qualification as plq
 import w101_pose_reader as wpr
 
 
@@ -63,24 +62,6 @@ class W101CalibrationIntegrationTests(unittest.IsolatedAsyncioTestCase):
             bad_res = await wpr.read_pose_calibrated(read, body, game_id="w101")
         self.assertEqual("unknown", bad_res["status"])
         self.assertIn("invalid-calib", bad_res["reason"])
-
-
-class LiveQualificationPreflightTests(unittest.TestCase):
-    def test_preflight_validates_repo_calibs_and_emits_5_gates(self):
-        report = plq.run_preflight()
-        names = {c["name"]: c for c in report["checks"]}
-        self.assertTrue(names["calib_w101_schema"]["ok"])
-        self.assertTrue(names["hud_calib_schema"]["ok"])
-        self.assertEqual(5, len(report["suites"]))
-
-    def test_preflight_detects_missing_hud_calib(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = plq.run_preflight(root)
-            self.assertFalse(report["readyForLiveQualification"])
-            names = {c["name"]: c for c in report["checks"]}
-            self.assertFalse(names["hud_calib_schema"]["ok"])
-            self.assertFalse(names["native_ffi_release_dll"]["ok"])
 
 
 if __name__ == "__main__":
