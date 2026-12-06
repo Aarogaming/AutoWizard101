@@ -51,6 +51,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::mpck_tools::REGISTRY,
     &crate::offline_game_pack::REGISTRY,
     &crate::frame_inspect::REGISTRY,
+    &crate::marionette::REGISTRY,
     &crate::menu_vlm::REGISTRY,
     &crate::navigation_inspect::REGISTRY,
     &crate::observed_control::REGISTRY,
