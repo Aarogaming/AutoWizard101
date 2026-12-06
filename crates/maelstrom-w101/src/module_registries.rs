@@ -49,6 +49,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::combat_geometry::REGISTRY,
     &crate::combat_knowledge_pack::REGISTRY,
     &crate::daily_circuit_orchestrator::REGISTRY,
+    #[cfg(feature = "deck_codec")]
     &crate::deck_encoder::REGISTRY,
     &crate::deck_profile_manager::REGISTRY,
     &crate::demonstration_pack_distiller::REGISTRY,
