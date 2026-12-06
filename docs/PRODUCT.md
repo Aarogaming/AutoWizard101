@@ -1,13 +1,6 @@
 # Maelstrom product charter
 
-Maelstrom is a standalone Windows Desktop-Use Game-Player and assistance overlay,
-with a built-in Game Pack Workshop. This repository remains AutoWizard101; Rust
-(`crates/*`: `maelstrom-core`, `maelstrom-platform` `RustJobDeckHost` & native
-`rmcp` `MaelstromMcpServer`, `maelstrom-reflex`, `maelstrom-ide` Studio, and
-`MaelstromNavigation`) is the canonical runtime target, while the existing C#
-WinForms shell, C# `JobDeckHost`, and Python scripts serve as transitional
-shipped surfaces and offline tooling (`CORE-RUST-FIRST-DOCS-01`, see
-[RUST_MIGRATION_PROGRESS.md](RUST_MIGRATION_PROGRESS.md)).
+Maelstrom is a standalone Windows Desktop-Use Game-Player, process-attachment workbench, and assistance overlay with a built-in Game Pack Workshop. This repository remains AutoWizard101; the pure-Rust workspace (`crates/*`: `maelstrom-core`, `maelstrom-platform` `RustJobDeckHost` + Marionette backend facade + native `rmcp` `MaelstromMcpServer`, `maelstrom-reflex`, `maelstrom-ide` Studio, `maelstrom-w101`, `maelstrom-fallback`, `xtask`, and `MaelstromNavigation`) is the sole active runtime and UI codebase. The legacy C# WinForms shell, C# `JobDeckHost`, C# installer, `crates/maelstrom-ffi`, and `integrations/node-red` were retired on 2026-12-05 / 2026-12-06 (see [CSHARP_RETIREMENT_20261205.md](CSHARP_RETIREMENT_20261205.md) and [LEGACY_SURFACE_RETIREMENT_PLAN.md](LEGACY_SURFACE_RETIREMENT_PLAN.md)); remaining scripts under `tools/` are offline fixtures and research utilities with zero new Python or C# code permitted.
 
 ## Intent consolidated from the project conversation
 
@@ -112,20 +105,13 @@ controlled live testing, not an offline simulator or proof of zero side effects.
 
 ## Current versus planned
 
-Existing: Windows application, overlay components, local tool launcher, guided
-Wizard101 adapters, offline Diego observer/reports and synthetic regression tests.
-An initial offline Workshop window now edits draft rules, saves/reloads versions
-and evaluates labeled sessions with exact-input hashes and expected proposals.
-A native Windows home window launches and supervises it. The portable desktop
-build bundles private .NET/Python runtimes and keeps Workshop data in `Data/`.
-The per-user installer stages updates, registers Windows shortcuts/uninstall, and
-keeps installed user data outside the application folder. A portable-data copy
-option preserves both originals and existing installed versions.
-Connection-only evidence exists; complete autonomous gameplay is not established.
+Existing in Rust (offline-verified; not yet live-qualified end-to-end in a game):
+- **Two-plane attachment seam:** Maelstrom (`Surface` plane: WGC window capture, WinRT OCR, `desktop_uia` child controls, overlay, and single-owner `FailSafeInputActuator`) and Marionette (`Process` plane: `marionette.rs` 16-verb matrix with `0` open gaps, read-only `MemoryPlaneProfile` pointer-chain decoding, W101/Bedrock build-drift inspection, and Minecraft Bedrock/Java save decoding) share `MasterRegistry`, `LogicalKey` / `LogicalBlackboard`, and a single host-owned `HostAttachmentLifecycle` (`MARIONETTE_BACKEND_20261206.md`).
+- **Host, MCP & Studio:** `maelstrom-runner` (`RustJobDeckHost` named-pipe server, shared per-user `UserInputLease`, dual `scheduler.lock` + `operations/scheduler.lock` durable scheduler, native `rmcp` MCP server with 85 privilege-gated tools) and `maelstrom-rust-preview` (`crates/maelstrom-ide` dockable `egui` Studio with Pack Workshop, Draft Pack Evaluator, Diego Observer, BuildSpec visualizer, Operations, Round Table, and Episode Timeline). All top-level `.cmd` launchers (`Launch Maelstrom MCP.cmd`, `Launch Game Pack Workshop.cmd`, `Launch Diego Observer.cmd`) invoke the Rust binaries directly.
+- **Per-user Rust installer:** `rust_installer.rs` stages, SHA-256-verifies, and uninstalls per-user bundles while preserving `data/` and rejecting traversal/symlinks; Windows shortcuts/Start-menu registration and clean-machine live qualification remain open.
+- **Live qualification status:** Disposable-window fault tests (`P-38`), headless Dodge movement, and narrow `Observe` legs have recorded receipts (`coordination/LIVE_QUALIFICATION_RECORD.md`), while complete autonomous gameplay routines in Rust remain unestablished and held behind `coordination/PIPELINE.md`.
 
-Planned: unified target/action ownership across all paths, Workshop capture/labeling,
-portable pack validation/import/export, qualified
-generic overlay flow, multi-game progression and optional learned specialists.
+Planned: live vertical-slice qualification (`P-1` W101 `Observe`, `P-34`–`P-36` Bedrock bounded steps), porting any remaining high-value C#-era JobDeck card workflows into pack-driven Rust/WASM routines, draining remaining offline Python fixture helpers in `tools/`, and optional advisory-only local models (`Phase O5`).
 
 Success means a second game can be added principally through a pack, with shared
 capture, input, overlay, recording and verification retained. A saved pack, a
