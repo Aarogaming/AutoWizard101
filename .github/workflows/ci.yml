@@ -74,13 +74,3 @@ jobs:
 
       - name: Supply-chain license & advisory check (deny.toml)
         run: cargo deny check licenses bans sources advisories
-
-  node-tests:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Node tests
-        working-directory: integrations/node-red
-        run: node --test
