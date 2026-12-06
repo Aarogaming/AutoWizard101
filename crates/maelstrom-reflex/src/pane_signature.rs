@@ -82,6 +82,58 @@ impl PaneSignature {
     }
 }
 
+/// Contract of `reflex.vision.pane-signature`: which 3x3 panes of two equal-size frames look alike.
+pub struct ComparePanes;
+
+/// Two caller-owned BGRA8 frames of one size.
+pub struct PanePair<'a> {
+    pub first: &'a [u8],
+    pub second: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+    pub tolerance: u8,
+}
+
+/// Answers [`ComparePanes`].
+pub struct PaneComparer;
+
+impl maelstrom_core::data_service::Capability for ComparePanes {
+    const ID: &'static str = "reflex.vision.pane-signature";
+    type Request<'a> = PanePair<'a>;
+    type Response = Vec<GridPane3x3>;
+}
+
+impl maelstrom_core::data_service::CapabilityProvider<ComparePanes> for PaneComparer {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, pair: PanePair<'_>) -> Vec<GridPane3x3> {
+        let signature = |buffer: &[u8], pane: GridPane3x3| {
+            let (x, y, width, height) = pane
+                .normalized_bounds()
+                .to_pixel_rect(pair.width, pair.height);
+            PaneSignature::from_slice(&PaneSlice {
+                pane,
+                x,
+                y,
+                width,
+                height,
+                parent_width: pair.width,
+                format: crate::pane_subscription::PixelFormat::Bgra8,
+                parent_buffer: buffer,
+            })
+        };
+        // A pane that cannot be read in either frame is never reported alike.
+        GridPane3x3::ALL
+            .into_iter()
+            .filter(
+                |pane| match (signature(pair.first, *pane), signature(pair.second, *pane)) {
+                    (Some(a), Some(b)) => a.matches(&b, pair.tolerance),
+                    _ => false,
+                },
+            )
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

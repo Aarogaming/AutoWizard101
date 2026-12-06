@@ -186,6 +186,42 @@ impl TickRubricFrame {
     }
 }
 
+/// Contract of `core.vision.tick-digest`: digest one saved BGRA frame, with no meter readings.
+pub struct DigestFrame;
+
+/// A caller-owned BGRA8 frame.
+pub struct FrameRequest<'a> {
+    pub bgra: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+}
+
+/// Answers [`DigestFrame`].
+pub struct FrameDigester;
+
+impl crate::data_service::Capability for DigestFrame {
+    const ID: &'static str = "core.vision.tick-digest";
+    type Request<'a> = FrameRequest<'a>;
+    type Response = TickRubricFrame;
+}
+
+impl crate::data_service::CapabilityProvider<DigestFrame> for FrameDigester {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, frame: FrameRequest<'_>) -> TickRubricFrame {
+        let meters = [None; RUBRIC_METER_SLOTS];
+        TickRubricFrame::from_bgra(
+            0,
+            0.0,
+            0,
+            frame.bgra,
+            frame.width,
+            frame.height,
+            meters,
+            None,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

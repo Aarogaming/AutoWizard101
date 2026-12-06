@@ -66,6 +66,11 @@ the caller already holds; it does not construct or choose one.
 | `w101.gardening.session` | engine | not stepped |
 | `w101.housing.planting` | engine | not stepped |
 | `w101.housing.castle-magic` | engine | session stopped |
+| `core.cards.instance-track` | `maelstrom-runner --track-hand` | command fails |
+| `core.memory.causal-solve` | `maelstrom-runner --solve-causal` | command fails |
+| `core.vision.tick-digest` | `maelstrom-runner --frame-digest` | command fails |
+| `reflex.vision.pane-signature` | `--frame-digest --against` | command fails |
+| `w101.adapter.admission-policy` | `maelstrom-runner --check-adapter` | command fails |
 
 Callers start with the W101 stack. `PlatformRuntimeRunner` replaces that with the data service's
 master registry, again whenever it changes, and the engine passes it to its subsystems.

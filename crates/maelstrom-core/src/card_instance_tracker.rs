@@ -577,6 +577,22 @@ pub fn classify_episode_terminal(
     EpisodeTerminalVerdict::Unknown
 }
 
+/// Contract of `core.cards.instance-track`: resolve one hand frame against the frames before it.
+pub struct TrackHand;
+
+impl crate::data_service::Capability for TrackHand {
+    const ID: &'static str = "core.cards.instance-track";
+    type Request<'a> = &'a HandFrameSample;
+    type Response = CardInstanceFrameVerdict;
+}
+
+impl crate::data_service::CapabilityProviderMut<TrackHand> for MultiFrameCardInstanceTracker {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, sample: &HandFrameSample) -> CardInstanceFrameVerdict {
+        self.observe(sample)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

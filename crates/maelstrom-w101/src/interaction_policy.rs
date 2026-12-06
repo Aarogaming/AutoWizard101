@@ -151,6 +151,22 @@ impl W101InteractionPolicy {
     }
 }
 
+/// Contract of `w101.adapter.admission-policy`: why a tool may not run, or `None` when it may.
+pub struct AdmitAdapter;
+
+impl maelstrom_core::data_service::Capability for AdmitAdapter {
+    const ID: &'static str = "w101.adapter.admission-policy";
+    type Request<'a> = &'a str;
+    type Response = Option<&'static str>;
+}
+
+impl maelstrom_core::data_service::CapabilityProvider<AdmitAdapter> for W101InteractionPolicy {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, tool: &str) -> Option<&'static str> {
+        self.execution_block_reason(tool)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

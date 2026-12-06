@@ -42,6 +42,7 @@ pub mod mcp_host;
 pub mod module_registries;
 pub mod mpck_tools;
 pub mod offline_game_pack;
+pub mod offline_inspect;
 pub mod onboard_attach;
 pub mod operation_scheduler;
 pub mod overlay_renderer;

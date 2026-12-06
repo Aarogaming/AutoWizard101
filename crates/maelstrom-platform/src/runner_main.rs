@@ -70,6 +70,12 @@ OPTIONS:
     --focus-lock <BOOL>        Enable or disable active window focus snap-and-hold (default: true).
     --inverted-safety <BOOL>   Opt in to a backwards key pulse before halting on focus loss (default: false).
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
+    --track-hand <SAMPLES>     Offline: resolve hovered and selected cards across saved hand samples (JSON).
+    --solve-causal <EDGES> --from <S> --to <G>
+                               Offline: chain verified causal edges (JSON) from one state to a goal.
+    --frame-digest <BGRA> --width <W> --height <H> [--against <BGRA>] [--tolerance <N>]
+                               Offline: digest a saved raw frame, or compare two.
+    --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
@@ -237,6 +243,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !scan.ok || !hash_ok {
             return Err("client preflight failed; no live step is authorized".into());
         }
+        return Ok(());
+    }
+
+    let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
+    if let Some(report) =
+        maelstrom_platform::offline_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
     }
 

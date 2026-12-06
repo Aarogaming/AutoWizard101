@@ -1,11 +1,8 @@
 # Modules nothing appears to use. This list may only shrink.
 maelstrom_core::binary_bus
-maelstrom_core::card_instance_tracker
-maelstrom_core::causal_dag
 maelstrom_core::gameplay_pause_clock
 maelstrom_core::ipc_bus
 maelstrom_core::pack_store
-maelstrom_core::rubric_frame
 maelstrom_core::trace_context
 maelstrom_fallback::bazaar_bot
 maelstrom_fallback::pet_dance
@@ -24,8 +21,6 @@ maelstrom_reflex::audio_capture
 maelstrom_reflex::audio_reflex
 maelstrom_reflex::kinetic_bus
 maelstrom_reflex::optical_flow
-maelstrom_reflex::pane_signature
 maelstrom_reflex::reflex_coordinator
 maelstrom_reflex::simd_hdc
 maelstrom_w101::encounter_reactions
-maelstrom_w101::interaction_policy

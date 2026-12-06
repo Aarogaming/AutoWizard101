@@ -83,3 +83,19 @@ and without this change. No live run.
 Declaration-only edits reached files in active claims, including `deck_pipe_server.rs`
 (`MC-OBSERVED-RESUME-01`), `platform_runner.rs` (`SOFTPATH-HOST-DISPATCH-01`) and `data_server.rs`
 (`TYPED-INVENTORY-OBS-01`, which also gained the two new stacks). Rebase isolated copies.
+
+## Offline inspection callers
+
+Owner request, 2026-12-05. `maelstrom-platform::offline_inspect` calls five modules nothing used,
+through the registry: `--track-hand`, `--solve-causal`, `--frame-digest [--against]` and
+`--check-adapter` on `maelstrom-runner`. They read saved files only. They give an operator these
+answers; no live pipeline consumes them. 25 modules stay in `unused_modules.txt`. Of those, some
+need a caller in a file with uncommitted changes, some are transports or live-actuation parts with
+no consumer, and bridge welding and corridor queries wait for an owner rundown.
+
+Clean detached worktree at `4171b6fd` plus this change: `cargo test --workspace --locked` 1465
+passed, 2 ignored; `maelstrom-platform` lib with `w101-builtin` 258 passed, 1 ignored;
+`cargo xtask check` passed; `--check-adapter` and `--solve-causal` smoke-run. No live run.
+
+For Codex: `runner_main.rs` and platform `lib.rs` are in the active
+`CORE-MC-ADAPTER-SEPARATION-01` claim; each gained a small addition. Rebase isolated copies.

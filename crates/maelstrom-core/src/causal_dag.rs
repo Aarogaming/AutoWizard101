@@ -123,6 +123,28 @@ impl CausalDag {
     }
 }
 
+/// Contract of `core.memory.causal-solve`: chain verified edges from one state to a goal.
+pub struct SolveCausal;
+
+/// The states a causal chain must join.
+pub struct SolveRequest<'a> {
+    pub current_state: &'a str,
+    pub goal_state: &'a str,
+}
+
+impl crate::data_service::Capability for SolveCausal {
+    const ID: &'static str = "core.memory.causal-solve";
+    type Request<'a> = SolveRequest<'a>;
+    type Response = DagSolveResult;
+}
+
+impl crate::data_service::CapabilityProvider<SolveCausal> for CausalDag {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, request: SolveRequest<'_>) -> DagSolveResult {
+        self.solve_backward(request.current_state, request.goal_state)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
