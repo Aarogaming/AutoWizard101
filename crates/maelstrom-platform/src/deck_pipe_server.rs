@@ -820,11 +820,45 @@ struct PipeSubscriberEntry {
     peeked: Option<maelstrom_core::data_service::CategorizedDataSnapshot>,
 }
 
+/// Holds either the data-directory lease (offline/isolated tests) or the shared per-user
+/// + data-directory [`crate::user_input_lease::UserInputLease`] (live resident hosts).
+enum HostInputLease {
+    DataOnly(crate::input_lease::OsGameInputLease),
+    SharedUser(crate::user_input_lease::UserInputLease),
+}
+
+impl HostInputLease {
+    fn owner(&self) -> &str {
+        match self {
+            Self::DataOnly(l) => l.owner(),
+            Self::SharedUser(l) => l.owner(),
+        }
+    }
+
+    fn shares_user_lease(&self) -> bool {
+        match self {
+            Self::DataOnly(_) => false,
+            Self::SharedUser(l) => l.shares_user_lease(),
+        }
+    }
+
+    fn release(self) -> Result<(), String> {
+        match self {
+            Self::DataOnly(l) => l.release(),
+            Self::SharedUser(l) => l.release(),
+        }
+    }
+}
+
 /// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`,
-/// `OsGameInputLease`, `LlHookSharedState`, `WgcWindowCapturer`, and `MaelstromMcpServer`
+/// `UserInputLease`/`OsGameInputLease`, persistent `FailSafeInputActuator`, `DispatchSupervisor`,
+/// `LlHookSharedState`, `WgcWindowCapturer`, and `MaelstromMcpServer`
 /// (Observe-by-default; explicit pause/stop latches never auto-clear).
 pub struct RustJobDeckHost {
     data_root: std::path::PathBuf,
+    /// Optional constructor-injected LocalAppData directory so live resident hosts share the
+    /// per-user `<LocalAppData>\Maelstrom\session-locks\game-input.lock` with standalone live runs.
+    user_lease_root: Option<std::path::PathBuf>,
     scheduler: crate::operation_scheduler::DurableOperationScheduler,
     mcp: crate::mcp_host::MaelstromMcpServer,
     deck: Vec<String>,
@@ -836,7 +870,16 @@ pub struct RustJobDeckHost {
     #[cfg(windows)]
     audio_pump: Option<crate::wasapi_loopback::WasapiLoopbackPump>,
     ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
-    lease: Option<crate::input_lease::OsGameInputLease>,
+    lease: Option<HostInputLease>,
+    /// Persistent fail-safe live actuator (`SendInputScanCodeBackend` tagged with
+    /// `MAELSTROM_LL_EXEMPT_TAG` on Windows) so held-key tracking, relative mouse look, and
+    /// emergency cleanup persist across commands instead of throwing away state per call.
+    live_actuator: crate::safe_input_actuator::FailSafeInputActuator,
+    /// Deterministic dispatch gate mirrored alongside host pause/stop/takeover latches.
+    dispatch_supervisor: maelstrom_core::dispatch_supervisor::DispatchSupervisor,
+    /// Stable FNV-1a hash of the last executed host action kind (used for HDC/SOM encoding so
+    /// repeated static screens converge instead of hashing a monotonically increasing tick counter).
+    last_action_hash: u64,
     #[cfg(windows)]
     wgc_capturer: Option<crate::wgc_capture::WgcWindowCapturer>,
     active_onboard: Option<maelstrom_core::onboard_packet::OnboardSessionReport>,
@@ -965,8 +1008,25 @@ impl RustJobDeckHost {
             autoscale_plan.frame_pool_slots,
             64 * 1024,
         );
+        #[cfg(windows)]
+        let live_actuator = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            std::sync::Arc::new(crate::safe_input_actuator::SendInputScanCodeBackend::new(
+                crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG,
+            )),
+            crate::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        #[cfg(not(windows))]
+        let live_actuator = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default()),
+            crate::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        let mut dispatch_supervisor = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
+            maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
+        );
+        dispatch_supervisor.start(now_ms as f64);
         Ok(Self {
             data_root: data_root.to_path_buf(),
+            user_lease_root: None,
             scheduler,
             mcp,
             deck: Vec::new(),
@@ -979,8 +1039,13 @@ impl RustJobDeckHost {
             )),
             #[cfg(windows)]
             audio_pump: None,
-            ll_hook_state: crate::ll_input_hooks::LlHookSharedState::new(0),
+            ll_hook_state: crate::ll_input_hooks::LlHookSharedState::new(
+                crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG,
+            ),
             lease: None,
+            live_actuator,
+            dispatch_supervisor,
+            last_action_hash: 0,
             #[cfg(windows)]
             wgc_capturer: None,
             active_onboard: None,
@@ -1052,6 +1117,59 @@ impl RustJobDeckHost {
     {
         self.host_wall_ms = Some(Box::new(clock));
         self
+    }
+
+    /// Injects the user's `LocalAppData` directory so `"lease-acquire"` acquires the shared
+    /// per-user [`crate::user_input_lease::UserInputLease`] alongside `data_root` (preventing
+    /// two hosts with different data directories from driving the client concurrently).
+    pub fn with_local_app_data(mut self, local_app_data: std::path::PathBuf) -> Self {
+        self.user_lease_root = Some(local_app_data);
+        self
+    }
+
+    /// Returns `true` if `input-recovery-required.txt` exists in `data_root` or in the
+    /// configured shared per-user lease directory.
+    fn recovery_notice_exists(&self) -> bool {
+        if self.data_root.join("input-recovery-required.txt").exists() {
+            return true;
+        }
+        self.user_lease_root.as_deref().is_some_and(|root| {
+            crate::user_input_lease::user_lease_dir(root)
+                .join("input-recovery-required.txt")
+                .exists()
+        })
+    }
+
+    /// Releases any keys/buttons tracked as held by this host's persistent live actuator.
+    pub fn emergency_release_live_inputs(&self) {
+        let _ = self
+            .live_actuator
+            .release_all_held(self.connected_hwnd.unwrap_or(0));
+    }
+
+    /// Verifies both internal held-input cleanup on this host's persistent live actuator and live
+    /// OS key states for `vks`.
+    pub fn verify_os_cleanup(&self, vks: &[u32]) -> Result<(), crate::PlatformError> {
+        self.live_actuator.verify_os_cleanup(vks)
+    }
+
+    /// Resolves workspace `hud-calib.json` ROIs for `(width, height)` when the selected workspace
+    /// provides one on disk; returns an empty map when absent or unreadable.
+    fn resolve_selected_workspace_hud_rois(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> {
+        let (Some(slug), Some(games_dir)) =
+            (self.selected_workspace.as_deref(), self.mcp.games_dir())
+        else {
+            return std::collections::BTreeMap::new();
+        };
+        let Ok(calib) = std::fs::read_to_string(games_dir.join(slug).join("hud-calib.json")) else {
+            return std::collections::BTreeMap::new();
+        };
+        crate::adapter_sensors::parse_hud_calib_rois(&calib, width, height, None)
+            .unwrap_or_default()
     }
 
     fn read_host_clock_us(&self) -> Option<u64> {
@@ -1157,6 +1275,12 @@ impl RustJobDeckHost {
         summary: &str,
     ) {
         use std::sync::atomic::Ordering;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in action_kind.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.last_action_hash = h;
         let hard_stop = self.ll_hook_state.hard_stop.load(Ordering::Acquire);
         let takeover = self.ll_hook_state.human_takeover.load(Ordering::Acquire);
         let mut next = self.data_server.categorized.actions().clone();
@@ -1826,6 +1950,7 @@ impl RustJobDeckHost {
     /// Pause and stop latches are left as they are. Fails, so the caller keeps the old selection,
     /// when input cleanup cannot be confirmed; the session stays ended either way.
     fn end_session_for_workspace_switch(&mut self) -> Result<(), String> {
+        self.emergency_release_live_inputs();
         let held = self.lease.take();
         let had_lease = held.is_some();
         let released = held.map_or(Ok(()), |lease| lease.release());
@@ -1853,7 +1978,7 @@ impl RustJobDeckHost {
             self.publish_host_governance("WorkspaceSwitch");
         }
         released.map_err(|e| format!("workspace switch refused: lease release failed: {e}"))?;
-        if self.data_root.join("input-recovery-required.txt").exists() {
+        if self.recovery_notice_exists() {
             return Err("workspace switch refused: input recovery required".to_string());
         }
         Ok(())
@@ -1875,6 +2000,7 @@ impl RustJobDeckHost {
                 .as_ref()
                 .is_some_and(|obs| obs.identity.target_hwnd != hwnd);
         if self.connected_hwnd.is_some() || hwnd.is_none() {
+            self.emergency_release_live_inputs();
             self.lease = None;
         }
         if self.connected_hwnd.is_some() || hwnd.is_none() || obs_target_mismatch {
@@ -2270,6 +2396,12 @@ impl RustJobDeckHost {
                 let lease_owner = self.lease.as_ref().map(|l| l.owner());
                 let reconciled_interrupted_count = self.scheduler.reconciled_interrupted().len();
                 let damaged_journal_count = self.scheduler.damaged_journals().len();
+                let dispatch_snapshot = self.dispatch_supervisor.snapshot(
+                    now_ms as f64,
+                    self.lease.is_some() && !self.ll_latched(),
+                    self.recovery_notice_exists(),
+                );
+                let shared_user_lease = self.user_lease_root.is_some();
                 serde_json::json!({
                     "schemaVersion": WIRE_SCHEMA_VERSION,
                     "ok": true,
@@ -2279,8 +2411,10 @@ impl RustJobDeckHost {
                     "selected_workspace": self.selected_workspace,
                     "audio_loopback_pid": self.audio_loopback_pid,
                     "lease_owner": lease_owner,
+                    "shared_user_lease": shared_user_lease,
                     "paused": self.paused,
                     "stopped": self.stopped,
+                    "dispatch_supervisor": dispatch_snapshot,
                     "deck_len": self.deck.len(),
                     "steps_executed": self.step_counter,
                     "reconciled_interrupted_count": reconciled_interrupted_count,
@@ -2291,6 +2425,7 @@ impl RustJobDeckHost {
                         "selectedWorkspace": self.selected_workspace,
                         "audioLoopbackPid": self.audio_loopback_pid,
                         "leaseOwner": lease_owner,
+                        "sharedUserLease": shared_user_lease,
                         "paused": self.paused,
                         "stopped": self.stopped,
                         "deckLen": self.deck.len(),
@@ -2358,6 +2493,8 @@ impl RustJobDeckHost {
             }
             "pause" => {
                 self.paused = true;
+                self.emergency_release_live_inputs();
+                self.dispatch_supervisor.explicit_pause(now_ms as f64);
                 self.publish_host_governance("OperatorPause");
                 serde_json::json!({ "ok": true, "paused": true }).to_string()
             }
@@ -2367,12 +2504,19 @@ impl RustJobDeckHost {
                         .to_string();
                 }
                 self.paused = false;
+                let _ = self.dispatch_supervisor.resume(
+                    now_ms as f64,
+                    !self.ll_latched(),
+                    self.recovery_notice_exists(),
+                );
                 self.publish_host_governance("OperatorResume");
                 serde_json::json!({ "ok": true, "paused": false }).to_string()
             }
             "stop" => {
                 self.stopped = true;
                 self.paused = true;
+                self.emergency_release_live_inputs();
+                self.dispatch_supervisor.stop(now_ms as f64);
                 self.lease = None;
                 self.ll_hook_state
                     .hard_stop
@@ -2951,11 +3095,12 @@ impl RustJobDeckHost {
                 serde_json::json!({ "ok": false, "error": "no-frame-or-wgc-capturer" }).to_string()
             }
             "lease-status" => {
-                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
+                let recovery_exists = self.recovery_notice_exists();
                 serde_json::json!({
                     "ok": true,
                     "held": self.lease.is_some(),
                     "owner": self.lease.as_ref().map(|l| l.owner()),
+                    "shared_user_lease": self.lease.as_ref().map(|l| l.shares_user_lease()).unwrap_or(self.user_lease_root.is_some()),
                     "recovery_required": recovery_exists,
                 })
                 .to_string()
@@ -2970,6 +3115,7 @@ impl RustJobDeckHost {
                         "ok": true,
                         "already_held": true,
                         "owner": self.lease.as_ref().map(|l| l.owner()),
+                        "shared_user_lease": self.lease.as_ref().is_some_and(|l| l.shares_user_lease()),
                     })
                     .to_string();
                 }
@@ -2977,9 +3123,20 @@ impl RustJobDeckHost {
                     .get("owner")
                     .and_then(|v| v.as_str())
                     .unwrap_or("rust-job-deck-host");
-                match crate::input_lease::OsGameInputLease::acquire(owner, &self.data_root) {
+                let acquired = match self.user_lease_root.as_deref() {
+                    Some(local_app_data) => crate::user_input_lease::UserInputLease::acquire(
+                        owner,
+                        local_app_data,
+                        &self.data_root,
+                    )
+                    .map(HostInputLease::SharedUser),
+                    None => crate::input_lease::OsGameInputLease::acquire(owner, &self.data_root)
+                        .map(HostInputLease::DataOnly),
+                };
+                match acquired {
                     Ok(lease) => {
                         let owner_str = lease.owner().to_string();
+                        let shared = lease.shares_user_lease();
                         self.lease = Some(lease);
                         self.publish_host_governance("LeaseAcquired");
                         self.publish_host_action_receipt(
@@ -2989,12 +3146,18 @@ impl RustJobDeckHost {
                             false,
                             &owner_str,
                         );
-                        serde_json::json!({ "ok": true, "owner": owner_str }).to_string()
+                        serde_json::json!({
+                            "ok": true,
+                            "owner": owner_str,
+                            "shared_user_lease": shared,
+                        })
+                        .to_string()
                     }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
             "lease-release" => {
+                self.emergency_release_live_inputs();
                 self.lease = None;
                 self.publish_host_governance("LeaseReleased");
                 self.publish_host_action_receipt(
@@ -3436,10 +3599,7 @@ impl RustJobDeckHost {
                     if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
                         return serde_json::json!({ "ok": false, "error": err }).to_string();
                     }
-                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
-                        crate::safe_input_actuator::SafeActuatorConfig::default(),
-                    );
-                    match act.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
+                    match self.live_actuator.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
                         Ok(()) => serde_json::json!({ "ok": true, "dry_run": false, "action_id": action_id }).to_string(),
                         Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
                     }
@@ -3513,10 +3673,8 @@ impl RustJobDeckHost {
                     if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
                         return serde_json::json!({ "ok": false, "error": err }).to_string();
                     }
-                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
-                        crate::safe_input_actuator::SafeActuatorConfig::default(),
-                    );
-                    act.dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
+                    self.live_actuator
+                        .dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
                 };
                 match res {
                     Ok((cdx, cdy)) => {
@@ -3571,12 +3729,14 @@ impl RustJobDeckHost {
                 self.handle_command(&forwarded.to_string(), now_ms)
             }
             "cleanup-verify" => {
-                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
+                let recovery_exists = self.recovery_notice_exists();
                 let lease_held = self.lease.is_some();
+                let actuator_clean = self.live_actuator.verify_cleanup().is_ok();
                 serde_json::json!({
-                    "ok": !recovery_exists && !lease_held,
+                    "ok": !recovery_exists && !lease_held && actuator_clean,
                     "lease_held": lease_held,
                     "recovery_required": recovery_exists,
+                    "actuator_clean": actuator_clean,
                 })
                 .to_string()
             }
@@ -4504,16 +4664,13 @@ impl RustJobDeckHost {
                         now_ms,
                     )
                 } else {
-                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
-                        crate::safe_input_actuator::SafeActuatorConfig::default(),
-                    );
                     crate::leaf_executor::execute_verified_leaf_sequence(
                         &manifest,
                         &steps,
                         hwnd,
                         &lease_tok,
                         &self.ll_hook_state,
-                        &act,
+                        &self.live_actuator,
                         &empty_facts,
                         &empty_facts,
                         false,
@@ -4758,11 +4915,14 @@ impl RustJobDeckHost {
                 {
                     self.wgc_capturer = None;
                 }
+                self.emergency_release_live_inputs();
                 if let Some(lease) = self.lease.take() {
                     let _ = lease.release();
                 }
-                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
-                let cleanup_ok = !recovery_exists && self.lease.is_none();
+                let recovery_exists = self.recovery_notice_exists();
+                let cleanup_ok = !recovery_exists
+                    && self.lease.is_none()
+                    && self.live_actuator.verify_cleanup().is_ok();
                 let cancelled = parsed
                     .get("cancel")
                     .and_then(|v| v.as_bool())
@@ -5569,6 +5729,8 @@ impl RustJobDeckHost {
                 let receipt = execute_boss_key_teardown(&mut self.content_gate_mode);
                 self.stopped = true;
                 self.paused = true;
+                self.emergency_release_live_inputs();
+                self.dispatch_supervisor.stop(now_ms as f64);
                 self.lease = None;
                 self.active_onboard = None;
                 *self.multi_radix_frame = MultiRadixStateFrame::new();
@@ -7014,21 +7176,24 @@ impl RustJobDeckHost {
         let hazard_seeds = compute_jump_flood_sdf_64x64(&self.ca_grid.affordance_plane, &mut sdf);
 
         let win_sig = self.connected_hwnd.unwrap_or(0);
+        let aer_events = aer_stats
+            .map(|s| s.pos_events.saturating_add(s.neg_events))
+            .unwrap_or(0);
         let hv = Box::new(encode_multimodal_frame(
             win_sig,
             &self.ca_grid.affordance_plane,
             audio_ring_len as u64,
-            self.step_counter,
+            self.last_action_hash,
         ));
         let som_verdict = self.ternary_som.classify_screen(&hv, 600);
-        let cms_freq = self.cms_sketch.observe(win_sig ^ self.step_counter);
+        let scene_sig = win_sig
+            ^ self.last_action_hash
+            ^ (u64::from(aer_events > 0) << 63)
+            ^ u64::from(hazard_seeds);
+        let cms_freq = self.cms_sketch.observe(scene_sig);
 
         let _ = self.target_tracker.update(&[], 1.0 / 60.0);
         let primary_target = self.target_tracker.primary_target(None);
-
-        let aer_events = aer_stats
-            .map(|s| s.pos_events.saturating_add(s.neg_events))
-            .unwrap_or(0);
         {
             let mut truth = self.multi_radix_frame.truth_writer();
             truth.begin_tick(self.step_counter);
@@ -7115,11 +7280,15 @@ impl RustJobDeckHost {
     ) -> String {
         use std::sync::atomic::Ordering;
 
-        if self.stopped
-            || self.paused
-            || self.ll_hook_state.hard_stop.load(Ordering::Acquire)
-            || self.ll_hook_state.human_takeover.load(Ordering::Acquire)
-        {
+        let hard_stop_latched = self.ll_hook_state.hard_stop.load(Ordering::Acquire);
+        let takeover_latched = self.ll_hook_state.human_takeover.load(Ordering::Acquire);
+        if self.stopped || self.paused || hard_stop_latched || takeover_latched {
+            if hard_stop_latched {
+                self.dispatch_supervisor.stop(now_ms as f64);
+            } else if takeover_latched {
+                self.dispatch_supervisor.explicit_pause(now_ms as f64);
+            }
+            self.emergency_release_live_inputs();
             let lease_released = self.lease.take().is_some();
             return serde_json::json!({
                 "ok": false,
@@ -7172,8 +7341,14 @@ impl RustJobDeckHost {
         let tick_sensor_report = if let Some(slug) = self.selected_workspace.as_deref() {
             if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
                 pooled_frame_ref.map(|(bgra, w, h)| {
-                    self.foveated_sensors
-                        .evaluate_tick(&manifest, rois, bgra, w, h, now_ms)
+                    if rois.is_empty() {
+                        let auto_rois = self.resolve_selected_workspace_hud_rois(w, h);
+                        self.foveated_sensors
+                            .evaluate_tick(&manifest, &auto_rois, bgra, w, h, now_ms)
+                    } else {
+                        self.foveated_sensors
+                            .evaluate_tick(&manifest, rois, bgra, w, h, now_ms)
+                    }
                 })
             } else {
                 None
@@ -13491,5 +13666,144 @@ mod tests {
         assert_eq!(b_aliases.len(), 1, "{snap_b}");
         assert_eq!(b_aliases[0]["id"], "zone.name");
         assert_eq!(b_aliases[0]["value"], "Krokotopia/KT_Hub");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shared_user_lease_blocks_cross_data_dir_hosts_and_detects_user_recovery_notice() {
+        let local_app_data = tempfile::tempdir().expect("local_app_data");
+        let dir_a = tempfile::tempdir().expect("dir_a");
+        let dir_b = tempfile::tempdir().expect("dir_b");
+
+        let mut host_a = RustJobDeckHost::open(dir_a.path(), None, None, 10)
+            .expect("host_a")
+            .with_local_app_data(local_app_data.path().to_path_buf());
+        let mut host_b = RustJobDeckHost::open(dir_b.path(), None, None, 10)
+            .expect("host_b")
+            .with_local_app_data(local_app_data.path().to_path_buf());
+
+        let acq_a: serde_json::Value = serde_json::from_str(
+            &host_a.handle_command(r#"{"command":"lease-acquire","owner":"host-a"}"#, 11),
+        )
+        .expect("acq_a");
+        assert_eq!(acq_a["ok"], true, "{acq_a}");
+        assert_eq!(acq_a["shared_user_lease"], true, "{acq_a}");
+
+        // Second host with a completely different data_root must be blocked by the shared per-user lock.
+        let acq_b: serde_json::Value = serde_json::from_str(
+            &host_b.handle_command(r#"{"command":"lease-acquire","owner":"host-b"}"#, 12),
+        )
+        .expect("acq_b");
+        assert_eq!(acq_b["ok"], false, "{acq_b}");
+
+        let rel_a: serde_json::Value =
+            serde_json::from_str(&host_a.handle_command(r#"{"command":"lease-release"}"#, 13))
+                .expect("rel_a");
+        assert_eq!(rel_a["ok"], true, "{rel_a}");
+
+        // Recovery notice inside the shared per-user lease folder must trip lease-status & cleanup-verify.
+        let shared_dir = crate::user_input_lease::user_lease_dir(local_app_data.path());
+        std::fs::write(shared_dir.join("input-recovery-required.txt"), b"held")
+            .expect("write recovery notice");
+        let status_b: serde_json::Value =
+            serde_json::from_str(&host_b.handle_command(r#"{"command":"lease-status"}"#, 14))
+                .expect("status_b");
+        assert_eq!(status_b["recovery_required"], true, "{status_b}");
+        let cleanup_b: serde_json::Value =
+            serde_json::from_str(&host_b.handle_command(r#"{"command":"cleanup-verify"}"#, 15))
+                .expect("cleanup_b");
+        assert_eq!(cleanup_b["ok"], false, "{cleanup_b}");
+        assert_eq!(cleanup_b["recovery_required"], true, "{cleanup_b}");
+    }
+
+    #[test]
+    fn host_exempt_tag_supervisor_sync_and_auto_hud_calib_rois_work_in_bounded_ticks() {
+        let data = tempfile::tempdir().expect("data");
+        let games = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(data.path(), Some(games), None, 100).expect("open host");
+
+        // 1. LL hook carries MAELSTROM_LL_EXEMPT_TAG: self-tagged events are exempt, untagged latch.
+        let ll_status: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"ll-hook-status"}"#, 101))
+                .expect("ll-hook-status");
+        assert_eq!(
+            ll_status["exempt_tag"].as_u64(),
+            Some(crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG as u64)
+        );
+        host.ll_hook_state()
+            .record_mouse(crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG);
+        assert!(!host
+            .ll_hook_state()
+            .human_takeover
+            .load(std::sync::atomic::Ordering::Acquire));
+
+        // 2. DispatchSupervisor mirrors pause/resume and is reported in status.
+        let st_run: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"status"}"#, 102))
+                .expect("status run");
+        assert_eq!(
+            st_run["dispatch_supervisor"]["state"], "Running",
+            "{st_run}"
+        );
+
+        let _ = host.handle_command(r#"{"command":"pause"}"#, 103);
+        let st_paused: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"status"}"#, 104))
+                .expect("status paused");
+        assert_eq!(
+            st_paused["dispatch_supervisor"]["state"], "ExplicitlyPaused",
+            "{st_paused}"
+        );
+        let _ = host.handle_command(r#"{"command":"resume"}"#, 105);
+        let st_resumed: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"status"}"#, 106))
+                .expect("status resumed");
+        assert_eq!(
+            st_resumed["dispatch_supervisor"]["state"], "Running",
+            "{st_resumed}"
+        );
+
+        // 3. Selecting w101 and running bounded ticks with EMPTY rois auto-resolves hud-calib.json
+        //    and produces increasing CMS frequency on repeated identical frames (not unique per tick).
+        let sel = host.handle_command(r#"{"command":"adapter-select","slug":"w101"}"#, 107);
+        assert!(sel.contains(r#""ok":true"#), "{sel}");
+
+        let empty_rois = std::collections::BTreeMap::new();
+        let frame = vec![0x40u8; 1280 * 720 * 4];
+        let t1: serde_json::Value = serde_json::from_str(&host.run_bounded_tick(
+            &empty_rois,
+            Some((&frame, 1280, 720)),
+            108,
+        ))
+        .expect("tick 1");
+        let t2: serde_json::Value = serde_json::from_str(&host.run_bounded_tick(
+            &empty_rois,
+            Some((&frame, 1280, 720)),
+            109,
+        ))
+        .expect("tick 2");
+        assert_eq!(t1["ok"], true, "{t1}");
+        assert_eq!(t2["ok"], true, "{t2}");
+        // Auto-resolved hud-calib.json means vital.health_ratio produces a real ratio, not missing-roi!
+        assert_eq!(
+            t1["readings"]["vital.health_ratio"]["kind"], "ratio",
+            "expected auto-resolved hud-calib ROI for vital.health_ratio: {t1}"
+        );
+        let f1 = t1["closed_loop"]["cms_frequency_upper_bound"]
+            .as_u64()
+            .unwrap_or(0);
+        let f2 = t2["closed_loop"]["cms_frequency_upper_bound"]
+            .as_u64()
+            .unwrap_or(0);
+        assert!(
+            f2 > f1,
+            "repeated idle ticks should increase CMS scene count (f1={f1}, f2={f2})"
+        );
     }
 }

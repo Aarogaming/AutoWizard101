@@ -801,8 +801,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
         let started = std::time::Instant::now();
+        let local_app_data = maelstrom_platform::user_input_lease::known_local_app_data()?;
         let mut host =
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?
+                .with_local_app_data(local_app_data)
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
                 })
@@ -841,8 +843,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let broadcast_port = parse_optional_broadcast_port(&args)?;
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
         let started = std::time::Instant::now();
+        let local_app_data = maelstrom_platform::user_input_lease::known_local_app_data()?;
         let mut host =
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
+                .with_local_app_data(local_app_data)
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
                 })
@@ -881,11 +885,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::spawn(worker);
             },
         );
-        let cleanup_act =
-            maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
-                maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
-            );
-        let cleanup_res = cleanup_act.verify_os_cleanup(HOST_CLEANUP_VKS);
+        host.emergency_release_live_inputs();
+        let cleanup_res = host.verify_os_cleanup(HOST_CLEANUP_VKS);
         serve_res?;
         cleanup_res.map_err(|e| format!("cleanup verification failed: {e:?}"))?;
         return Ok(());
@@ -940,6 +941,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_monotonic_clock_us(move || {
                     started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
+        #[cfg(windows)]
+        {
+            let local_app_data = maelstrom_platform::user_input_lease::known_local_app_data()?;
+            host = host.with_local_app_data(local_app_data);
+        }
         if let Some(ws) = slug.as_deref() {
             let sel = host.handle_command(
                 &serde_json::json!({ "command": "adapter-select", "slug": ws }).to_string(),
@@ -1005,12 +1011,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             std::thread::sleep(std::time::Duration::from_millis(tick_ms));
         }
-        let cleanup_act =
-            maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
-                maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
-            );
-        cleanup_act
-            .verify_os_cleanup(HOST_CLEANUP_VKS)
+        host.emergency_release_live_inputs();
+        host.verify_os_cleanup(HOST_CLEANUP_VKS)
             .map_err(|e| format!("cleanup verification failed: {e:?}"))?;
         return Ok(());
     }
@@ -2034,7 +2036,7 @@ const LIVE_COUNTDOWN_POLL_MS: u64 = 100;
 
 /// Maelstrom self-exemption `dwExtraInfo` tag (`"MAEL"`) shared with low-level Win32 hooks.
 #[cfg(feature = "w101-builtin")]
-const RUNNER_LL_EXEMPT_TAG: usize = 0x4D41_454C;
+const RUNNER_LL_EXEMPT_TAG: usize = maelstrom_platform::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG;
 
 /// Result of the visible pre-start countdown before live actuation.
 #[cfg(feature = "w101-builtin")]

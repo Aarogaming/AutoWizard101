@@ -557,7 +557,8 @@ mod windows_impl {
                 0x25, 0x26, 0x27, 0x28, // Left, Up, Right, Down
                 0x20, 0x10, 0x11, 0x12, // Space, Shift, Ctrl, Alt
             ];
-            let backend = SendInputScanCodeBackend::new(0);
+            let backend =
+                SendInputScanCodeBackend::new(crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG);
             for &vk in MOVEMENT_AND_MOD_VKS {
                 if SendInputScanCodeBackend::is_vk_held_os(vk as i32) {
                     backend.post_key_up(0, vk)?;
@@ -627,18 +628,6 @@ mod windows_impl {
             Err(PlatformError::ActuationFailed("dummy".into()))
         }
         fn release_all_keys(&self) -> Result<(), PlatformError> {
-            use crate::safe_input_actuator::{RawInputBackend, SendInputScanCodeBackend};
-            const MOVEMENT_AND_MOD_VKS: &[u32] = &[
-                0x57, 0x41, 0x53, 0x44, // W, A, S, D
-                0x25, 0x26, 0x27, 0x28, // Left, Up, Right, Down
-                0x20, 0x10, 0x11, 0x12, // Space, Shift, Ctrl, Alt
-            ];
-            let backend = SendInputScanCodeBackend::new(0);
-            for &vk in MOVEMENT_AND_MOD_VKS {
-                if SendInputScanCodeBackend::is_vk_held_os(vk as i32) {
-                    backend.post_key_up(0, vk)?;
-                }
-            }
             Ok(())
         }
     }

@@ -5,7 +5,9 @@
 //! controller that locks only its own data directory can therefore drive the client at the same
 //! time as the C# app. This module takes the per-user lease as well and fails closed if it cannot.
 //!
-//! The resident deck host (`lease-acquire` in `deck_pipe_server`) does not use this yet.
+//! The resident deck host (`lease-acquire` in `deck_pipe_server`) acquires this lease whenever
+//! configured via [`crate::deck_pipe_server::RustJobDeckHost::with_local_app_data`] (wired by
+//! live `--serve-pipe`, `--serve-pipe-once`, and `--run-host` entrypoints).
 
 use maelstrom_core::data_service::ModuleRegistry;
 
@@ -82,6 +84,27 @@ impl UserInputLease {
             _user: user,
             _data: data,
         })
+    }
+
+    /// Returns the owner identifier recorded on this lease.
+    pub fn owner(&self) -> &str {
+        self._data.owner()
+    }
+
+    /// Returns `true` when a separate per-user lease file is held alongside the data-dir lock.
+    pub fn shares_user_lease(&self) -> bool {
+        self._user.is_some()
+    }
+
+    /// Explicitly releases the shared per-user lease first, then the data-directory lease.
+    pub fn release(self) -> Result<(), String> {
+        let user_res = match self._user {
+            Some(user) => user.release(),
+            None => Ok(()),
+        };
+        let data_res = self._data.release();
+        user_res?;
+        data_res
     }
 }
 

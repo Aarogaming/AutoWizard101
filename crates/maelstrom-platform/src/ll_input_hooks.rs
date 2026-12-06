@@ -22,6 +22,11 @@ use std::sync::Arc;
 
 pub const VK_ESCAPE: u32 = 0x1B;
 
+/// Canonical non-zero `dwExtraInfo` tag (`"MAEL"` ASCII) stamped on Maelstrom's own
+/// `SendInput` events and recognized by [`LlHookSharedState`] so self-injected inputs never
+/// trip the human-takeover or Escape hard-stop latches.
+pub const MAELSTROM_LL_EXEMPT_TAG: usize = 0x4D41_454C;
+
 /// Win32 `WM_KEYDOWN` (`wParam` for `WH_KEYBOARD_LL`).
 pub const WM_KEYDOWN_MSG: usize = 0x0100;
 /// Win32 `WM_SYSKEYDOWN` (`wParam` for `WH_KEYBOARD_LL`, e.g. Alt-modified keys).
