@@ -85,6 +85,8 @@ OPTIONS:
                                Offline: Dueling Diego example-based observer and scene tracker (Rust port of tools/diego_vision.py).
     --diego-pack <REPLAY_JSON> [--output <DIR>]
                                Offline: build schema-2 Dueling Diego recorded pack from saved replay (Rust port of tools/diego_game_pack.py).
+    --legacy-assets <anchors|rois|goals|wizwiki|import-wizwiki> ...
+                               Offline: query retained ProjectMaelstrom UI anchors, HUD ROIs, W101GoalCards, or WizWiki boss cheats (and import WizWiki into KnowledgeDb).
     --plan-preview '{{"current":..,"goal":..,"actions":[..]}}'  GOAP plan preview (not executed).
     --resolve-control <label> --controls '[[label,[l,t,r,b]],...]' --size WxH  Click point for an observed control (candidate only).
     --transcribe-menu <bgra-file> --width W --height H --count N --model M  Read menu labels via a local loopback model.
@@ -329,6 +331,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(report) =
         maelstrom_platform::offline_diego_tools::run(&args, registry().categorized.modules())
+    {
+        match report {
+            Ok(val) => {
+                println!("{}", serde_json::to_string_pretty(&val)?);
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Some(report) =
+        maelstrom_platform::legacy_asset_catalog::run(&args, registry().categorized.modules())
     {
         match report {
             Ok(val) => {

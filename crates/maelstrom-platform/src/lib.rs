@@ -35,6 +35,7 @@ pub mod input_lease;
 pub mod keybind_import;
 pub mod knowledge_db;
 pub mod leaf_executor;
+pub mod legacy_asset_catalog;
 pub mod ll_input_hooks;
 pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]

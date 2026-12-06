@@ -42,6 +42,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::host_telemetry::REGISTRY,
     &crate::knowledge_db::REGISTRY,
     &crate::leaf_executor::REGISTRY,
+    &crate::legacy_asset_catalog::REGISTRY,
     &crate::ll_input_hooks::REGISTRY,
     &crate::loop_timing::REGISTRY,
     #[cfg(feature = "w101-builtin")]
