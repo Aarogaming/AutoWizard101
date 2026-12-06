@@ -20,8 +20,48 @@ use maelstrom_core::trajectory_streamer::{StreamStep, TrajectoryStreamer};
 use maelstrom_core::InputEvent;
 
 use maelstrom_core::data_service::{
-    CallError, CallSpec, DataTopic, MasterRegistry, ModuleRegistry,
+    CallError, CallSpec, Capability, CapabilityProviderMut, DataTopic, MasterRegistry,
+    ModuleRegistry,
 };
+
+/// The `w101.combat.turn-execution` capability: advance one duel by one step.
+pub struct TurnExecute;
+
+/// The arguments of [`CombatSessionOrchestrator::step`].
+pub struct TurnExecutionRequest<'a> {
+    pub now_ms: f64,
+    pub in_combat_visual: bool,
+    pub health_ratio: Option<f64>,
+    pub pips: Option<&'a CombatPips>,
+    pub hand: Option<&'a [CombatCardCandidate]>,
+    pub player: Option<&'a CombatantState>,
+    pub enemies: Option<&'a [CombatantState]>,
+    pub supervisor: &'a DispatchSupervisor,
+    pub is_verified: bool,
+}
+
+impl Capability for TurnExecute {
+    const ID: &'static str = "w101.combat.turn-execution";
+    type Request<'a> = TurnExecutionRequest<'a>;
+    type Response = CombatOrchestratorStep;
+}
+
+impl CapabilityProviderMut<TurnExecute> for CombatSessionOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: TurnExecutionRequest<'_>) -> CombatOrchestratorStep {
+        self.step(
+            r.now_ms,
+            r.in_combat_visual,
+            r.health_ratio,
+            r.pips,
+            r.hand,
+            r.player,
+            r.enemies,
+            r.supervisor,
+            r.is_verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -136,11 +176,8 @@ impl CombatSessionOrchestrator {
         scaler: NormalizedInteractionScaler,
         seed: u64,
     ) -> Self {
-        let mut capabilities = MasterRegistry::default();
-        // A refused registration leaves the registry empty, so no turn would be decided.
-        let _ = capabilities.register(&[&crate::combat_turn_evaluator::REGISTRY]);
         Self {
-            capabilities,
+            capabilities: crate::module_registries::registry(),
             refused_call: None,
             config,
             evaluator,
@@ -161,9 +198,27 @@ impl CombatSessionOrchestrator {
         self
     }
 
+    /// [`Self::with_capabilities`] for a session already running.
+    pub fn set_capabilities(&mut self, capabilities: MasterRegistry) {
+        self.capabilities = capabilities;
+    }
+
     /// Why the latest turn decision was not made, if the registry refused the call.
     pub fn refused_call(&self) -> Option<CallError> {
         self.refused_call
+    }
+
+    /// Abandons the duel in progress and returns the release for any button still held.
+    pub fn abort(&mut self) -> Vec<InputEvent> {
+        let events = self
+            .active_streamer
+            .take()
+            .map(|mut streamer| streamer.cancel())
+            .unwrap_or_default();
+        self.phase = CombatSessionPhase::Inactive;
+        self.current_round = 0;
+        self.last_decision = None;
+        events
     }
 
     /// Advances the combat session state machine by clock time `now_ms`.

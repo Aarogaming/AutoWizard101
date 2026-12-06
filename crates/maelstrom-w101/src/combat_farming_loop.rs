@@ -46,7 +46,9 @@ use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
 
-use crate::combat_session_orchestrator::{CombatOrchestratorStep, CombatSessionOrchestrator};
+use crate::combat_session_orchestrator::{
+    CombatOrchestratorStep, CombatSessionOrchestrator, TurnExecute, TurnExecutionRequest,
+};
 use crate::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatantState, SpellCardType,
 };
@@ -56,6 +58,7 @@ use crate::domain_subsystem::{
 use crate::quest_domain::ZONE_COMMONS;
 use crate::quest_route_synthesizer::QuestRouteSynthesizer;
 use crate::vitals_recovery_manager::{RecoveryCycleAction, VitalsRecoveryManager};
+use maelstrom_core::data_service::{CallError, MasterRegistry};
 
 /// Engagement strategy for starting each combat farming encounter.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,6 +156,9 @@ pub struct CombatFarmingLoop {
     was_in_combat: bool,
     first_exit_sample_ms: Option<f64>,
     stats: CombatFarmingStats,
+    /// Registry that duel steps are called through.
+    capabilities: MasterRegistry,
+    refused_call: Option<CallError>,
 }
 
 impl CombatFarmingLoop {
@@ -197,6 +203,8 @@ impl CombatFarmingLoop {
             was_in_combat: false,
             first_exit_sample_ms: None,
             stats: CombatFarmingStats::default(),
+            capabilities: crate::module_registries::registry(),
+            refused_call: None,
         }
     }
 
@@ -216,7 +224,14 @@ impl CombatFarmingLoop {
         self.reset_entry();
         self.was_in_combat = false;
         self.first_exit_sample_ms = None;
-        self.soft_path.release()
+        let mut events = self.combat.abort();
+        events.extend(self.soft_path.release());
+        events
+    }
+
+    /// Why the latest duel step was not taken, if the registry refused the call.
+    pub fn refused_call(&self) -> Option<CallError> {
+        self.refused_call
     }
 
     pub fn phase(&self) -> CombatFarmingPhase {
@@ -444,27 +459,40 @@ impl CombatFarmingLoop {
                 self.stats.spells_enchanted += 1;
             }
 
-            let combat_step = self.combat.step(
-                now_ms,
-                true,
-                health_ratio,
-                pips,
-                hand,
-                player,
-                enemies,
-                supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<TurnExecute, _>(
+                &mut self.combat,
+                TurnExecutionRequest {
+                    now_ms,
+                    in_combat_visual: true,
+                    health_ratio,
+                    pips,
+                    hand,
+                    player,
+                    enemies,
+                    supervisor,
+                    is_verified: verified,
+                },
             );
-            if combat_step.action_submitted {
-                self.stats.total_rounds += 1;
-            }
-            events.extend(combat_step.events.clone());
+            self.refused_call = called.as_ref().err().copied();
+            let combat_step = match called {
+                Ok(step) => {
+                    if step.action_submitted {
+                        self.stats.total_rounds += 1;
+                    }
+                    events.extend(step.events.clone());
+                    Some(step)
+                }
+                Err(_) => {
+                    events.extend(self.combat.abort());
+                    None
+                }
+            };
 
             return CombatFarmingStepReceipt {
                 phase: self.phase,
                 events,
                 enchant_pair,
-                combat_step: Some(combat_step),
+                combat_step,
                 recovery_action: None,
             };
         }
@@ -636,6 +664,11 @@ impl DomainSubsystem for CombatFarmingLoop {
         self.stop()
     }
 
+    fn adopt_capabilities(&mut self, registry: &MasterRegistry) {
+        self.capabilities = registry.clone();
+        self.combat.set_capabilities(registry.clone());
+    }
+
     fn telemetry(&self) -> SubsystemTelemetry {
         let phase_label = match self.phase {
             CombatFarmingPhase::Inactive => "Inactive",
@@ -694,6 +727,38 @@ mod tests {
             vitals,
         );
         (loop_eng, sup)
+    }
+
+    #[test]
+    fn duel_step_is_not_taken_once_the_combat_session_is_withdrawn() {
+        let (mut farm, supervisor) = make_loop(Some(1), 1);
+        farm.start();
+        let ctx = PerceptionContext {
+            now_ms: 100.0,
+            player_pose: None,
+            prompt_text: None,
+            in_combat: true,
+            is_loading: false,
+            health_ratio: Some(1.0),
+            mana_ratio: Some(1.0),
+            current_energy: 0,
+            combat_pips: None,
+            combat_hand: None,
+            combat_player: None,
+            combat_enemies: None,
+            verified: true,
+        };
+        let taken = farm.step_with_dungeon_observation(&ctx, &supervisor, None);
+        assert!(taken.combat_step.is_some());
+        let mut withdrawn = crate::module_registries::registry();
+        assert!(withdrawn.unregister(crate::combat_session_orchestrator::REGISTRY.module));
+        DomainSubsystem::adopt_capabilities(&mut farm, &withdrawn);
+        let refused = farm.step_with_dungeon_observation(&ctx, &supervisor, None);
+        assert!(refused.combat_step.is_none());
+        assert_eq!(
+            farm.refused_call(),
+            Some(CallError::Unprovided("w101.combat.turn-execution"))
+        );
     }
 
     #[test]

@@ -33,7 +33,42 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.economy.craft-and-trade` capability: advance the crafting session by one step.
+pub struct CraftStep;
+
+/// The arguments of [`BazaarAndCraftingOrchestrator::step`].
+pub struct CraftStepRequest<'a> {
+    pub now_ms: f64,
+    pub prompt_text: Option<&'a str>,
+    pub target_recipe: Option<&'a CraftingRecipe>,
+    pub current_station: Option<CraftingStationKind>,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for CraftStep {
+    const ID: &'static str = "w101.economy.craft-and-trade";
+    type Request<'a> = CraftStepRequest<'a>;
+    type Response = BazaarCraftingStepReceipt;
+}
+
+impl CapabilityProviderMut<CraftStep> for BazaarAndCraftingOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: CraftStepRequest<'_>) -> BazaarCraftingStepReceipt {
+        self.step(
+            r.now_ms,
+            r.prompt_text,
+            r.target_recipe,
+            r.current_station,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

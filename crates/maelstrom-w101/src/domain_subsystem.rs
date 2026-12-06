@@ -10,7 +10,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{CallSpec, DataTopic, MasterRegistry, ModuleRegistry};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -90,6 +90,9 @@ pub trait DomainSubsystem: Send + Sync {
 
     /// Returns current telemetry snapshot.
     fn telemetry(&self) -> SubsystemTelemetry;
+
+    /// Takes the host's registry. Subsystems that call no capability ignore it.
+    fn adopt_capabilities(&mut self, _registry: &MasterRegistry) {}
 }
 
 /// Hierarchical registry that arbitrates priority, enforces universal safety vetoes,
@@ -192,6 +195,13 @@ impl SubsystemRegistry {
         events
     }
 
+    /// Hands the host's registry to every registered subsystem.
+    pub fn adopt_capabilities(&mut self, registry: &MasterRegistry) {
+        for sub in &mut self.subsystems {
+            sub.adopt_capabilities(registry);
+        }
+    }
+
     /// Aggregates telemetry across all registered subsystems.
     pub fn collect_telemetry(&self) -> Vec<SubsystemTelemetry> {
         self.subsystems.iter().map(|s| s.telemetry()).collect()
@@ -251,6 +261,10 @@ impl DomainSubsystem for CompositeDomainSubsystem {
 
     fn stop(&mut self) -> Vec<InputEvent> {
         self.children.stop_all()
+    }
+
+    fn adopt_capabilities(&mut self, registry: &MasterRegistry) {
+        self.children.adopt_capabilities(registry);
     }
 
     fn telemetry(&self) -> SubsystemTelemetry {
@@ -643,7 +657,10 @@ impl DomainSubsystem for CombatSessionOrchestrator {
         }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
-        Vec::new()
+        self.abort()
+    }
+    fn adopt_capabilities(&mut self, registry: &MasterRegistry) {
+        self.set_capabilities(registry.clone());
     }
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {

@@ -34,7 +34,40 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.gardening.session` capability: advance the gardening session by one step.
+pub struct GardenStep;
+
+/// The arguments of [`GardeningSessionOrchestrator::step`].
+pub struct GardenStepRequest<'a> {
+    pub now_ms: f64,
+    pub current_energy: u32,
+    pub prompt_text: Option<&'a str>,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for GardenStep {
+    const ID: &'static str = "w101.gardening.session";
+    type Request<'a> = GardenStepRequest<'a>;
+    type Response = GardeningStepReceipt;
+}
+
+impl CapabilityProviderMut<GardenStep> for GardeningSessionOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: GardenStepRequest<'_>) -> GardeningStepReceipt {
+        self.step(
+            r.now_ms,
+            r.current_energy,
+            r.prompt_text,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

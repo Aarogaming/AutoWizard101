@@ -15,8 +15,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod registry;
 pub use registry::{
-    CallError, CallSpec, Capability, CapabilityProvider, MasterRegistry, ModuleRegistry,
-    RegistryError, Resolution,
+    CallError, CallSpec, Capability, CapabilityProvider, CapabilityProviderMut, MasterRegistry,
+    ModuleRegistry, RegistryError, Resolution,
 };
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>

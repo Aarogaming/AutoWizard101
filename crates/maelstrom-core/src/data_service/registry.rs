@@ -195,6 +195,12 @@ pub trait CapabilityProvider<C: Capability> {
     fn invoke(&self, request: C::Request<'_>) -> C::Response;
 }
 
+/// A [`CapabilityProvider`] whose answer advances its own state.
+pub trait CapabilityProviderMut<C: Capability> {
+    const REGISTRY: &'static ModuleRegistry;
+    fn invoke_mut(&mut self, request: C::Request<'_>) -> C::Response;
+}
+
 /// Why a capability call was not made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallError {
@@ -214,14 +220,31 @@ impl MasterRegistry {
         provider: &P,
         request: C::Request<'_>,
     ) -> Result<C::Response, CallError> {
-        let found = self.resolve(C::ID).ok_or(CallError::Unprovided(C::ID))?;
-        if found.module != P::REGISTRY.module {
+        self.admit(C::ID, P::REGISTRY.module)?;
+        Ok(provider.invoke(request))
+    }
+
+    /// [`Self::call`] for a provider that advances its own state.
+    pub fn call_mut<C: Capability, P: CapabilityProviderMut<C>>(
+        &self,
+        provider: &mut P,
+        request: C::Request<'_>,
+    ) -> Result<C::Response, CallError> {
+        self.admit(C::ID, P::REGISTRY.module)?;
+        Ok(provider.invoke_mut(request))
+    }
+
+    fn admit(&self, capability: &'static str, module: &str) -> Result<(), CallError> {
+        let found = self
+            .resolve(capability)
+            .ok_or(CallError::Unprovided(capability))?;
+        if found.module != module {
             return Err(CallError::OtherProvider {
-                capability: C::ID,
+                capability,
                 registered: found.module,
             });
         }
-        Ok(provider.invoke(request))
+        Ok(())
     }
 }
 

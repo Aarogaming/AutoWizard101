@@ -1452,7 +1452,17 @@ impl PlatformRuntimeRunner {
             vitals,
         );
         loop_eng.start();
+        self.sync_capabilities();
         self.engine.register_subsystem(Box::new(loop_eng));
+    }
+
+    /// Hands the data service's master registry to the engine whenever it has changed, so a
+    /// module withdrawn there stops being called from the next tick.
+    fn sync_capabilities(&mut self) {
+        let live = self.data_server.categorized.modules();
+        if self.engine.capabilities() != live {
+            self.engine.adopt_capabilities(live);
+        }
     }
 
     /// Evaluates the 7 canonical Wizard101 combat hand slots from a BGRA8 frame.
@@ -1618,6 +1628,7 @@ impl PlatformRuntimeRunner {
         verified: bool,
     ) -> PlatformCycleReport {
         self.cycle_counter += 1;
+        self.sync_capabilities();
 
         // 1. Manage window attachment
         if self.attached_hwnd.is_none() && self.config.auto_attach {
@@ -2425,6 +2436,30 @@ mod tests {
         );
 
         (runner, actuator)
+    }
+
+    #[test]
+    fn engine_follows_the_data_service_registry() {
+        let (mut runner, _) = build_test_runner(
+            Arc::new(MockWindowTracker::new()),
+            Arc::new(MockScreenCapturer::new()),
+        );
+        runner.tick(0.0, None, &[], None, None, None, None, false, false);
+        assert_eq!(
+            runner.engine.capabilities(),
+            runner.data_server().categorized.modules()
+        );
+        let combat = maelstrom_w101::combat_session_orchestrator::REGISTRY.module;
+        assert!(runner
+            .data_server_mut()
+            .categorized
+            .unregister_module(combat));
+        runner.tick(100.0, None, &[], None, None, None, None, false, false);
+        assert!(runner
+            .engine
+            .capabilities()
+            .resolve("w101.combat.turn-execution")
+            .is_none());
     }
 
     #[test]

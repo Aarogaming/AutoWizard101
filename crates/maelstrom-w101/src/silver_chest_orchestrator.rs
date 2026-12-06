@@ -25,7 +25,40 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.minigame.silver-chest` capability: advance the puzzle by one step.
+pub struct SilverChestStep;
+
+/// The arguments of [`SilverChestOrchestrator::step`].
+pub struct SilverChestStepRequest<'a> {
+    pub now_ms: f64,
+    pub puzzle_screen_visible: bool,
+    pub reward_screen_visible: bool,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for SilverChestStep {
+    const ID: &'static str = "w101.minigame.silver-chest";
+    type Request<'a> = SilverChestStepRequest<'a>;
+    type Response = SilverChestStepReceipt;
+}
+
+impl CapabilityProviderMut<SilverChestStep> for SilverChestOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: SilverChestStepRequest<'_>) -> SilverChestStepReceipt {
+        self.step(
+            r.now_ms,
+            r.puzzle_screen_visible,
+            r.reward_screen_visible,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

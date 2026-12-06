@@ -39,8 +39,21 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         ],
         publishes: &[],
     }],
-    calls: &["w101.combat.turn-execution"],
+    calls: &[
+        "w101.combat.turn-execution",
+        "w101.fishing.session",
+        "w101.minigame.silver-chest",
+        "w101.economy.craft-and-trade",
+        "w101.gardening.session",
+    ],
 };
+
+use crate::bazaar_and_crafting_orchestrator::{CraftStep, CraftStepRequest};
+use crate::combat_session_orchestrator::{TurnExecute, TurnExecutionRequest};
+use crate::fishing_session_orchestrator::{FishingStep, FishingStepRequest};
+use crate::gardening_session_orchestrator::{GardenStep, GardenStepRequest};
+use crate::silver_chest_orchestrator::{SilverChestStep, SilverChestStepRequest};
+use maelstrom_core::data_service::{CallError, MasterRegistry};
 
 use maelstrom_core::costmap::Vec2D;
 use maelstrom_core::dispatch_supervisor::{
@@ -439,6 +452,9 @@ pub struct AutonomousGameEngine {
     last_health: Option<(f64, f64)>,
     /// Last mana reading and its host time, under the same rule.
     last_mana: Option<(f64, f64)>,
+    /// Registry the engine's combat, fishing, chest, crafting and gardening calls go through.
+    capabilities: MasterRegistry,
+    refused_call: Option<CallError>,
 }
 
 /// How long a reading may stand in for a gauge that stops resolving. The owner's rule
@@ -524,6 +540,8 @@ impl AutonomousGameEngine {
             vitals_unread_since_ms: None,
             last_health: None,
             last_mana: None,
+            capabilities: crate::module_registries::registry(),
+            refused_call: None,
         }
     }
 
@@ -854,26 +872,35 @@ impl AutonomousGameEngine {
                 None
             };
 
-            let combat_step = self.combat_orchestrator.step(
-                now_ms,
-                true,
-                visual.health_ratio,
-                pips,
-                effective_hand,
-                player,
-                enemies,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<TurnExecute, _>(
+                &mut self.combat_orchestrator,
+                TurnExecutionRequest {
+                    now_ms,
+                    in_combat_visual: true,
+                    health_ratio: visual.health_ratio,
+                    pips,
+                    hand: effective_hand,
+                    player,
+                    enemies,
+                    supervisor: &self.supervisor,
+                    is_verified: verified,
+                },
             );
-            combat_phase = Some(combat_step.phase);
-            combat_decision = combat_step.active_decision;
-            combat_action_submitted = combat_step.action_submitted;
-            if combat_action_submitted {
-                // The round now resolves: damage and mana spent are unseen until read again.
-                self.last_health = None;
-                self.last_mana = None;
+            self.refused_call = called.as_ref().err().copied();
+            match called {
+                Ok(combat_step) => {
+                    combat_phase = Some(combat_step.phase);
+                    combat_decision = combat_step.active_decision;
+                    combat_action_submitted = combat_step.action_submitted;
+                    if combat_action_submitted {
+                        // The round now resolves: damage and mana spent are unseen until read again.
+                        self.last_health = None;
+                        self.last_mana = None;
+                    }
+                    events.extend(combat_step.events);
+                }
+                Err(_) => events.extend(self.combat_orchestrator.abort()),
             }
-            events.extend(combat_step.events);
 
             if let (Some(cur_pips), Some(cur_hand), Some(cur_player), Some(cur_enemies)) =
                 (pips, effective_hand, player, enemies)
@@ -936,18 +963,27 @@ impl AutonomousGameEngine {
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::AcousticFishing;
             let current_energy = self.fishing_orchestrator.state_machine().current_energy;
-            let fish_step = self.fishing_orchestrator.step(
-                now_ms,
-                current_energy,
-                None,
-                None,
-                false,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<FishingStep, _>(
+                &mut self.fishing_orchestrator,
+                FishingStepRequest {
+                    now_ms,
+                    current_energy,
+                    audio_cue: None,
+                    target_fish: None,
+                    reward_dialog_visible: false,
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            fishing_phase = Some(fish_step.phase);
-            events.extend(fish_step.events.clone());
-            fishing_step_output = Some(fish_step);
+            self.refused_call = called.as_ref().err().copied();
+            match called {
+                Ok(fish_step) => {
+                    fishing_phase = Some(fish_step.phase);
+                    events.extend(fish_step.events.clone());
+                    fishing_step_output = Some(fish_step);
+                }
+                Err(_) => events.extend(self.fishing_orchestrator.stop()),
+            }
         } else if self.state == EngineState::PetPavilionTraining
             || self.pet_pavilion_orchestrator.phase() != PetTrainingPhase::Inactive
         {
@@ -1011,16 +1047,25 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::SilverChestPuzzle;
-            let chest_step = self.silver_chest_orchestrator.step(
-                now_ms,
-                false,
-                false,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<SilverChestStep, _>(
+                &mut self.silver_chest_orchestrator,
+                SilverChestStepRequest {
+                    now_ms,
+                    puzzle_screen_visible: false,
+                    reward_screen_visible: false,
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            silver_chest_phase = Some(chest_step.phase.clone());
-            events.extend(chest_step.events.clone());
-            silver_chest_step_output = Some(chest_step);
+            self.refused_call = called.as_ref().err().copied();
+            match called {
+                Ok(chest_step) => {
+                    silver_chest_phase = Some(chest_step.phase.clone());
+                    events.extend(chest_step.events.clone());
+                    silver_chest_step_output = Some(chest_step);
+                }
+                Err(_) => events.extend(self.silver_chest_orchestrator.stop()),
+            }
         } else if self.state == EngineState::BazaarAndCrafting
             || self.bazaar_crafting_orchestrator.phase() != BazaarAndCraftingPhase::Inactive
         {
@@ -1045,20 +1090,26 @@ impl AutonomousGameEngine {
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::BazaarAndCrafting;
             let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
-            let craft_step = self.bazaar_crafting_orchestrator.step(
-                now_ms,
-                prompt_text,
-                self.active_crafting_recipe.as_ref(),
-                self.active_crafting_station,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<CraftStep, _>(
+                &mut self.bazaar_crafting_orchestrator,
+                CraftStepRequest {
+                    now_ms,
+                    prompt_text,
+                    target_recipe: self.active_crafting_recipe.as_ref(),
+                    current_station: self.active_crafting_station,
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            bazaar_crafting_phase = Some(craft_step.phase);
-            events.extend(craft_step.events.clone());
-            if craft_step.crown_blocked {
-                crown_purchase_blocked = true;
+            self.refused_call = called.as_ref().err().copied();
+            if let Ok(craft_step) = called {
+                bazaar_crafting_phase = Some(craft_step.phase);
+                events.extend(craft_step.events.clone());
+                if craft_step.crown_blocked {
+                    crown_purchase_blocked = true;
+                }
+                bazaar_crafting_step_output = Some(craft_step);
             }
-            bazaar_crafting_step_output = Some(craft_step);
         } else if self.state == EngineState::GardeningMaintenance
             || self.gardening_orchestrator.phase() != GardeningSessionPhase::Inactive
         {
@@ -1084,19 +1135,25 @@ impl AutonomousGameEngine {
             self.state = EngineState::GardeningMaintenance;
             let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let current_energy = self.cantrip_energy().0;
-            let garden_step = self.gardening_orchestrator.step(
-                now_ms,
-                current_energy,
-                prompt_text,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<GardenStep, _>(
+                &mut self.gardening_orchestrator,
+                GardenStepRequest {
+                    now_ms,
+                    current_energy,
+                    prompt_text,
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            gardening_phase = Some(garden_step.phase);
-            events.extend(garden_step.events.clone());
-            if garden_step.crown_blocked {
-                crown_purchase_blocked = true;
+            self.refused_call = called.as_ref().err().copied();
+            if let Ok(garden_step) = called {
+                gardening_phase = Some(garden_step.phase);
+                events.extend(garden_step.events.clone());
+                if garden_step.crown_blocked {
+                    crown_purchase_blocked = true;
+                }
+                gardening_step_output = Some(garden_step);
             }
-            gardening_step_output = Some(garden_step);
         } else if self.state == EngineState::CastleHousingPlot
             || self.housing_engine.phase() != HousingSessionPhase::Inactive
         {
@@ -2224,8 +2281,26 @@ impl AutonomousGameEngine {
     }
 
     /// Registers a composable `DomainSubsystem` into the engine's priority registry.
-    pub fn register_subsystem(&mut self, subsystem: Box<dyn DomainSubsystem>) {
+    pub fn register_subsystem(&mut self, mut subsystem: Box<dyn DomainSubsystem>) {
+        subsystem.adopt_capabilities(&self.capabilities);
         self.subsystem_registry.register(subsystem);
+    }
+
+    /// Takes the host's registry for the engine's own calls and its subsystems'.
+    pub fn adopt_capabilities(&mut self, registry: &MasterRegistry) {
+        self.capabilities = registry.clone();
+        self.combat_orchestrator.set_capabilities(registry.clone());
+        self.subsystem_registry.adopt_capabilities(registry);
+    }
+
+    /// The registry the engine calls through.
+    pub fn capabilities(&self) -> &MasterRegistry {
+        &self.capabilities
+    }
+
+    /// Why the engine's latest capability call was not made.
+    pub fn refused_call(&self) -> Option<CallError> {
+        self.refused_call
     }
 
     #[inline]
@@ -3466,6 +3541,35 @@ mod tests {
             CantripDispatchDecision::UnlockChest { .. }
         ));
         assert_eq!(engine.cantrip_energy(), (45, 50)); // 5 energy consumed
+    }
+
+    #[test]
+    fn withdrawn_fishing_provider_is_not_stepped() {
+        let mut engine = setup_test_engine();
+        let mut withdrawn = crate::module_registries::registry();
+        assert!(withdrawn.unregister(crate::fishing_session_orchestrator::REGISTRY.module));
+        engine.adopt_capabilities(&withdrawn);
+        engine.start_fishing(0.0);
+        let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
+        let out = engine.step(
+            50.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        assert_eq!(out.fishing_phase, None);
+        assert_eq!(engine.fishing_phase(), FishingSessionPhase::Inactive);
+        assert_eq!(
+            engine.refused_call(),
+            Some(CallError::Unprovided("w101.fishing.session"))
+        );
     }
 
     #[test]

@@ -3,7 +3,15 @@
 //! Each entry lives in its own module; this list only collects them. The accountability test in
 //! `maelstrom-core` fails if a module has a registry that is missing here.
 
-use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
+use maelstrom_core::data_service::{CallSpec, MasterRegistry, ModuleRegistry};
+
+/// A registry holding the stack, for callers no host has handed one to.
+pub fn registry() -> MasterRegistry {
+    let mut registry = MasterRegistry::default();
+    // A refused stack leaves the registry empty, so every call through it is refused.
+    let _ = registry.register(STACK);
+    registry
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

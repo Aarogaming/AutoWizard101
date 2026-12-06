@@ -46,11 +46,22 @@ An entry grants no authority and proves no behaviour.
 ## Calling a capability
 
 A capability becomes callable with a type implementing `Capability` (its id, request and response)
-and a `CapabilityProvider` on the value that answers it. `MasterRegistry::call` invokes that value
-only while its module is the registered provider, and otherwise returns `CallError`. The first
-path is `w101.combat.turn-evaluate`: `CombatSessionOrchestrator` decides no turn when refused.
-The registry gates a provider the caller already holds; it does not construct or choose one. The
-orchestrator composes its own registry unless one is passed to `with_capabilities`.
+and a `CapabilityProvider` (or `CapabilityProviderMut`, for a provider that advances its state) on
+the value that answers it. `MasterRegistry::call` and `call_mut` invoke that value only while its
+module is the registered provider, and otherwise return `CallError`. The registry gates a provider
+the caller already holds; it does not construct or choose one.
+
+| Capability | Caller | When refused |
+|---|---|---|
+| `w101.combat.turn-evaluate` | combat session | no turn is decided |
+| `w101.combat.turn-execution` | engine and farming loop, in-duel steps | duel abandoned, held button released |
+| `w101.fishing.session` | engine | session stopped, held input released |
+| `w101.minigame.silver-chest` | engine | session stopped, held key released |
+| `w101.economy.craft-and-trade` | engine | not stepped |
+| `w101.gardening.session` | engine | not stepped |
+
+Callers start with the W101 stack. `PlatformRuntimeRunner` replaces that with the data service's
+master registry, again whenever it changes, and the engine passes it to its subsystems.
 
 ## Ratchets
 
@@ -66,8 +77,9 @@ through exported C symbols, a crate's public re-export or tests is listed too.
 ## Not done
 
 - Most modules have only a discovered entry.
-- Only `w101.combat.turn-evaluate` has a typed call. No running host passes the data service's
-  registry to a caller yet.
+- Only the calls above are typed. Starting and stopping sessions, out-of-duel combat resets,
+  subsystem `step`, pet training, housing and castle magic still call directly.
+- Only `PlatformRuntimeRunner` hands over the data service's registry.
 - The data server loads the W101 stack only in `new_w101_default` (`w101-builtin` feature).
 - Input and output names are free text.
 - Nothing checks that a declared module reads only the topics it lists.

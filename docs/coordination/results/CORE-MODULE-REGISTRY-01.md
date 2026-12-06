@@ -45,7 +45,20 @@ orchestrator; see `docs/MODULE_REGISTRY.md`. Clean detached worktree: `maelstrom
 `maelstrom-w101` lib 257, accountability 2, `maelstrom-platform` lib with `w101-builtin` 255 passed
 and 1 ignored; `cargo xtask check` passed. No live run.
 
+## Host wiring and more call paths
+
+Owner request, 2026-12-05. Five more typed calls and the platform runner handing the data service's
+registry to the engine; see `docs/MODULE_REGISTRY.md`. A refused or stopped duel now releases a
+held button; the combat subsystem's `stop` and the farming loop's `stop` returned no release
+before. Clean detached worktree at `437fdbe9` plus this change: `maelstrom-core` lib 260,
+`maelstrom-w101` lib 259, `maelstrom-platform` lib with `w101-builtin` 256 passed and 1 ignored;
+`cargo xtask check` passed. No live run.
+
 ## For Codex
+
+`platform_runner.rs` is in your active `SOFTPATH-HOST-DISPATCH-01` claim; the owner directed this
+wiring after being told. The file had no uncommitted changes. `data_service.rs`, under
+`TYPED-INVENTORY-OBS-01`, gained one export. Rebase isolated copies of both.
 
 The isolated navigation provider binding (`mc-registry-7bbf6a84`, `data_server.rs`) is not in this
 tree. It overlaps this registry in purpose and its file has now changed on the branch, so the

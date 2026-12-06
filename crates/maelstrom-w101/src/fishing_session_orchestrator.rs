@@ -23,7 +23,44 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.fishing.session` capability: advance the fishing session by one step.
+pub struct FishingStep;
+
+/// The arguments of [`FishingSessionOrchestrator::step`].
+pub struct FishingStepRequest<'a> {
+    pub now_ms: f64,
+    pub current_energy: u32,
+    pub audio_cue: Option<&'a AudioCueEvent>,
+    pub target_fish: Option<&'a FishEntity>,
+    pub reward_dialog_visible: bool,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for FishingStep {
+    const ID: &'static str = "w101.fishing.session";
+    type Request<'a> = FishingStepRequest<'a>;
+    type Response = FishingOrchestratorStep;
+}
+
+impl CapabilityProviderMut<FishingStep> for FishingSessionOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: FishingStepRequest<'_>) -> FishingOrchestratorStep {
+        self.step(
+            r.now_ms,
+            r.current_energy,
+            r.audio_cue,
+            r.target_fish,
+            r.reward_dialog_visible,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
