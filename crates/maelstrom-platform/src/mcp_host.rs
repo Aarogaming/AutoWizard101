@@ -77,7 +77,8 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "leaf_execute_sequence_dry_run"
         | "w101_pet_dance_exit_eval"
         | "w101_scoped_hook_dryrun"
-        | "w101_fishing_step" => McpToolPrivilege::Propose,
+        | "w101_fishing_step"
+        | "diego_build_recorded_pack" => McpToolPrivilege::Propose,
         _ => McpToolPrivilege::Observe,
     }
 }
@@ -503,6 +504,70 @@ pub struct QueryRecordedEncountersArgs {
     pub build_id: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+}
+
+/// Arguments for `query_legacy_ui_anchors`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryLegacyPathArgs {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub frame_width: Option<u32>,
+    #[serde(default)]
+    pub frame_height: Option<u32>,
+}
+
+/// Arguments for `query_w101_goal_cards` and `query_w101_find_placements`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryLegacySearchArgs {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub search: Option<String>,
+}
+
+/// Arguments for `query_wizwiki_creatures`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryWizWikiArgs {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub school: Option<String>,
+    #[serde(default)]
+    pub boss_only: Option<bool>,
+    #[serde(default)]
+    pub cheats_only: Option<bool>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Arguments for `inspect_legacy_routines`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectLegacyRoutinesArgs {
+    #[serde(default)]
+    pub dir: String,
+}
+
+/// Arguments for `diego_observe_frames`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DiegoObserveFramesArgs {
+    #[serde(default)]
+    pub pack_dir: String,
+    #[serde(default)]
+    pub frames: Vec<String>,
+    #[serde(default)]
+    pub threshold: Option<f64>,
+}
+
+/// Arguments for `diego_build_recorded_pack`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DiegoBuildRecordedPackArgs {
+    #[serde(default)]
+    pub replay_path: String,
+    #[serde(default)]
+    pub output_dir: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1494,6 +1559,83 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(
+        description = "Load and validate ProjectMaelstrom ui_anchors.v1.json, optionally resolving pixel ROIs (Observe)"
+    )]
+    async fn query_legacy_ui_anchors(
+        &self,
+        Parameters(args): Parameters<QueryLegacyPathArgs>,
+    ) -> String {
+        self.query_legacy_ui_anchors_sync(&args.path, args.frame_width, args.frame_height)
+    }
+
+    #[tool(
+        description = "Search ProjectMaelstrom W101GoalCards.json goal definitions offline (Observe)"
+    )]
+    async fn query_w101_goal_cards(
+        &self,
+        Parameters(args): Parameters<QueryLegacySearchArgs>,
+    ) -> String {
+        self.query_w101_goal_cards_sync(&args.path, args.search)
+    }
+
+    #[tool(
+        description = "Search ProjectMaelstrom wizwiki_companion.json creatures and boss cheats offline (Observe)"
+    )]
+    async fn query_wizwiki_creatures(
+        &self,
+        Parameters(args): Parameters<QueryWizWikiArgs>,
+    ) -> String {
+        self.query_wizwiki_creatures_sync(
+            &args.path,
+            args.search,
+            args.school,
+            args.boss_only.unwrap_or(false),
+            args.cheats_only.unwrap_or(false),
+            args.limit.unwrap_or(25),
+        )
+    }
+
+    #[tool(
+        description = "Search ProjectMaelstrom W101FindPlacements.json quest-item area placements offline (Observe)"
+    )]
+    async fn query_w101_find_placements(
+        &self,
+        Parameters(args): Parameters<QueryLegacySearchArgs>,
+    ) -> String {
+        self.query_w101_find_placements_sync(&args.path, args.search)
+    }
+
+    #[tool(
+        description = "Validate and summarize retained ProjectMaelstrom RoutineGraph JSON files in a directory (Observe)"
+    )]
+    async fn inspect_legacy_routines(
+        &self,
+        Parameters(args): Parameters<InspectLegacyRoutinesArgs>,
+    ) -> String {
+        self.inspect_legacy_routines_sync(&args.dir)
+    }
+
+    #[tool(
+        description = "Run offline Dueling Diego example-based observer over saved PNG frames (Observe, zero input)"
+    )]
+    async fn diego_observe_frames(
+        &self,
+        Parameters(args): Parameters<DiegoObserveFramesArgs>,
+    ) -> String {
+        self.diego_observe_frames_sync(&args.pack_dir, &args.frames, args.threshold)
+    }
+
+    #[tool(
+        description = "Build and validate a schema-2 Dueling Diego recorded pack from a saved replay JSON (Propose, zero input)"
+    )]
+    async fn diego_build_recorded_pack(
+        &self,
+        Parameters(args): Parameters<DiegoBuildRecordedPackArgs>,
+    ) -> String {
+        self.diego_build_recorded_pack_sync(&args.replay_path, args.output_dir.as_deref())
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1870,6 +2012,135 @@ impl MaelstromMcpServer {
                 "encounters": rows,
             })
             .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    fn run_legacy_asset_cmd(&self, cmd: crate::legacy_asset_catalog::LegacyAssetCommand) -> String {
+        let server = crate::data_server::MaelstromDataServer::default();
+        match crate::legacy_asset_catalog::execute_legacy_asset_command(
+            &cmd,
+            server.categorized.modules(),
+        ) {
+            Ok(val) => serde_json::json!({ "ok": true, "result": val }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    /// Loads `ui_anchors.v1.json`, optionally resolving pixel rectangles onto `(frame_width, frame_height)`.
+    pub fn query_legacy_ui_anchors_sync(
+        &self,
+        path: &str,
+        frame_width: Option<u32>,
+        frame_height: Option<u32>,
+    ) -> String {
+        let frame_size = match (frame_width, frame_height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+            (None, None) => None,
+            _ => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": "frame_width and frame_height must both be positive when provided"
+                })
+                .to_string();
+            }
+        };
+        self.run_legacy_asset_cmd(crate::legacy_asset_catalog::LegacyAssetCommand::Anchors {
+            path: PathBuf::from(path),
+            frame_size,
+        })
+    }
+
+    /// Searches `W101GoalCards.json` offline.
+    pub fn query_w101_goal_cards_sync(&self, path: &str, search: Option<String>) -> String {
+        self.run_legacy_asset_cmd(crate::legacy_asset_catalog::LegacyAssetCommand::Goals {
+            path: PathBuf::from(path),
+            search,
+        })
+    }
+
+    /// Searches `wizwiki_companion.json` offline.
+    pub fn query_wizwiki_creatures_sync(
+        &self,
+        path: &str,
+        query: Option<String>,
+        school: Option<String>,
+        boss_only: bool,
+        cheats_only: bool,
+        limit: usize,
+    ) -> String {
+        self.run_legacy_asset_cmd(crate::legacy_asset_catalog::LegacyAssetCommand::WizWiki {
+            path: PathBuf::from(path),
+            filter: crate::legacy_asset_catalog::WizWikiSearchFilter {
+                query,
+                school,
+                boss_only,
+                cheats_only,
+                limit,
+            },
+        })
+    }
+
+    /// Searches `W101FindPlacements.json` offline.
+    pub fn query_w101_find_placements_sync(&self, path: &str, search: Option<String>) -> String {
+        self.run_legacy_asset_cmd(
+            crate::legacy_asset_catalog::LegacyAssetCommand::Placements {
+                path: PathBuf::from(path),
+                search,
+            },
+        )
+    }
+
+    /// Validates and summarizes retained `RoutineGraph` JSON files under `dir`.
+    pub fn inspect_legacy_routines_sync(&self, dir: &str) -> String {
+        self.run_legacy_asset_cmd(crate::legacy_asset_catalog::LegacyAssetCommand::Routines {
+            dir: PathBuf::from(dir),
+        })
+    }
+
+    /// Runs the offline Dueling Diego example-based observer over saved PNG frames.
+    pub fn diego_observe_frames_sync(
+        &self,
+        pack_dir: &str,
+        frames: &[String],
+        threshold: Option<f64>,
+    ) -> String {
+        if frames.is_empty() {
+            return serde_json::json!({
+                "ok": false,
+                "error": "diego_observe_frames requires at least one PNG frame path"
+            })
+            .to_string();
+        }
+        let server = crate::data_server::MaelstromDataServer::default();
+        let cmd = crate::offline_diego_tools::DiegoCliCommand::Observe {
+            pack_dir: PathBuf::from(pack_dir),
+            frames: frames.iter().map(PathBuf::from).collect(),
+            threshold: threshold
+                .unwrap_or(maelstrom_reflex::diego_vision::DEFAULT_SIMILARITY_THRESHOLD),
+        };
+        match crate::offline_diego_tools::execute_diego_command(cmd, server.categorized.modules()) {
+            Ok(val) => serde_json::json!({ "ok": true, "result": val }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    /// Builds and validates a schema-2 Dueling Diego recorded pack from a saved replay JSON.
+    pub fn diego_build_recorded_pack_sync(
+        &self,
+        replay_path: &str,
+        output_dir: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("diego_build_recorded_pack") {
+            return denied;
+        }
+        let server = crate::data_server::MaelstromDataServer::default();
+        let cmd = crate::offline_diego_tools::DiegoCliCommand::Pack {
+            replay: PathBuf::from(replay_path),
+            output_dir: output_dir.map(PathBuf::from),
+        };
+        match crate::offline_diego_tools::execute_diego_command(cmd, server.categorized.modules()) {
+            Ok(val) => serde_json::json!({ "ok": true, "result": val }).to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
@@ -3143,6 +3414,13 @@ impl MaelstromMcpServer {
             "inspect_recorded_encounter" => call_param!(inspect_recorded_encounter),
             "index_recorded_encounter" => call_param!(index_recorded_encounter),
             "query_recorded_encounters" => call_param!(query_recorded_encounters),
+            "query_legacy_ui_anchors" => call_param!(query_legacy_ui_anchors),
+            "query_w101_goal_cards" => call_param!(query_w101_goal_cards),
+            "query_wizwiki_creatures" => call_param!(query_wizwiki_creatures),
+            "query_w101_find_placements" => call_param!(query_w101_find_placements),
+            "inspect_legacy_routines" => call_param!(inspect_legacy_routines),
+            "diego_observe_frames" => call_param!(diego_observe_frames),
+            "diego_build_recorded_pack" => call_param!(diego_build_recorded_pack),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -3373,7 +3651,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 65);
+        assert_eq!(server.tool_router.list_all().len(), 72);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -3633,20 +3911,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 65);
+        assert_eq!(catalog.len(), 72);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            38
+            44
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            26
+            27
         );
         assert_eq!(
             catalog
@@ -3909,13 +4187,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 65);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 72);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":65"));
+            .contains("\"tool_count\":72"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -3936,7 +4214,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 65);
+        assert_eq!(tools.len(), 72);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),

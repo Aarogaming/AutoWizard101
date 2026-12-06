@@ -85,8 +85,8 @@ OPTIONS:
                                Offline: Dueling Diego example-based observer and scene tracker (Rust port of tools/diego_vision.py).
     --diego-pack <REPLAY_JSON> [--output <DIR>]
                                Offline: build schema-2 Dueling Diego recorded pack from saved replay (Rust port of tools/diego_game_pack.py).
-    --legacy-assets <anchors|rois|goals|wizwiki|import-wizwiki> ...
-                               Offline: query retained ProjectMaelstrom UI anchors, HUD ROIs, W101GoalCards, or WizWiki boss cheats (and import WizWiki into KnowledgeDb).
+    --legacy-assets <anchors|rois|goals|wizwiki|import-wizwiki|placements|routines> ...
+                               Offline: query retained ProjectMaelstrom UI anchors, HUD ROIs, W101GoalCards, WizWiki boss cheats (and KnowledgeDb import), W101FindPlacements, or RoutineGraphs.
     --plan-preview '{{"current":..,"goal":..,"actions":[..]}}'  GOAP plan preview (not executed).
     --resolve-control <label> --controls '[[label,[l,t,r,b]],...]' --size WxH  Click point for an observed control (candidate only).
     --transcribe-menu <bgra-file> --width W --height H --count N --model M  Read menu labels via a local loopback model.

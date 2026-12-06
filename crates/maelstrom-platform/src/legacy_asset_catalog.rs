@@ -246,6 +246,80 @@ pub struct WizWikiImportSummary {
     pub integrity: String,
 }
 
+/// One WAD-derived placement area for a Wizard101 quest item (`W101FindPlacements.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindPlacementArea {
+    /// Area display name (e.g. `"Crescent Beach"`).
+    #[serde(default)]
+    pub name: String,
+    /// Optional alternate area aliases.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Canonical W101 zone path.
+    #[serde(default)]
+    pub zone: String,
+    /// Optional detail string.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Candidate `[x, y, z]` coordinates extracted from WAD `gamedata.bin`.
+    #[serde(default)]
+    pub position: [f64; 3],
+    /// Source WAD/nav provenance fields (passthrough JSON).
+    #[serde(default)]
+    pub source: Value,
+}
+
+/// One Wizard101 quest item placement record (`W101FindPlacements.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindPlacementQuest {
+    /// Quest title.
+    pub title: String,
+    /// Collectible item name.
+    #[serde(default)]
+    pub item: String,
+    /// Quest objective aliases.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Candidate areas where this item was located.
+    #[serde(default)]
+    pub areas: Vec<FindPlacementArea>,
+    /// Journal locale provenance.
+    #[serde(default)]
+    pub journal: Value,
+}
+
+/// Top-level `Resources/W101FindPlacements.json` document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct W101FindPlacementsDoc {
+    /// Document schema version.
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: u32,
+    /// Indexed quest placement entries.
+    pub quests: Vec<FindPlacementQuest>,
+}
+
+/// Validation summary for one retained routine graph JSON in `Resources/Routines/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyRoutineSummary {
+    /// Filename inside the routines directory.
+    pub file: String,
+    /// Routine ID declared in the graph JSON.
+    pub id: String,
+    /// Game identifier declared in the graph JSON.
+    pub game_id: String,
+    /// Entry node ID.
+    pub start_node: String,
+    /// Number of nodes in the graph.
+    pub node_count: usize,
+    /// Total directed edges across all nodes.
+    pub edge_count: usize,
+    /// Whether `RoutineGraph::validate_structure` succeeded.
+    pub valid: bool,
+    /// Validation error message when `valid == false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Filter parameters for offline queries against [`WizWikiCreature`] records.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WizWikiSearchFilter {
@@ -301,6 +375,18 @@ pub enum LegacyAssetCommand {
         /// Optional `game_knowledge_schema.sql` path used when creating a new DB.
         schema: Option<PathBuf>,
     },
+    /// Load and search `W101FindPlacements.json`.
+    Placements {
+        /// Path to `W101FindPlacements.json`.
+        path: PathBuf,
+        /// Optional case-insensitive filter across quest title, item, aliases, or zone.
+        search: Option<String>,
+    },
+    /// Load and structurally validate every `*.json` routine graph in a directory.
+    Routines {
+        /// Directory containing `RoutineGraph` JSON files (e.g. `Resources/Routines`).
+        dir: PathBuf,
+    },
 }
 
 /// Data-service capability contract for `platform.assets.legacy-catalog`.
@@ -345,7 +431,7 @@ pub fn parse_legacy_asset_args(args: &[String]) -> Result<LegacyAssetCommand, St
     }
     let Some(sub) = args.get(1).map(String::as_str) else {
         return Err(String::from(
-            "--legacy-assets requires a subcommand: anchors | rois | goals | wizwiki | import-wizwiki",
+            "--legacy-assets requires a subcommand: anchors | rois | goals | wizwiki | import-wizwiki | placements | routines",
         ));
     };
     let rest = &args[2..];
@@ -552,8 +638,54 @@ pub fn parse_legacy_asset_args(args: &[String]) -> Result<LegacyAssetCommand, St
             })?;
             Ok(LegacyAssetCommand::ImportWizWiki { path, db, schema })
         }
+        "placements" => {
+            let mut path: Option<PathBuf> = None;
+            let mut search: Option<String> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--search" => {
+                        if search.is_some() {
+                            return Err(String::from("duplicate --search argument"));
+                        }
+                        search = Some(take_val(rest, i, "--search")?.to_string());
+                        i += 2;
+                    }
+                    other if other.starts_with("--") => {
+                        return Err(format!(
+                            "unexpected option '{other}' for --legacy-assets placements"
+                        ));
+                    }
+                    pos => {
+                        if path.is_some() {
+                            return Err(format!(
+                                "unexpected extra argument '{pos}' for --legacy-assets placements"
+                            ));
+                        }
+                        path = Some(PathBuf::from(pos));
+                        i += 1;
+                    }
+                }
+            }
+            let path = path.ok_or_else(|| {
+                String::from(
+                    "--legacy-assets placements requires <W101FindPlacements.json> [--search <TEXT>]",
+                )
+            })?;
+            Ok(LegacyAssetCommand::Placements { path, search })
+        }
+        "routines" => {
+            if rest.len() != 1 || rest[0].starts_with("--") {
+                return Err(String::from(
+                    "--legacy-assets routines requires <ROUTINES_DIR>",
+                ));
+            }
+            Ok(LegacyAssetCommand::Routines {
+                dir: PathBuf::from(&rest[0]),
+            })
+        }
         other => Err(format!(
-            "unknown --legacy-assets subcommand '{other}' (expected anchors | rois | goals | wizwiki | import-wizwiki)"
+            "unknown --legacy-assets subcommand '{other}' (expected anchors | rois | goals | wizwiki | import-wizwiki | placements | routines)"
         )),
     }
 }
@@ -646,7 +778,131 @@ pub fn execute_legacy_asset_command(
             let summary = import_wizwiki_into_knowledge_db(path, db, schema.as_deref())?;
             serde_json::to_value(summary).map_err(|e| format!("serialize import summary: {e}"))
         }
+        LegacyAssetCommand::Placements { path, search } => {
+            let doc = load_w101_find_placements(path)?;
+            let total = doc.quests.len();
+            let filtered: Vec<&FindPlacementQuest> = match search.as_deref() {
+                Some(q) if !q.trim().is_empty() => {
+                    let needle = q.trim().to_ascii_lowercase();
+                    doc.quests
+                        .iter()
+                        .filter(|quest| {
+                            quest.title.to_ascii_lowercase().contains(&needle)
+                                || quest.item.to_ascii_lowercase().contains(&needle)
+                                || quest
+                                    .aliases
+                                    .iter()
+                                    .any(|a| a.to_ascii_lowercase().contains(&needle))
+                                || quest.areas.iter().any(|a| {
+                                    a.name.to_ascii_lowercase().contains(&needle)
+                                        || a.zone.to_ascii_lowercase().contains(&needle)
+                                })
+                        })
+                        .collect()
+                }
+                _ => doc.quests.iter().collect(),
+            };
+            Ok(json!({
+                "kind": "w101_find_placements",
+                "schema_version": doc.schema_version,
+                "total_quests": total,
+                "matched_quests": filtered.len(),
+                "quests": filtered,
+            }))
+        }
+        LegacyAssetCommand::Routines { dir } => {
+            let summaries = inspect_legacy_routines_dir(dir)?;
+            let valid_count = summaries.iter().filter(|s| s.valid).count();
+            Ok(json!({
+                "kind": "legacy_routines",
+                "total_files": summaries.len(),
+                "valid_count": valid_count,
+                "routines": summaries,
+            }))
+        }
     }
+}
+
+/// Loads and validates `Resources/W101FindPlacements.json`.
+pub fn load_w101_find_placements(path: &Path) -> Result<W101FindPlacementsDoc, String> {
+    let raw = read_bounded_non_symlink(path, MAX_CATALOG_BYTES)?;
+    let doc: W101FindPlacementsDoc = serde_json::from_slice(&raw)
+        .map_err(|e| format!("parse W101FindPlacements '{}': {e}", path.display()))?;
+    if doc.quests.is_empty() {
+        return Err(format!(
+            "W101FindPlacements '{}' has no quests",
+            path.display()
+        ));
+    }
+    Ok(doc)
+}
+
+/// Loads and validates every non-symlink `.json` routine graph under `dir`.
+pub fn inspect_legacy_routines_dir(dir: &Path) -> Result<Vec<LegacyRoutineSummary>, String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("read dir '{}': {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("dir entry: {e}"))?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("inspect '{}': {e}", path.display()))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(format!(
+            "no routine JSON files found in '{}'",
+            dir.display()
+        ));
+    }
+    let mut summaries = Vec::with_capacity(files.len());
+    for path in files {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let raw = read_bounded_non_symlink(&path, MAX_CATALOG_BYTES)?;
+        let text = String::from_utf8(raw)
+            .map_err(|_| format!("routine '{file_name}' is not valid UTF-8"))?;
+        match maelstrom_core::routine_graph::RoutineGraph::from_json(&text) {
+            Ok(graph) => {
+                let edge_count = graph.nodes.iter().map(|n| n.edges.len()).sum();
+                let validation = graph.validate();
+                summaries.push(LegacyRoutineSummary {
+                    file: file_name,
+                    id: graph.id,
+                    game_id: graph.game_id,
+                    start_node: graph.start_node,
+                    node_count: graph.nodes.len(),
+                    edge_count,
+                    valid: validation.is_ok(),
+                    error: validation.err().map(|e| e.to_string()),
+                });
+            }
+            Err(err) => {
+                summaries.push(LegacyRoutineSummary {
+                    file: file_name,
+                    id: String::new(),
+                    game_id: String::new(),
+                    start_node: String::new(),
+                    node_count: 0,
+                    edge_count: 0,
+                    valid: false,
+                    error: Some(err.to_string()),
+                });
+            }
+        }
+    }
+    Ok(summaries)
 }
 
 /// Loads and validates `Resources/ui_anchors.v1.json`.
@@ -1219,6 +1475,16 @@ mod tests {
         let goals = load_w101_goal_cards(&pm_res.join("W101GoalCards.json")).expect("goal cards");
         assert_eq!(goals.len(), 19);
         assert!(goals.iter().any(|g| g.id == "w101.goal.boss-cheat"));
+
+        let placements =
+            load_w101_find_placements(&pm_res.join("W101FindPlacements.json")).expect("placements");
+        assert_eq!(placements.schema_version, 1);
+        assert_eq!(placements.quests[0].title, "Iron Butterflies");
+        assert!(!placements.quests[0].areas.is_empty());
+
+        let routines = inspect_legacy_routines_dir(&pm_res.join("Routines")).expect("routines dir");
+        assert_eq!(routines.len(), 11);
+        assert!(routines.iter().all(|r| r.valid), "{routines:?}");
     }
 
     #[test]
