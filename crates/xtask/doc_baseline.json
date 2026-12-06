@@ -2,10 +2,10 @@
   "crates": {
     "maelstrom-core": {
       "missing_module_header": 0,
-      "undocumented_pub_types": 130
+      "undocumented_pub_types": 129
     },
     "maelstrom-fallback": {
-      "missing_module_header": 2,
+      "missing_module_header": 0,
       "undocumented_pub_types": 17
     },
     "maelstrom-ide": {

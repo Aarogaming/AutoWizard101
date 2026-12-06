@@ -1,3 +1,5 @@
+//! Bounded offline scenario evidence loader and stress-action replay runner for `maelstrom-combat-log`.
+
 use super::*;
 use maelstrom_core::combat_round::stress_action;
 use std::path::Path;

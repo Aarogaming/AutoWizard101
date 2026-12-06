@@ -75,6 +75,7 @@ impl PackStore {
     }
 }
 
+/// Spatial 2D entity entry indexed by [`RStarSpatialIndex`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexedEntity {
     pub id: String,

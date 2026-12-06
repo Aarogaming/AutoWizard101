@@ -78,7 +78,13 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "w101_pet_dance_exit_eval"
         | "w101_scoped_hook_dryrun"
         | "w101_fishing_step"
-        | "diego_build_recorded_pack" => McpToolPrivilege::Propose,
+        | "diego_build_recorded_pack"
+        | "evaluate_reflex_cycle"
+        | "w101_distill_demonstration"
+        | "w101_plan_inventory_cleanup"
+        | "w101_minigame_fishing_bridge"
+        | "w101_plan_navigation_leg"
+        | "w101_evaluate_autopilot_tick" => McpToolPrivilege::Propose,
         _ => McpToolPrivilege::Observe,
     }
 }
@@ -568,6 +574,64 @@ pub struct DiegoBuildRecordedPackArgs {
     pub replay_path: String,
     #[serde(default)]
     pub output_dir: Option<String>,
+}
+
+/// Arguments for `query_spatial_corridor`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QuerySpatialCorridorArgs {
+    #[serde(default)]
+    pub entities_json: String,
+    #[serde(default)]
+    pub min_x: f64,
+    #[serde(default)]
+    pub min_y: f64,
+    #[serde(default)]
+    pub max_x: f64,
+    #[serde(default)]
+    pub max_y: f64,
+    #[serde(default)]
+    pub redb_path: Option<String>,
+    #[serde(default)]
+    pub pack_key: Option<String>,
+}
+
+/// Arguments for `inspect_inventory_locks`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectInventoryLocksArgs {
+    #[serde(default)]
+    pub bgra_path: Option<String>,
+    #[serde(default)]
+    pub bgra_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub badge_rects: Vec<[f32; 4]>,
+}
+
+/// Arguments for `evaluate_reflex_cycle`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateReflexCycleArgs {
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub fill_bgra: Option<[u8; 4]>,
+    #[serde(default)]
+    pub now_ms: Option<f64>,
+    #[serde(default)]
+    pub is_focused: Option<bool>,
+    #[serde(default)]
+    pub click_norm: Option<[f32; 2]>,
+}
+
+/// Generic JSON payload wrapper for pure offline specialist evaluators.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SpecialistJsonPayloadArgs {
+    #[serde(default)]
+    pub request_json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1634,6 +1698,86 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<DiegoBuildRecordedPackArgs>,
     ) -> String {
         self.diego_build_recorded_pack_sync(&args.replay_path, args.output_dir.as_deref())
+    }
+
+    #[tool(
+        description = "Query 2D entity bounding-box corridors and optional redb PackStore entries offline (Observe)"
+    )]
+    async fn query_spatial_corridor(
+        &self,
+        Parameters(args): Parameters<QuerySpatialCorridorArgs>,
+    ) -> String {
+        self.query_spatial_corridor_sync(&args)
+    }
+
+    #[tool(
+        description = "Inspect Wizard101 backpack gold padlock badges on a saved or inline BGRA frame (Observe)"
+    )]
+    async fn inspect_inventory_locks(
+        &self,
+        Parameters(args): Parameters<InspectInventoryLocksArgs>,
+    ) -> String {
+        self.inspect_inventory_locks_sync(&args)
+    }
+
+    #[tool(
+        description = "Evaluate one deterministic offline ReflexCoordinator 3x3 pane + DispatchSupervisor cycle (Propose)"
+    )]
+    async fn evaluate_reflex_cycle(
+        &self,
+        Parameters(args): Parameters<EvaluateReflexCycleArgs>,
+    ) -> String {
+        self.evaluate_reflex_cycle_sync(&args)
+    }
+
+    #[tool(
+        description = "Distill recorded Wizard101 walkthrough samples into WorldTopologyPack corridors, portals, and SpellbookCards (Propose)"
+    )]
+    async fn w101_distill_demonstration(
+        &self,
+        Parameters(args): Parameters<SpecialistJsonPayloadArgs>,
+    ) -> String {
+        self.w101_distill_demonstration_sync(&args.request_json)
+    }
+
+    #[tool(
+        description = "Plan Wizard101 gear upgrades, native padlock whitelisting, and gold-safe backpack cleanup (Propose)"
+    )]
+    async fn w101_plan_inventory_cleanup(
+        &self,
+        Parameters(args): Parameters<SpecialistJsonPayloadArgs>,
+    ) -> String {
+        self.w101_plan_inventory_cleanup_sync(&args.request_json)
+    }
+
+    #[tool(
+        description = "Evaluate Wizard101 acoustic/kinematic fishing step via minigame_and_fishing_bridge JSON contract (Propose)"
+    )]
+    async fn w101_minigame_fishing_bridge(
+        &self,
+        Parameters(args): Parameters<SpecialistJsonPayloadArgs>,
+    ) -> String {
+        self.w101_minigame_fishing_bridge_sync(&args.request_json)
+    }
+
+    #[tool(
+        description = "Plan epoch-fenced Wizard101 navigation leg and 3-stage stall recovery via NavigationConductor (Propose)"
+    )]
+    async fn w101_plan_navigation_leg(
+        &self,
+        Parameters(args): Parameters<SpecialistJsonPayloadArgs>,
+    ) -> String {
+        self.w101_plan_navigation_leg_sync(&args.request_json)
+    }
+
+    #[tool(
+        description = "Evaluate one stateless Wizard101 quest/combat/dungeon autopilot tick with unread-vitals and Crown-Shop guards (Propose)"
+    )]
+    async fn w101_evaluate_autopilot_tick(
+        &self,
+        Parameters(args): Parameters<SpecialistJsonPayloadArgs>,
+    ) -> String {
+        self.w101_evaluate_autopilot_tick_sync(&args.request_json)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -3217,6 +3361,320 @@ impl MaelstromMcpServer {
         })
         .to_string()
     }
+
+    /// Evaluates 2D entity bounding-box corridor overlaps via [`maelstrom_core::pack_store::RStarSpatialIndex`]
+    /// and optionally reads an existing `redb` [`maelstrom_core::pack_store::PackStore`] key.
+    pub fn query_spatial_corridor_sync(&self, args: &QuerySpatialCorridorArgs) -> String {
+        if let Err(denied) = self.authorize_tool("query_spatial_corridor") {
+            return denied;
+        }
+        let entities: Vec<maelstrom_core::pack_store::IndexedEntity> =
+            if args.entities_json.trim().is_empty() {
+                Vec::new()
+            } else {
+                let Ok(val) = serde_json::from_str::<serde_json::Value>(&args.entities_json) else {
+                    return serde_json::json!({ "ok": false, "error": "invalid entities_json" })
+                        .to_string();
+                };
+                let Some(arr) = val.as_array() else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "entities_json must be a JSON array"
+                    })
+                    .to_string();
+                };
+                arr.iter()
+                    .filter_map(|item| {
+                        Some(maelstrom_core::pack_store::IndexedEntity {
+                            id: item.get("id")?.as_str()?.to_string(),
+                            x: item.get("x")?.as_f64()?,
+                            y: item.get("y")?.as_f64()?,
+                            radius: item.get("radius").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        })
+                    })
+                    .collect()
+            };
+        let index = maelstrom_core::pack_store::RStarSpatialIndex::bulk_load(entities);
+        let hits: Vec<serde_json::Value> = index
+            .query_corridor(args.min_x, args.min_y, args.max_x, args.max_y)
+            .into_iter()
+            .map(|e| {
+                serde_json::json!({
+                    "id": e.id,
+                    "x": e.x,
+                    "y": e.y,
+                    "radius": e.radius,
+                })
+            })
+            .collect();
+        let stored_pack = match (&args.redb_path, &args.pack_key) {
+            (Some(p), Some(k)) if std::path::Path::new(p).is_file() => {
+                match maelstrom_core::pack_store::PackStore::open(p).and_then(|s| s.get_json(k)) {
+                    Ok(val) => val,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": e }).to_string();
+                    }
+                }
+            }
+            _ => None,
+        };
+        serde_json::json!({
+            "ok": true,
+            "indexed_count": index.len(),
+            "hit_count": hits.len(),
+            "hits": hits,
+            "stored_pack": stored_pack,
+        })
+        .to_string()
+    }
+
+    /// Runs [`maelstrom_reflex::inventory_lock_vision::inspect_inventory_lock_badges`] on a saved
+    /// or inline BGRA frame.
+    pub fn inspect_inventory_locks_sync(&self, args: &InspectInventoryLocksArgs) -> String {
+        if let Err(denied) = self.authorize_tool("inspect_inventory_locks") {
+            return denied;
+        }
+        let bgra: Vec<u8> = if let Some(ref bytes) = args.bgra_bytes {
+            bytes.clone()
+        } else if let Some(ref path) = args.bgra_path {
+            if path.trim().is_empty() {
+                return serde_json::json!({ "ok": false, "error": "bgra_path or bgra_bytes required" })
+                    .to_string();
+            }
+            match std::fs::read(path) {
+                Ok(b) => b,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("read '{path}': {e}") })
+                        .to_string()
+                }
+            }
+        } else {
+            return serde_json::json!({ "ok": false, "error": "bgra_path or bgra_bytes required" })
+                .to_string();
+        };
+        let rects: Vec<(f32, f32, f32, f32)> = args
+            .badge_rects
+            .iter()
+            .map(|r| (r[0], r[1], r[2], r[3]))
+            .collect();
+        let obs = maelstrom_reflex::inventory_lock_vision::inspect_inventory_lock_badges(
+            &bgra,
+            args.width,
+            args.height,
+            &rects,
+        );
+        let items: Vec<serde_json::Value> = obs
+            .into_iter()
+            .map(|o| {
+                serde_json::json!({
+                    "slot_index": o.slot_index,
+                    "is_locked": o.is_locked,
+                    "gold_ratio": o.gold_ratio,
+                    "mean_luma": o.mean_luma,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "ok": true,
+            "count": items.len(),
+            "observations": items,
+        })
+        .to_string()
+    }
+
+    /// Evaluates one deterministic offline [`maelstrom_reflex::reflex_coordinator::ReflexCoordinator`]
+    /// cycle over a synthetic BGRA frame without touching OS capture or input.
+    pub fn evaluate_reflex_cycle_sync(&self, args: &EvaluateReflexCycleArgs) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_reflex_cycle") {
+            return denied;
+        }
+        let width = args.width.unwrap_or(320).clamp(64, 1920);
+        let height = args.height.unwrap_or(180).clamp(64, 1080);
+        let cfg = maelstrom_reflex::reflex_coordinator::ReflexCoordinatorConfig {
+            viewport_width: width,
+            viewport_height: height,
+            ..Default::default()
+        };
+        let mut coord = maelstrom_reflex::reflex_coordinator::ReflexCoordinator::new(cfg);
+        let px = args.fill_bgra.unwrap_or([32, 48, 64, 255]);
+        let mut frame = Vec::with_capacity((width as usize) * (height as usize) * 4);
+        for _ in 0..(width * height) {
+            frame.extend_from_slice(&px);
+        }
+        let now_ms = args.now_ms.unwrap_or(100.0);
+        let _ = coord.push_raw_frame(
+            (now_ms.max(0.0) * 1_000.0) as u64,
+            width,
+            height,
+            maelstrom_reflex::pane_subscription::PixelFormat::Bgra8,
+            &frame,
+        );
+        if let Some([nx, ny]) = args.click_norm {
+            let _ = coord.queue_normalized_click(
+                maelstrom_core::viewport_grid::NormalizedPoint::new_clamped(nx, ny),
+                1,
+                None,
+            );
+        }
+        let out = coord.step_cycle(now_ms, args.is_focused.unwrap_or(true), false, true);
+        serde_json::json!({
+            "ok": true,
+            "supervisor_state": format!("{:?}", out.supervisor_state),
+            "in_combat": out.in_combat,
+            "is_loading": out.is_loading,
+            "is_quiet": out.is_quiet,
+            "events_emitted": out.events.len(),
+        })
+        .to_string()
+    }
+
+    /// Distills recorded Wizard101 walkthrough samples via
+    /// [`maelstrom_w101::demonstration_pack_distiller::distill_demonstration`].
+    pub fn w101_distill_demonstration_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("w101_distill_demonstration") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            let req: maelstrom_w101::demonstration_pack_distiller::DemonstrationDistillRequest =
+                match serde_json::from_str(request_json) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": format!("invalid request_json: {e}") })
+                            .to_string()
+                    }
+                };
+            let pack = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
+            let outcome =
+                maelstrom_w101::demonstration_pack_distiller::distill_demonstration(pack, &req);
+            serde_json::json!({
+                "ok": true,
+                "session_name": outcome.session_name,
+                "anchors_distilled": outcome.anchors_distilled,
+                "portal_links_distilled": outcome.portal_links_distilled,
+                "synthesized_cards": outcome.synthesized_cards.len(),
+            })
+            .to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
+    /// Plans Wizard101 gear upgrades and native item-lock cleanup via
+    /// [`maelstrom_w101::inventory_manager::InventoryManager::plan_cleanup`].
+    pub fn w101_plan_inventory_cleanup_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("w101_plan_inventory_cleanup") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            let snap: maelstrom_w101::inventory_manager::InventorySnapshot =
+                match serde_json::from_str(request_json) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": format!("invalid request_json: {e}") })
+                            .to_string()
+                    }
+                };
+            let mgr = maelstrom_w101::inventory_manager::InventoryManager::default();
+            let plan = mgr.plan_cleanup(&snap);
+            serde_json::json!({ "ok": true, "plan": plan }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
+    /// Evaluates a JSON fishing step via [`maelstrom_w101::minigame_and_fishing_bridge::evaluate_fishing_step`].
+    pub fn w101_minigame_fishing_bridge_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("w101_minigame_fishing_bridge") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            let req: maelstrom_w101::minigame_and_fishing_bridge::FishingStepRequest =
+                match serde_json::from_str(request_json) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": format!("invalid request_json: {e}") })
+                            .to_string()
+                    }
+                };
+            let decision = maelstrom_w101::minigame_and_fishing_bridge::evaluate_fishing_step(&req);
+            serde_json::json!({ "ok": true, "decision": decision }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
+    /// Plans one epoch-fenced Wizard101 navigation leg via
+    /// [`maelstrom_w101::navigation_conductor::NavigationConductor::plan_next_leg`].
+    pub fn w101_plan_navigation_leg_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("w101_plan_navigation_leg") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            let req: maelstrom_w101::navigation_conductor::NavigationLegRequest =
+                match serde_json::from_str(request_json) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": format!("invalid request_json: {e}") })
+                            .to_string()
+                    }
+                };
+            let pack = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
+            let leg = maelstrom_w101::navigation_conductor::NavigationConductor::plan_next_leg(
+                &pack, &req,
+            );
+            serde_json::json!({ "ok": true, "leg": leg }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
+
+    /// Evaluates one stateless Wizard101 quest/combat/dungeon autopilot tick via
+    /// [`maelstrom_w101::quest_combat_autopilot::AutopilotOrchestrator::evaluate_tick`].
+    pub fn w101_evaluate_autopilot_tick_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("w101_evaluate_autopilot_tick") {
+            return denied;
+        }
+        #[cfg(feature = "w101-builtin")]
+        {
+            let req: maelstrom_w101::quest_combat_autopilot::AutopilotTickRequest =
+                match serde_json::from_str(request_json) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({ "ok": false, "error": format!("invalid request_json: {e}") })
+                            .to_string()
+                    }
+                };
+            let knowledge =
+                maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default();
+            let topology = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
+            let decision =
+                maelstrom_w101::quest_combat_autopilot::AutopilotOrchestrator::evaluate_tick(
+                    &req, &knowledge, &topology,
+                );
+            serde_json::json!({ "ok": true, "decision": decision }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
+    }
 }
 
 /// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
@@ -3421,6 +3879,14 @@ impl MaelstromMcpServer {
             "inspect_legacy_routines" => call_param!(inspect_legacy_routines),
             "diego_observe_frames" => call_param!(diego_observe_frames),
             "diego_build_recorded_pack" => call_param!(diego_build_recorded_pack),
+            "query_spatial_corridor" => call_param!(query_spatial_corridor),
+            "inspect_inventory_locks" => call_param!(inspect_inventory_locks),
+            "evaluate_reflex_cycle" => call_param!(evaluate_reflex_cycle),
+            "w101_distill_demonstration" => call_param!(w101_distill_demonstration),
+            "w101_plan_inventory_cleanup" => call_param!(w101_plan_inventory_cleanup),
+            "w101_minigame_fishing_bridge" => call_param!(w101_minigame_fishing_bridge),
+            "w101_plan_navigation_leg" => call_param!(w101_plan_navigation_leg),
+            "w101_evaluate_autopilot_tick" => call_param!(w101_evaluate_autopilot_tick),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -3651,7 +4117,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 72);
+        assert_eq!(server.tool_router.list_all().len(), 80);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -3911,20 +4377,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 72);
+        assert_eq!(catalog.len(), 80);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            44
+            46
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            27
+            33
         );
         assert_eq!(
             catalog
@@ -4187,13 +4653,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 72);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 80);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":72"));
+            .contains("\"tool_count\":80"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -4214,7 +4680,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 72);
+        assert_eq!(tools.len(), 80);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -4233,5 +4699,103 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.0, -32602);
         assert!(err.1.starts_with("Unknown tool:"));
+    }
+
+    #[test]
+    fn orphaned_core_reflex_and_w101_modules_execute_through_mcp_tools() {
+        let server = MaelstromMcpServer::new(vec!["w101".into()]);
+
+        // 1. `maelstrom_core::pack_store::RStarSpatialIndex`
+        let corr: serde_json::Value = serde_json::from_str(&server.query_spatial_corridor_sync(
+            &QuerySpatialCorridorArgs {
+                entities_json: r#"[{"id":"mob-a","x":10.0,"y":5.0,"radius":2.0},{"id":"mob-b","x":95.0,"y":95.0,"radius":1.0}]"#.into(),
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 20.0,
+                max_y: 20.0,
+                redb_path: None,
+                pack_key: None,
+            },
+        ))
+        .expect("corridor json");
+        assert_eq!(corr["ok"], true, "{corr}");
+        assert_eq!(corr["hit_count"], 1, "{corr}");
+
+        // 2. `maelstrom_reflex::inventory_lock_vision`
+        let mut bgra = Vec::with_capacity(16 * 16 * 4);
+        for _ in 0..(16 * 16) {
+            bgra.extend_from_slice(&[20, 195, 245, 255]); // bright gold padlock pixel
+        }
+        let locks: serde_json::Value = serde_json::from_str(&server.inspect_inventory_locks_sync(
+            &InspectInventoryLocksArgs {
+                bgra_path: None,
+                bgra_bytes: Some(bgra),
+                width: 16,
+                height: 16,
+                badge_rects: vec![[0.0, 0.0, 1.0, 1.0]],
+            },
+        ))
+        .expect("locks json");
+        assert_eq!(locks["ok"], true, "{locks}");
+        assert_eq!(locks["observations"][0]["is_locked"], true, "{locks}");
+
+        // 3. `maelstrom_reflex::reflex_coordinator`
+        let cyc: serde_json::Value = serde_json::from_str(&server.evaluate_reflex_cycle_sync(
+            &EvaluateReflexCycleArgs {
+                width: Some(320),
+                height: Some(180),
+                fill_bgra: Some([40, 50, 60, 255]),
+                now_ms: Some(120.0),
+                is_focused: Some(true),
+                click_norm: None,
+            },
+        ))
+        .expect("reflex cycle json");
+        assert_eq!(cyc["ok"], true, "{cyc}");
+
+        // 4–8. `maelstrom_w101` specialist bridges (`w101-builtin` enabled vs disabled fail-closed).
+        let distill: serde_json::Value = serde_json::from_str(
+            &server.w101_distill_demonstration_sync(
+                r#"{"session_name":"CommonsWalk","samples":[{"timestamp_ms":0.0,"zone":"COMMONS","x":0.0,"y":0.0,"z":0.0},{"timestamp_ms":500.0,"zone":"UNICORN_WAY","x":10.0,"y":5.0,"z":0.0}]}"#,
+            ),
+        )
+        .expect("distill json");
+        let inv: serde_json::Value =
+            serde_json::from_str(&server.w101_plan_inventory_cleanup_sync("{}")).expect("inv json");
+        let fish: serde_json::Value =
+            serde_json::from_str(&server.w101_minigame_fishing_bridge_sync(
+                r#"{"now_ms":1050.0,"waiting_for_bite":true,"splash_cue_timestamp_ms":1000.0}"#,
+            ))
+            .expect("fish json");
+        let nav: serde_json::Value = serde_json::from_str(&server.w101_plan_navigation_leg_sync(
+            r#"{"current_zone":"COMMONS","goal_zone":"UNICORN_WAY"}"#,
+        ))
+        .expect("nav json");
+        let auto: serde_json::Value = serde_json::from_str(
+            &server.w101_evaluate_autopilot_tick_sync(
+                r#"{"snapshot":{"active_ui_prompt_text":"Buy with Crowns?","is_safe_from_mobs":true}}"#,
+            ),
+        )
+        .expect("auto json");
+
+        #[cfg(feature = "w101-builtin")]
+        {
+            assert_eq!(distill["ok"], true, "{distill}");
+            assert_eq!(distill["portal_links_distilled"], 1, "{distill}");
+            assert_eq!(inv["ok"], true, "{inv}");
+            assert_eq!(fish["ok"], true, "{fish}");
+            assert_eq!(fish["decision"]["StrikeBobber"]["key"], "SPACE", "{fish}");
+            assert_eq!(nav["ok"], true, "{nav}");
+            assert_eq!(auto["ok"], true, "{auto}");
+            assert_eq!(auto["decision"]["crown_blocked"], true, "{auto}");
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            assert_eq!(distill["ok"], false);
+            assert_eq!(inv["ok"], false);
+            assert_eq!(fish["ok"], false);
+            assert_eq!(nav["ok"], false);
+            assert_eq!(auto["ok"], false);
+        }
     }
 }

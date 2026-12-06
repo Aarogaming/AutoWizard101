@@ -1,3 +1,5 @@
+//! Legacy Bazaar reagent search stub retained for historical reference; unwired in runtime.
+
 use crate::player_controller::PlayerController;
 use maelstrom_core::viewport_grid::PixelPoint as Point;
 use std::fs;
