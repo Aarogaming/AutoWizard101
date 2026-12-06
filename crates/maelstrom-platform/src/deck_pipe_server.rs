@@ -1776,6 +1776,44 @@ impl RustJobDeckHost {
         receipt_str
     }
 
+    /// Ends the current workspace's session before another workspace replaces it: releases the
+    /// input lease, disconnects the window and drops the deck, resources and quest planners.
+    /// Pause and stop latches are left as they are. Fails, so the caller keeps the old selection,
+    /// when input cleanup cannot be confirmed; the session stays ended either way.
+    fn end_session_for_workspace_switch(&mut self) -> Result<(), String> {
+        let held = self.lease.take();
+        let had_lease = held.is_some();
+        let released = held.map_or(Ok(()), |lease| lease.release());
+        self.switch_target(None);
+        self.deck.clear();
+        #[cfg(feature = "w101-builtin")]
+        self.fetch_quest_sessions.clear();
+        // Publish only what changes, so an idle switch consumes no data-service sequence.
+        let resources = self.data_server.categorized.resources();
+        let cleared = maelstrom_core::data_service::ResourcesDomainState {
+            revision: resources.revision,
+            ..Default::default()
+        };
+        if *resources != cleared {
+            let encoded = serde_json::to_string(&cleared)
+                .map_err(|e| format!("encode cleared resources: {e}"))?;
+            self.data_server
+                .publish_domain_json_with_delivery(
+                    maelstrom_core::data_service::DataTopic::Resources as u32,
+                    &encoded,
+                )
+                .map_err(|e| format!("clear resources: {e}"))?;
+        }
+        if had_lease {
+            self.publish_host_governance("WorkspaceSwitch");
+        }
+        released.map_err(|e| format!("workspace switch refused: lease release failed: {e}"))?;
+        if self.data_root.join("input-recovery-required.txt").exists() {
+            return Err("workspace switch refused: input recovery required".to_string());
+        }
+        Ok(())
+    }
+
     fn switch_target(&mut self, hwnd: Option<u64>) {
         if hwnd.is_some() && self.connected_hwnd == hwnd {
             return;
@@ -2561,6 +2599,16 @@ impl RustJobDeckHost {
                                     .to_string();
                             }
                         }
+                        let switched_workspace = self
+                            .selected_workspace
+                            .as_deref()
+                            .is_some_and(|prev| prev != slug);
+                        if switched_workspace {
+                            if let Err(err) = self.end_session_for_workspace_switch() {
+                                return serde_json::json!({ "ok": false, "error": err })
+                                    .to_string();
+                            }
+                        }
                         let mut discovered_sidecars = Vec::new();
                         let knowledge_sync = if let Some(games_dir) =
                             self.mcp.games_dir().map(|p| p.to_path_buf())
@@ -2587,16 +2635,6 @@ impl RustJobDeckHost {
                         } else {
                             None
                         };
-                        let switched_workspace = self
-                            .selected_workspace
-                            .as_deref()
-                            .is_some_and(|prev| prev != slug);
-                        #[cfg(feature = "w101-builtin")]
-                        if switched_workspace {
-                            self.fetch_quest_sessions.clear();
-                        }
-                        #[cfg(not(feature = "w101-builtin"))]
-                        let _ = switched_workspace;
                         self.selected_workspace = Some(slug.to_string());
                         let sidecars_json: Vec<serde_json::Value> = discovered_sidecars
                             .iter()
@@ -12992,6 +13030,83 @@ mod tests {
         assert_eq!(stale_state.zone_name, None);
         assert_eq!(stale_state.combat_active, None);
         assert_eq!(stale_state.position, None);
+    }
+
+    #[test]
+    fn switching_workspace_ends_the_old_session_and_refuses_without_confirmed_cleanup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let games = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let base_ms: u64 = 1_796_346_793_000;
+        let mut host = RustJobDeckHost::open(dir.path(), Some(games), None, 100)
+            .expect("open host")
+            .with_wall_clock(move || base_ms + 800);
+        let mut call = |request: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(&request.to_string(), 101)).expect("json")
+        };
+        let select = |slug: &str| serde_json::json!({ "command": "adapter-select", "slug": slug });
+        let lease = serde_json::json!({ "command": "lease-status" });
+        let snapshot = serde_json::json!({ "command": "snapshot", "arguments": {} });
+
+        assert_eq!(call(select("w101"))["ok"], true);
+        assert_eq!(
+            call(serde_json::json!({ "command": "lease-acquire" }))["ok"],
+            true
+        );
+        assert_eq!(
+            call(serde_json::json!({ "command": "deck-add", "card": "old-card" }))["ok"],
+            true
+        );
+        let ingested = call(serde_json::json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "observation_id": "a-1",
+                    "game_id": "wizard101",
+                    "provider_id": "probe-a",
+                    "provider_present": true,
+                    "target_pid": 1001,
+                    "target_hwnd": 4096,
+                    "captured_ms": base_ms
+                },
+                "zone": "WizardCity/WC_Hub",
+                "booleans": { "in_combat": true },
+                "observed_vitals": { "health_ratio": 0.5 }
+            }
+        }));
+        assert_eq!(ingested["ok"], true, "{ingested}");
+        assert!(!call(snapshot.clone())["result"]["facts"].is_null());
+
+        // Reselecting the same workspace and a rejected selection keep the session.
+        assert_eq!(call(select("w101"))["ok"], true);
+        assert_eq!(call(select("no-such-workspace"))["ok"], false);
+        assert_eq!(call(lease.clone())["held"], true);
+
+        // A to B and back: nothing from the first A session survives.
+        for slug in ["dodge", "w101"] {
+            let switched = call(select(slug));
+            assert_eq!(switched["ok"], true, "{switched}");
+            assert_eq!(call(lease.clone())["held"], false);
+            let facts = call(snapshot.clone());
+            assert!(facts["result"]["facts"].is_null(), "{facts}");
+            let deck = call(serde_json::json!({ "command": "deck-remove", "card": "absent" }));
+            assert_eq!(deck["cards"], serde_json::json!([]));
+        }
+        let deck = call(serde_json::json!({ "command": "deck-add", "card": "new-card" }));
+        assert_eq!(deck["cards"], serde_json::json!(["new-card"]));
+
+        // An unconfirmed cleanup keeps the old selection.
+        std::fs::write(dir.path().join("input-recovery-required.txt"), "test").expect("notice");
+        let refused = call(select("dodge"));
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("input recovery required"));
+        let status = call(serde_json::json!({ "command": "status" }));
+        assert!(status.to_string().contains(r#""w101""#), "{status}");
+        assert!(!status.to_string().contains(r#""dodge""#), "{status}");
+        let vitals = &host.data_server.categorized.resources().observed_vitals;
+        assert_eq!(vitals.health_ratio, None, "old vitals survived the switch");
     }
 
     #[test]
