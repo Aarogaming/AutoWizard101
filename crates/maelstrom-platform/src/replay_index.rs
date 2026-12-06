@@ -1,6 +1,21 @@
 //! `replay_index`: Embedded SQLite WAL replay metadata index (`PROP-REPLAY-IDX-01`)
 //! storing `EpisodeProvenanceHeader` + `ach_hypothesis` for instant Studio queries.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.replay.index",
+        inputs: &["episode-headers", "evidence"],
+        outputs: &["query-results"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::path::Path;
 
 use maelstrom_core::decision_record::EvidenceChain;

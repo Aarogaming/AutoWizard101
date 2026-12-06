@@ -1,5 +1,20 @@
 //! Window calibration ported from rust_port / ClientOperationsCalibrator.cs.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.window.calibrate",
+        inputs: &["window-geometry"],
+        outputs: &["calibration-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

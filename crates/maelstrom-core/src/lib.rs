@@ -54,6 +54,7 @@ pub mod maelstrom_vm;
 pub mod memory_reader;
 pub mod mimicry;
 pub mod mission;
+pub mod module_registries;
 pub mod mpck;
 pub mod mpck_si_bridge;
 pub mod multi_radix_frame;

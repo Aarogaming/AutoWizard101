@@ -11,6 +11,21 @@
 //! The live Wizard101 client does not use a state-space GOAP engine; its native navigation
 //! is driven by linear quest goal indices resolved through `QuestHelperThread` and nav meshes.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.planning.goap",
+        inputs: &["world-state", "actions", "goal"],
+        outputs: &["action-plan"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

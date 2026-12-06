@@ -8,6 +8,21 @@
 //! - Supported Read-Only Commands: `capabilities`, `catalog`, `state`, `snapshot`.
 //! - Safety Guarantee: Read-only; no actions dispatched; no state simulated.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.bridge.host-read",
+        inputs: &["pipe-replies"],
+        outputs: &["host-state"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;

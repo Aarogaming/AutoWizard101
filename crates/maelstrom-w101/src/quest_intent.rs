@@ -20,6 +20,24 @@
 //!   expiry strictly from caller-supplied monotonic timestamps (`entered_ms`, `now_ms`), staying
 //!   held fail-closed on non-monotonic timestamps (`now_ms < entered_ms`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.quest.intent-gate",
+        inputs: &["objective-text", "quest-allowlist"],
+        outputs: &["quest-fact", "offer-decision"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Intent,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};

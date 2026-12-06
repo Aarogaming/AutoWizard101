@@ -4,6 +4,21 @@
 //! traversal (`PROP-MENU-GRAPH-01`) unifying 2D menu/dialog/inventory traversal across desktop
 //! apps, W101, Skyrim, Tropico, and Minecraft inventories.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.ui.modal-transaction",
+        inputs: &["menu-graph", "observations"],
+        outputs: &["step-proposal", "phase"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

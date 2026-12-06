@@ -1,5 +1,20 @@
 //! Measured totals from the wizard's equipment sheet, keyed by the spell's school.
 //! Ratings are retained in their displayed units. They never imply a critical probability.
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.equipment-profile",
+        inputs: &["equipment-sheet-totals"],
+        outputs: &["bound-evaluator"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use super::{CombatCoachCard, CombatCoachSnapshot};
 use crate::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool, SpellCardType};
 use alloc::{collections::BTreeMap, string::String};

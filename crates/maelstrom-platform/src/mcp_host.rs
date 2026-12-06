@@ -2,6 +2,24 @@
 //! wired to workspace manifest validation (`AdapterManifest`), SQLite WAL replay
 //! index (`ReplayIndexStore`), <1 ms ACH diagnosis, and `WasmAdapterHost`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.host.mcp",
+        inputs: &["tool-calls"],
+        outputs: &["tool-results"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Knowledge,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::path::PathBuf;
 
 use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence};

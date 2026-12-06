@@ -13,6 +13,21 @@
 //! workspace artifacts in memory as a FIPS 180-4 SHA-256 [`CandidatePatchSet`]
 //! (`virtual_patch.rs`). Never mutates on-disk manifests or promotes anything to `Verified`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.autofill.from-demonstration",
+        inputs: &["demonstration-trace", "knowledge-snapshot"],
+        outputs: &["candidate-patch", "repeated-pairs"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};

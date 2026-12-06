@@ -8,6 +8,19 @@
 //! 5. `Actions`: Registered capabilities, active operation/input lease, latches, and last receipt.
 //! 6. `Governance`: Operating mode, dispatch gate state, recovery phase, and backend safety policy.
 
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.data.categorized-store",
+        inputs: &["domain-publications"],
+        outputs: &["topic-snapshots"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

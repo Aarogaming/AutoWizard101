@@ -45,8 +45,13 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         "w101.minigame.silver-chest",
         "w101.economy.craft-and-trade",
         "w101.gardening.session",
+        "w101.housing.planting",
+        "w101.housing.castle-magic",
     ],
 };
+
+use crate::castle_housing_and_plot_engine::{PlantingStep, PlantingStepRequest};
+use crate::castle_magic_and_estate_orchestrator::{CastleMagicStep, CastleMagicStepRequest};
 
 use crate::bazaar_and_crafting_orchestrator::{CraftStep, CraftStepRequest};
 use crate::combat_session_orchestrator::{TurnExecute, TurnExecutionRequest};
@@ -1179,20 +1184,26 @@ impl AutonomousGameEngine {
             self.state = EngineState::CastleHousingPlot;
             let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let current_energy = self.cantrip_energy().0;
-            let house_step = self.housing_engine.step(
-                now_ms,
-                current_energy,
-                prompt_text,
-                self.active_seed_spec.as_ref(),
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<PlantingStep, _>(
+                &mut self.housing_engine,
+                PlantingStepRequest {
+                    now_ms,
+                    current_energy,
+                    prompt_text,
+                    target_seed: self.active_seed_spec.as_ref(),
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            housing_phase = Some(house_step.phase);
-            events.extend(house_step.events.clone());
-            if house_step.crown_blocked {
-                crown_purchase_blocked = true;
+            self.refused_call = called.as_ref().err().copied();
+            if let Ok(house_step) = called {
+                housing_phase = Some(house_step.phase);
+                events.extend(house_step.events.clone());
+                if house_step.crown_blocked {
+                    crown_purchase_blocked = true;
+                }
+                housing_step_output = Some(house_step);
             }
-            housing_step_output = Some(house_step);
         } else if self.state == EngineState::CastleMagicEstate
             || self.castle_magic_orchestrator.phase() != CastleMagicPhase::Inactive
         {
@@ -1218,19 +1229,28 @@ impl AutonomousGameEngine {
             self.state = EngineState::CastleMagicEstate;
             let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let player_pos = current_pose.map(|p| (p.x, p.y, 0.0));
-            let magic_step = self.castle_magic_orchestrator.step(
-                now_ms,
-                player_pos,
-                prompt_text,
-                &self.supervisor,
-                verified,
+            let called = self.capabilities.call_mut::<CastleMagicStep, _>(
+                &mut self.castle_magic_orchestrator,
+                CastleMagicStepRequest {
+                    now_ms,
+                    player_pos,
+                    prompt_text,
+                    supervisor: &self.supervisor,
+                    verified,
+                },
             );
-            castle_magic_phase = Some(magic_step.phase);
-            events.extend(magic_step.events.clone());
-            if magic_step.crown_blocked {
-                crown_purchase_blocked = true;
+            self.refused_call = called.as_ref().err().copied();
+            match called {
+                Ok(magic_step) => {
+                    castle_magic_phase = Some(magic_step.phase);
+                    events.extend(magic_step.events.clone());
+                    if magic_step.crown_blocked {
+                        crown_purchase_blocked = true;
+                    }
+                    castle_magic_step_output = Some(magic_step);
+                }
+                Err(_) => events.extend(self.castle_magic_orchestrator.stop()),
             }
-            castle_magic_step_output = Some(magic_step);
         } else if let Some(sub_res) =
             if !crown_purchase_blocked && !self.subsystem_registry.is_empty() {
                 let ctx = PerceptionContext {
@@ -3541,6 +3561,88 @@ mod tests {
             CantripDispatchDecision::UnlockChest { .. }
         ));
         assert_eq!(engine.cantrip_energy(), (45, 50)); // 5 energy consumed
+    }
+
+    #[test]
+    fn withdrawn_providers_are_not_stepped() {
+        type Start = fn(&mut AutonomousGameEngine);
+        let cases: [(&str, &str, bool, Start); 6] = [
+            (
+                crate::combat_session_orchestrator::REGISTRY.module,
+                "w101.combat.turn-execution",
+                true,
+                |_| {},
+            ),
+            (
+                crate::silver_chest_orchestrator::REGISTRY.module,
+                "w101.minigame.silver-chest",
+                false,
+                |e| e.start_silver_chest(None, 0.0).expect("starts"),
+            ),
+            (
+                crate::bazaar_and_crafting_orchestrator::REGISTRY.module,
+                "w101.economy.craft-and-trade",
+                false,
+                |e| {
+                    let recipe = starter_novice_dagger();
+                    let station = recipe.station_required;
+                    e.start_crafting(recipe, station);
+                },
+            ),
+            (
+                crate::gardening_session_orchestrator::REGISTRY.module,
+                "w101.gardening.session",
+                false,
+                |e| e.start_gardening(),
+            ),
+            (
+                crate::castle_housing_and_plot_engine::REGISTRY.module,
+                "w101.housing.planting",
+                false,
+                |e| e.start_housing_plot(None),
+            ),
+            (
+                crate::castle_magic_and_estate_orchestrator::REGISTRY.module,
+                "w101.housing.castle-magic",
+                false,
+                |e| e.start_castle_magic(),
+            ),
+        ];
+        for (module, capability, in_combat, start) in cases {
+            let mut engine = setup_test_engine();
+            let mut withdrawn = crate::module_registries::registry();
+            assert!(withdrawn.unregister(module));
+            engine.adopt_capabilities(&withdrawn);
+            start(&mut engine);
+            let visual = VisualReflexInput::new(in_combat, false, true, Some(1.0), Some(1.0));
+            let out = engine.step(
+                50.0,
+                visual,
+                None,
+                &[],
+                None,
+                None,
+                None,
+                None,
+                true,
+                false,
+                true,
+            );
+            assert_eq!(
+                engine.refused_call(),
+                Some(CallError::Unprovided(capability)),
+                "{capability} in {:?}",
+                out.state
+            );
+            // Releases of keys another mode held are expected; nothing may be pressed or moved.
+            assert!(
+                out.events
+                    .iter()
+                    .all(|e| matches!(e, InputEvent::KeyUp { .. } | InputEvent::MouseUp { .. })),
+                "{capability}: {:?}",
+                out.events
+            );
+        }
     }
 
     #[test]

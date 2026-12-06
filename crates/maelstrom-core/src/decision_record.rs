@@ -4,6 +4,21 @@
 //! records explicit `Unknown` feature values, preserves `Predicted` vs. `ObservedVerified` outcome
 //! labels, and supports deterministic offline counterfactual replay across weight candidates.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.decision.feature-score",
+        inputs: &["candidate-features", "weights"],
+        outputs: &["eligible-ranking", "decision-record"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;

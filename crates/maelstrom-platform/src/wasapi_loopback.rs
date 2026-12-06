@@ -2,6 +2,21 @@
 //! (`VAD\Process_Loopback`, `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`),
 //! matching `ProjectMaelstrom.Utilities.ProcessAudioCapture` with zero microphone fallback.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.audio.process-loopback",
+        inputs: &["pid"],
+        outputs: &["pcm-samples", "cue-energy"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 pub const VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK: &str = r"VAD\Process_Loopback";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,7 +21,40 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.housing.castle-magic` capability: advance the castle magic session by one step.
+pub struct CastleMagicStep;
+
+/// The arguments of [`CastleMagicAndEstateOrchestrator::step`].
+pub struct CastleMagicStepRequest<'a> {
+    pub now_ms: f64,
+    pub player_pos: Option<(f64, f64, f64)>,
+    pub prompt_text: Option<&'a str>,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for CastleMagicStep {
+    const ID: &'static str = "w101.housing.castle-magic";
+    type Request<'a> = CastleMagicStepRequest<'a>;
+    type Response = CastleMagicStepReceipt;
+}
+
+impl CapabilityProviderMut<CastleMagicStep> for CastleMagicAndEstateOrchestrator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: CastleMagicStepRequest<'_>) -> CastleMagicStepReceipt {
+        self.step(
+            r.now_ms,
+            r.player_pos,
+            r.prompt_text,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

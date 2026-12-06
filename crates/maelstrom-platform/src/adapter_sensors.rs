@@ -9,6 +9,21 @@
 //! sensor kinds become `SensorFactValue::Unknown`, while ROI resolution rejects
 //! unknown anchors or scale modes instead of guessing a rectangle.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.sensors.manifest-evaluate",
+        inputs: &["bgra-frame", "adapter-manifest"],
+        outputs: &["sensor-facts"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 
 use maelstrom_core::adapter_manifest::{AdapterManifest, SensorBinding};

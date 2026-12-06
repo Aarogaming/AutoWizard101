@@ -9,6 +9,21 @@
 //!    executes the refill interaction upon arrival, restores potion inventory, and automatically resumes
 //!    the interrupted quest.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.vitals.recover",
+        inputs: &["health", "mana", "potion-count"],
+        outputs: &["recovery-action"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

@@ -6,6 +6,21 @@
 //! 3. [`StrictTemplateValidator`] — fails fast at initialization with exit code `2` on missing vars.
 //! 4. [`VisionCircuitBreaker`] — trips stalled/timed-out OCR into `Degraded` fallback without blocking.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.guards.negative-contracts",
+        inputs: &["task-ingest", "ticks"],
+        outputs: &["ingest-verdict", "poll-delay"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};

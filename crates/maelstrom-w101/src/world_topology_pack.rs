@@ -5,6 +5,21 @@
 //! into a JSON-serializable pack (`world_topology.json`) loadable via `OnboardingRegistry` and
 //! `MaelstromDataHub`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.world.topology",
+        inputs: &["zone-name", "anchor-query"],
+        outputs: &["zone-path", "anchor"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec;

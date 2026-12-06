@@ -4,6 +4,21 @@
 //! is in the hand the reader saw, under that name and castable. Anything absent or ambiguous fails
 //! its check. It only reads two files and grants no live action authority.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.combat.decision-check",
+        inputs: &["engine-decision", "saved-observation"],
+        outputs: &["verdict"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs;
 use std::io::Read;
 use std::path::Path;

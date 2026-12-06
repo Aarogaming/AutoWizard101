@@ -7,6 +7,24 @@
 //! 3. Auto-swaps `MobAoE` -> `BossFeint` / `SchoolPrism` before boss floors (and back to `MobAoE` on mob floors).
 //! 4. Handles dungeon puzzle prompts (braziers, levers, crystals) and multi-floor advancement.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.dungeon.interior-decide",
+        inputs: &["dungeon-context"],
+        outputs: &["dungeon-action"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Resources,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};

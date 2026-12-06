@@ -2,6 +2,21 @@
 //! `ach_diagnosis`: Sub-millisecond Analysis of Competing Hypotheses (ACH)
 //! matrix for diagnosing `CardWatchdog` trips without blind retries or VLM dumps.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.diagnosis.competing-hypotheses",
+        inputs: &["sensor-evidence"],
+        outputs: &["failure-hypothesis"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 use crate::predictive_rollout::PredictionFailureCause;

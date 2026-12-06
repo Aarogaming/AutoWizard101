@@ -6,6 +6,21 @@
 //! second host, lease, or recorder. Window discovery matches strictly against enumerated
 //! executable basenames (`QueryFullProcessImageNameW`), never raw window-title guessing.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.onboard.attach",
+        inputs: &["attach-packet", "windows"],
+        outputs: &["attach-report"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs;
 use std::path::Path;
 

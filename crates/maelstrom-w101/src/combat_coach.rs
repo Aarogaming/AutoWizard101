@@ -3,6 +3,21 @@
 //! The caller binds a verified observation or replay to stable subjects. A
 //! suggestion carries no input permission or click geometry.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.coach-suggest",
+        inputs: &["observed-turn", "caller-context"],
+        outputs: &["card-suggestion"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 pub mod enchantment;
 pub mod profile;
 

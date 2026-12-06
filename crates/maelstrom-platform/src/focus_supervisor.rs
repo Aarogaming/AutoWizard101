@@ -18,6 +18,21 @@
 //!      - Explicit user command (emergency stop hotkey, pause button).
 //!      - Pre-established session budget expiration.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.input.focus-supervise",
+        inputs: &["window-focus", "human-activity", "hotkey"],
+        outputs: &["focus-verdict"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::sync::Mutex;
 
 use crate::PlatformError;

@@ -5,6 +5,21 @@
 //! Lifted out of `maelstrom-w101` so `crates/maelstrom-ide/src/ladder_logic_inspector.rs`
 //! and every game workspace share the same deterministic PLC engine.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.plc.ladder-scan",
+        inputs: &["input-image", "rungs"],
+        outputs: &["output-image"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;

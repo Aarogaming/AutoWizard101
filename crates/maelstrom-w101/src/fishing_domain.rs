@@ -12,6 +12,21 @@
 //! `Spacebar` or hotbar key. Not guarded: only `WaitingForBite` has a timeout, cues are not checked against the
 //! cast time, and `resolve_catch` accepts any state.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.fishing.rules",
+        inputs: &["fish-entity", "lure", "spell"],
+        outputs: &["fishing-outcome", "proposal"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 

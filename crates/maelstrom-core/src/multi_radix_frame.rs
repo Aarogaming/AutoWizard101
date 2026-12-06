@@ -25,6 +25,21 @@
 //!      `NavigationAndCostmap`, `SensorsAndMcpQueues`, `PlcAndCandidateProposals`), highlighting
 //!      changed blocks with high-contrast borders and waking VLMs strictly on threshold deltas.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.state.shared-frame",
+        inputs: &["truth-writes"],
+        outputs: &["ternary-planes", "utility-view"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 

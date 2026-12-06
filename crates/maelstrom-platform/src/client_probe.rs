@@ -5,6 +5,21 @@
 //! selected HWND to feed `MemoryMapRegistry::validate_fresh_run` on every fresh attach.
 //! Performs zero memory writes, zero packet injection, and zero on-disk modifications.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.client.identity-probe",
+        inputs: &["pid", "pinned-digest"],
+        outputs: &["process-identity", "module-base"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::maelstrom_vm::ClientMemorySample;
 
 /// Trait abstracting read-only client memory identity & module base inspection.

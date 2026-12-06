@@ -12,6 +12,21 @@
 //!   margin of error inside the `25.0u` Large Area spell ring.
 //! - Hard-blocks any Crown Shop / Energy Elixir / Crown Plot prompt (`ESCAPE`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.gardening.circle-plan",
+        inputs: &["preset", "plot-count"],
+        outputs: &["setup-steps"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

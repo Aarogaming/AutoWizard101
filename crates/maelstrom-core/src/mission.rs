@@ -18,6 +18,24 @@
 //! to it by the shared corpus `ProjectMaelstrom.Tests/TestData/RustParity/mission-admission-v1.tsv`. The conductor has
 //! no fact registry yet, so a value of the wrong kind is `Unmet` here, where the host says `Unknown`; both block.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.mission.conduct",
+        inputs: &["mission-steps", "facts"],
+        outputs: &["proposed-step"],
+        subscribes: &[
+            crate::data_service::DataTopic::Context,
+            crate::data_service::DataTopic::Intent,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;

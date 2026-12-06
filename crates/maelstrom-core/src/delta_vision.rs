@@ -7,6 +7,21 @@
 //! frames transition to dormant (`0`), letting downstream OCR and template readers skip static
 //! screen regions without missing transient popups or bar drops.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.vision.sector-motion-gate",
+        inputs: &["bgra-frame"],
+        outputs: &["dirty-sectors"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 use crate::multi_radix_frame::{TernaryBitPlane64x64, Trit, GRID_CELLS, GRID_SIDE};

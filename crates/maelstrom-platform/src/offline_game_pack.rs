@@ -22,6 +22,21 @@
 //! - CLI argument parsing rejects leading words, unknown/duplicate/valueless flags, and trailing
 //!   extra arguments with exit code `2` so no caller option is ever silently ignored.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.pack.validate-offline",
+        inputs: &["pack-json", "session-snapshot"],
+        outputs: &["gate-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::virtual_patch::sha256_hex;
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};

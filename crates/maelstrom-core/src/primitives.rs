@@ -4,6 +4,21 @@
 //! Instead of duplicating state machines per minigame or quest, higher-level
 //! cards, `RoutineGraph`s, and CLI commands compose these primitives.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.primitives.soft-path-and-interact",
+        inputs: &["targets", "observations"],
+        outputs: &["input-events", "phase"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

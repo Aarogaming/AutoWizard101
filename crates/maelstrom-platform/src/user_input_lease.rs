@@ -7,6 +7,21 @@
 //!
 //! The resident deck host (`lease-acquire` in `deck_pipe_server`) does not use this yet.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.input.user-lease",
+        inputs: &["local-app-data"],
+        outputs: &["user-lease"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::path::{Path, PathBuf};
 
 use crate::input_lease::OsGameInputLease;

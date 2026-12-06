@@ -1,6 +1,21 @@
 //! `pack_store`: Embedded transactional `redb` store for game packs/WAL and a small
 //! dependency-free 2-D index for bounding-box corridor queries over entities.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.storage.pack-store",
+        inputs: &["pack-json", "entities"],
+        outputs: &["stored-values", "corridor-hits"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use redb::{Database, TableDefinition};
 use std::path::Path;
 

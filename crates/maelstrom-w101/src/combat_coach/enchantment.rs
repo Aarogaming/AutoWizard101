@@ -1,5 +1,20 @@
 //! Read-only coaching for an enchantment applied to a card in hand.
 //! Keep a plan only within one uninterrupted planning window of one encounter.
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.enchant-plan",
+        inputs: &["hand-cards", "planning-window"],
+        outputs: &["enchantment-plan"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::{collections::BTreeSet, vec::Vec};
 use serde::Deserialize;
 

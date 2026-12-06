@@ -4,6 +4,21 @@
 //! Instead of every routine re-cropping buffers or polling raw screenshots independently,
 //! runs declare a `CaptureAppropriationRequest` and receive an `AppropriatedCaptureBundle`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.capture.appropriate",
+        inputs: &["submitted-frame", "pane-requests"],
+        outputs: &["appropriated-panes"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::GridPane3x3;
 
 use crate::frame_ring::{FrameRingConfig, SpatialFrameRing};

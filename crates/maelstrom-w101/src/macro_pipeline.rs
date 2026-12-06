@@ -8,6 +8,21 @@
 //! routine graph, and steps deterministic playback against live telemetry
 //! without any ambient state, I/O, or OS input dispatch.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.macro.record-compile",
+        inputs: &["input-events", "telemetry"],
+        outputs: &["routine-graph"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

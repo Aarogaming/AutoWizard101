@@ -3,6 +3,21 @@
 //! denial floor and `Deny > Ask > Allow` precedence (`PROP-SEC-01`, adapted from
 //! `aaroneous-devtools` `hud_core::permissions` and Maelstrom `AGENTS.md` runtime boundaries).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.security.permission-evaluate",
+        inputs: &["action", "actor", "rules"],
+        outputs: &["permission-verdict"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

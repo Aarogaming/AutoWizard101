@@ -8,6 +8,21 @@
 //! binary DML messages such as MSG_CombatHand and HandData). This encoder is strictly an offline
 //! interchange and profile storage tool.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.deck.codec",
+        inputs: &["deck-definition", "deck-string"],
+        outputs: &["deck-string", "deck-definition"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use flate2::read::ZlibDecoder;

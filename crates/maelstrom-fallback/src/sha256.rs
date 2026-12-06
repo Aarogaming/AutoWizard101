@@ -2,6 +2,21 @@
 //! it authenticates nothing. [`Sha256`] hashes a stream in constant memory, for recordings too
 //! large to hold twice.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.hash.sha256",
+        inputs: &["bytes"],
+        outputs: &["digest"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::io::{self, Read};
 
 /// FIPS 180-4 initial hash value.

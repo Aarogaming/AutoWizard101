@@ -4,6 +4,21 @@
 //! recording, replay, and primitive decomposition to `GenericDemonstrationTrace`
 //! and `GenericAutoCardSynthesizer`, and maps primitives to `SpellbookCard`s.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.mimicry.synthesize-cards",
+        inputs: &["demonstration-trace", "visual-reflex"],
+        outputs: &["job-cards", "replay-schedule"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

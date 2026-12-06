@@ -4,6 +4,21 @@
 //! topological zone transitions, NPC interaction geometries, and potion replenishment checkpoints.
 //! Plain domain logic with no OS or UI calls (it allocates and currently builds only with std). Adheres to `Facts ≠ Authority ≠ Actions`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.quest.starter-domain",
+        inputs: &["zone-name", "world-state"],
+        outputs: &["anchors", "goap-actions"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;

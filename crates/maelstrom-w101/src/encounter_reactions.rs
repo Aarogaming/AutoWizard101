@@ -1,6 +1,21 @@
 //! Offline PvE challenge predicates. Inputs are resolved events, not proposed casts.
 //! Historical source scope and excluded interactions are documented in COMBAT-PVE-GROUNDING-01.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.pve-challenge-predicates",
+        inputs: &["resolved-combat-events"],
+        outputs: &["challenge-verdict"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Aphrodite II's opening pollination check for rounds after the first.
 /// None distinguishes missing previous-round evidence from a confirmed round without a hit.
 pub fn aphrodite_pollinates(previous_round_hit_a_tendril: Option<bool>) -> Option<bool> {

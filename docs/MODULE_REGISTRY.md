@@ -21,7 +21,12 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 };
 ```
 
-Add it to the crate's stack (`maelstrom-w101/src/module_registries.rs`).
+Add it to the crate's stack: `module_registries.rs` in `maelstrom-core`, `maelstrom-w101` or
+`maelstrom-platform`. The platform stack also holds the reflex and fallback entries (fallback only
+with `w101-builtin`).
+
+Many declarations were written in one pass from module headers and public signatures. Their inputs,
+outputs and topics are descriptions, not checked behaviour, and most list no `calls`.
 
 **Discovered.** `maelstrom-platform/build.rs` writes an entry for every other module in
 `crates/*/src` and `MaelstromNavigation`. Its one capability is its identity,
@@ -59,6 +64,8 @@ the caller already holds; it does not construct or choose one.
 | `w101.minigame.silver-chest` | engine | session stopped, held key released |
 | `w101.economy.craft-and-trade` | engine | not stepped |
 | `w101.gardening.session` | engine | not stepped |
+| `w101.housing.planting` | engine | not stepped |
+| `w101.housing.castle-magic` | engine | session stopped |
 
 Callers start with the W101 stack. `PlatformRuntimeRunner` replaces that with the data service's
 master registry, again whenever it changes, and the engine passes it to its subsystems.
@@ -76,9 +83,13 @@ through exported C symbols, a crate's public re-export or tests is listed too.
 
 ## Not done
 
-- Most modules have only a discovered entry.
+- `unregistered_modules.txt` lists the modules with only a discovered entry: files that had other
+  agents' uncommitted changes, `lib` and binary files, `maelstrom-ide` and `xtask` (the data server
+  cannot load them), `runner_main`, the stubs `bazaar_bot` and `player_controller`, the unexported
+  `gameplay_pause_clock` and the private `resident_observations`.
 - Only the calls above are typed. Starting and stopping sessions, out-of-duel combat resets,
-  subsystem `step`, pet training, housing and castle magic still call directly.
+  subsystem `step` and pet training still call directly. Planting is typed but the engine does not
+  step it.
 - Only `PlatformRuntimeRunner` hands over the data service's registry.
 - The data server loads the W101 stack only in `new_w101_default` (`w101-builtin` feature).
 - Input and output names are free text.

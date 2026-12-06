@@ -5,6 +5,21 @@
 //! trailing trajectory window extraction, intervention filtering, and batch sampling
 //! for offline policy improvement and model fine-tuning.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.telemetry.replay-ring",
+        inputs: &["policy-transitions"],
+        outputs: &["retained-transitions", "metrics"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::{ControlAction, Intent, ObservationFrame};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;

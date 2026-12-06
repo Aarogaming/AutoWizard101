@@ -19,6 +19,21 @@
 //!
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.ontology.grammar",
+        inputs: &["observations", "provenance"],
+        outputs: &["typed-primitives"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;

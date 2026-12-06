@@ -25,6 +25,21 @@
 //!    `RO` precondition mask and [`PatchAnchor`] signature: if invalidated, the card **fizzles**
 //!    cleanly ([`StackStepOutcome::FizzledPreconditionInvalidated`]) instead of clicking blindly.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.cards.stack-resolve",
+        inputs: &["action-cards", "pip-budget"],
+        outputs: &["resolution", "fizzle-verdict"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

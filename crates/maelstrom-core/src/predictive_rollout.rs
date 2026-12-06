@@ -12,6 +12,21 @@
 //!
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.planning.short-rollout",
+        inputs: &["shadow-state", "candidate-actions"],
+        outputs: &["ranked-rollouts"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 

@@ -12,6 +12,21 @@
 //!    outputs and provides a zero-dep IEEE 754 `FP16` linear-scRGB to 8-bit sRGB `BGRA`
 //!    tonemapper so `MeterROI` and templates remain valid under Windows 11 Auto-HDR.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.window.edge-guards",
+        inputs: &["window-handle", "hdr-frame"],
+        outputs: &["edge-diagnostics", "bgra-frame"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 /// Attach-time privilege, DPI, and display color-space diagnostic snapshot for a target `HWND`.

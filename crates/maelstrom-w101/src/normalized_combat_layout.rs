@@ -7,6 +7,21 @@
 //! and aspect ratios (1080p, 1440p, 4K, 21:9 ultrawide) via `NormalizedInteractionScaler`
 //! and `TrajectoryStreamer`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.actuation-layout",
+        inputs: &["slot", "hand-size", "viewport"],
+        outputs: &["normalized-bounds", "trajectory-plan"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 

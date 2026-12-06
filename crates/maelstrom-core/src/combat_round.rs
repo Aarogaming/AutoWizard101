@@ -1,5 +1,20 @@
 //! Deterministic effects for recorded or hypothetical rounds. A game pack supplies effect amounts and order.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.combat.round-effects",
+        inputs: &["round-state", "pack-effects"],
+        outputs: &["next-round-state"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use serde::Serialize;
 

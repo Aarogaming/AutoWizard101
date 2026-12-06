@@ -1,6 +1,21 @@
 //! `knowledge_db`: Native Rust SQLite compiler for `research/game_knowledge_schema.sql`
 //! using `rusqlite` (replaces `tools/build_knowledge_db.py` in desktop packaging).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.knowledge.compile-query",
+        inputs: &["schema-and-research", "query"],
+        outputs: &["knowledge-db", "query-results"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::hash_map::RandomState;
 use std::collections::BTreeMap;
 use std::fs;

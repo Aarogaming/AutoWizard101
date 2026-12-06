@@ -9,6 +9,21 @@
 //! - Prevents gold overflow (`max_gold`) via gold-only sinks (Empower TCs, Bazaar reagents);
 //!   Crown Shop purchases are strictly excluded.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.inventory.plan-cleanup",
+        inputs: &["inventory-items", "gold"],
+        outputs: &["inventory-actions"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;

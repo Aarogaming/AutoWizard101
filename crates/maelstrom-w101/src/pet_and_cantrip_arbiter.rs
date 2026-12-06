@@ -13,6 +13,21 @@
 //!    (<= 150.0 units) and when cantrip energy is sufficient, avoiding un-gated world dispatch.
 //! 4. Multi-Lock Consensus: Three-lock chests strictly enforce required wizard consensus (>= 3).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.pet-and-cantrip-decide",
+        inputs: &["round", "combatants", "planned-card"],
+        outputs: &["will-cast-decision"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

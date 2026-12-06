@@ -17,6 +17,21 @@
 //!   GUI object counts (`GetGuiResources`) before and after the soak loop, failing closed if RSS
 //!   or handle growth exceeds configured bounds.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.test.soak",
+        inputs: &["fault-config"],
+        outputs: &["soak-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 use std::path::Path;
 

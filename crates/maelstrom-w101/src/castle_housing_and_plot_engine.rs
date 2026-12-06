@@ -33,7 +33,42 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProviderMut, DataTopic, ModuleRegistry,
+};
+
+/// The `w101.housing.planting` capability: advance the planting session by one step.
+pub struct PlantingStep;
+
+/// The arguments of [`CastleHousingAndPlotEngine::step`].
+pub struct PlantingStepRequest<'a> {
+    pub now_ms: f64,
+    pub current_energy: u32,
+    pub prompt_text: Option<&'a str>,
+    pub target_seed: Option<&'a SeedSpecification>,
+    pub supervisor: &'a DispatchSupervisor,
+    pub verified: bool,
+}
+
+impl Capability for PlantingStep {
+    const ID: &'static str = "w101.housing.planting";
+    type Request<'a> = PlantingStepRequest<'a>;
+    type Response = HousingStepReceipt;
+}
+
+impl CapabilityProviderMut<PlantingStep> for CastleHousingAndPlotEngine {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke_mut(&mut self, r: PlantingStepRequest<'_>) -> HousingStepReceipt {
+        self.step(
+            r.now_ms,
+            r.current_energy,
+            r.prompt_text,
+            r.target_seed,
+            r.supervisor,
+            r.verified,
+        )
+    }
+}
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {

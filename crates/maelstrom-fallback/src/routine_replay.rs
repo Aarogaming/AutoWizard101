@@ -9,6 +9,21 @@
 //! 4. Bounded Execution: Enforces monotonic clock sequences, duplicate event ID rejection,
 //!    and maximum payload size constraints.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.replay.routine",
+        inputs: &["routine-graph", "session"],
+        outputs: &["verification-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -34,7 +49,6 @@ pub enum RoutineReplayError {
     #[error("Replay data invalid: {0}")]
     InvalidData(String),
 }
-
 
 /// Session manifest declaring metadata, binding, and events file pointer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

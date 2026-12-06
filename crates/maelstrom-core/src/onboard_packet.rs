@@ -9,6 +9,21 @@
 //! and guarantees every onboarding session terminates in an unambiguous [`OnboardTerminalDisposition`]
 //! (`Complete | HardBlock | Cancelled`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.onboard.packet-contracts",
+        inputs: &["attach-packet-text"],
+        outputs: &["validated-packet", "session-report"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

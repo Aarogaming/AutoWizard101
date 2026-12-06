@@ -10,6 +10,21 @@
 //! - Differential unit tests assert **bit-exact** equality between `simd_bind_hv10k` /
 //!   `simd_dot_hv10k` and scalar `TernaryHv10k::bind` / `TernaryHv10k::dot` across 200 seeded pairs.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.classify.simd-hdc",
+        inputs: &["hypervectors"],
+        outputs: &["bound-vector", "similarity"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::ternary_hdc::{TernaryHv10k, HV_WORDS};
 
 /// Computes `a ⊗ b` (`TernaryHv10k::bind`) using AVX2 256-bit SIMD when available, with exact

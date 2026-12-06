@@ -4,6 +4,21 @@
 //! and report-first `inspect / verify / diff / replay / admit / convert-si` operations
 //! (`PROP-MPCK-CARTRIDGE-01`, Builds 2, 3, and 4).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.package.mpck",
+        inputs: &["workspace", "replay-evidence"],
+        outputs: &["mpck-container", "verify-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;

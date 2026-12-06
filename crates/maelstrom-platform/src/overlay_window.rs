@@ -13,6 +13,21 @@
 //!    - Built strictly under `WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`
 //!      to ensure that clicking and inspecting overlay controls never steals focus from `WizardGraphicalClient.exe`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.overlay.window",
+        inputs: &["pixel-buffer", "bounds"],
+        outputs: &["layered-window"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, DeckbookOverlayEvent, PhysicalRect};
 use crate::overlay_renderer::{OverlayFrameBuffer, SoftwareOverlayRenderer};
 use crate::PlatformError;

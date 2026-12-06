@@ -5,6 +5,21 @@
 //! modifiers are carried over from the retired `tools/pet_talent_calculator.py`, which attributed
 //! them to `petStatCalc.js` in Wizard101-Utilities. They have not been checked against the game.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.pet.talent-amounts",
+        inputs: &["pet-attributes"],
+        outputs: &["talent-amounts"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 

@@ -13,6 +13,24 @@
 //! 4. Resolution receipts set `outcome_verified = false` until a post-action observation
 //!    independently confirms `postcondition`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.operation.admissibility",
+        inputs: &["operation-envelope", "facts"],
+        outputs: &["admission-verdict"],
+        subscribes: &[
+            crate::data_service::DataTopic::Context,
+            crate::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

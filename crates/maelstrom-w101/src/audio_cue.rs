@@ -4,6 +4,21 @@
 //! using single-bin Goertzel spectral energy filters and in-band SNR ratios.
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.audio.cue-detect",
+        inputs: &["pcm-audio"],
+        outputs: &["audio-cue-events"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::behavior_tree_w101::W101Blackboard;
 use alloc::string::String;
 use alloc::vec::Vec;

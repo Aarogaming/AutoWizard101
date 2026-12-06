@@ -4,6 +4,21 @@
 //! strictly to the 3x3 screen panes they require, at custom cadences (0.1–60 Hz), in either
 //! REAL or REDUCED fidelity, preventing full-frame buffer reallocations.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.capture.pane-broker",
+        inputs: &["raw-frame", "subscriptions"],
+        outputs: &["pane-slices"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::{GridPane3x3, ViewFidelity};
 use std::collections::HashMap;
 use uuid::Uuid;

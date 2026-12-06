@@ -14,6 +14,21 @@
 //!   [`CardRecheckVerdict`] (`Stable`, `WarnDrift`, or `DowngradeToNeedsRecheck`) so game-patch
 //!   font/DPI/physics shifts automatically downgrade affected `Verified` cards before bad clicks.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.score.drift-detect",
+        inputs: &["calibration-scores", "observations"],
+        outputs: &["band-verdict", "drift-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 

@@ -7,6 +7,24 @@
 //!    (`BlockedInCombat`) and suppressed while near aggressive roaming mobs (`BlockedUnsafe`).
 //! 3. Maintains structured deck candidate cards for synchronization with `CombatSessionOrchestrator`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.deck.profile-select",
+        inputs: &["quest-target", "enemy-school", "zone-safety"],
+        outputs: &["deck-swap-decision", "card-candidates"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Intent,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

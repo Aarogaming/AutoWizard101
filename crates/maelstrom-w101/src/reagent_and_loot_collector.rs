@@ -15,6 +15,24 @@
 //!    Detours to harvest reagents or chests are strictly gated by dynamic mob proximity. If a hostile mob
 //!    patrols within the safety buffer zone (default: 15.0 units), the detour is rejected to prevent battle pulls.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.loot.collect-decide",
+        inputs: &["interact-prompt", "entity-position"],
+        outputs: &["input-events", "purchase-guard-verdict"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

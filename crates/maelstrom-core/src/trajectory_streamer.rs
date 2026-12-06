@@ -5,6 +5,21 @@
 //! interpolating smooth cursor coordinates, executing click/drag dwell cycles, and gating all
 //! output behind `DispatchSupervisor` with guaranteed button-release cleanup on interruption.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.motion.trajectory-stream",
+        inputs: &["kinematic-plan", "intent", "supervisor"],
+        outputs: &["input-events"],
+        subscribes: &[crate::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

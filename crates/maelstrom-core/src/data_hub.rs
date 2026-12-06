@@ -2,6 +2,21 @@
 //! Live categorized 6-domain state (`Context`, `Knowledge`, `Intent`, `Resources`, `Actions`,
 //! `Governance`) and topic-filtered pub/sub reside in [`crate::data_service`].
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.data.borrow-seam",
+        inputs: &["clock", "grounding"],
+        outputs: &["data-borrow", "request-verdict"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlannerTier {
     Reflex = 0,

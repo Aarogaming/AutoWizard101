@@ -19,6 +19,21 @@
 //!    - Momentary `CMD.*` output coils are cleared at the start of each scan cycle unless held by an active rung or latch.
 //!    - Bounded execution time: deterministic O(N) evaluation across active rungs without unbounded loops or heap thrashing.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.interlock.ladder-scan",
+        inputs: &["spellbook-folio", "job-cards"],
+        outputs: &["tag-states"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};

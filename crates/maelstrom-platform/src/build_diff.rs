@@ -14,6 +14,21 @@
 //! - Fails closed on empty/unrecognized decompile inputs (`safe_to_review == false` when both
 //!   `pending` and `carries_over` are empty, matching `tools/w101_update_hash_pipeline.py`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.patch.build-diff",
+        inputs: &["decompile-dumps"],
+        outputs: &["diff-findings", "update-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;

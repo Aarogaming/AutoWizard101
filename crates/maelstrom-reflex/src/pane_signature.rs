@@ -3,6 +3,21 @@
 //! Enables pixel-first UI state recognition ("does this pane look like the recorded
 //! interact/menu/combat state?") without game-specific memory hooks.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.pane-signature",
+        inputs: &["pane-slice"],
+        outputs: &["signature-match"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::pane_subscription::PaneSlice;
 use maelstrom_core::viewport_grid::GridPane3x3;
 

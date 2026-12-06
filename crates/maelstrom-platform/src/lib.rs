@@ -39,6 +39,7 @@ pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]
 pub mod macro_cli;
 pub mod mcp_host;
+pub mod module_registries;
 pub mod mpck_tools;
 pub mod offline_game_pack;
 pub mod onboard_attach;

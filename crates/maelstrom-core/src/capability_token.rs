@@ -16,6 +16,21 @@
 //!
 //! Follows `Facts ≠ Authority ≠ Actions` as a naming discipline, not as an enforced rule.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.authority.typestate-draft",
+        inputs: &["unverified-fact"],
+        outputs: &["verified-token"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use core::marker::PhantomData;
 use serde::{Deserialize, Serialize};

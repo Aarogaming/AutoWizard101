@@ -5,6 +5,21 @@
 //! windows are never joined, and candidate metadata that is not qualified counts as unknown.
 //! It only reads and grants no live action authority.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.analysis.turn-calibration",
+        inputs: &["paired-recording"],
+        outputs: &["coverage-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;

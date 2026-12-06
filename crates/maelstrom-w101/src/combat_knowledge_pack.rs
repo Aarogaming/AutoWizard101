@@ -8,6 +8,21 @@
 //! and merged over `CombatKnowledgePack::w101_default()`, keeping tactical mechanics softcoded
 //! rather than hardcoded in C# or evaluator branches.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.combat.knowledge-rules",
+        inputs: &["knowledge-pack", "encounter-observation"],
+        outputs: &["enriched-turn", "distilled-observation"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

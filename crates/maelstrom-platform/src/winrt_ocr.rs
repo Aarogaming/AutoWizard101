@@ -7,6 +7,21 @@
 //! quiet margin (`OCR_QUIET_PAD_PX`) and 2x nearest-neighbor upscale for compact crops so tight
 //! positive crops read reliably while blank frames continue to return empty text.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.vision.ocr",
+        inputs: &["bgra-frame"],
+        outputs: &["recognized-text"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Quiet border width (in destination pixels per side) added on tight-crop OCR retry.
 /// 24 px provides enough whitespace around compact HUD labels for WinRT line segmentation.
 pub const OCR_QUIET_PAD_PX: u32 = 24;

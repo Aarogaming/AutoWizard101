@@ -3,6 +3,21 @@
 //! unifying `SubDeck`s, `zone.nav` connectors, crafting trees, and UI menus into
 //! `Precondition -> Card -> Postcondition` edges solved deterministically backward.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.memory.causal-solve",
+        inputs: &["causal-edges", "goal"],
+        outputs: &["precondition-chain"],
+        subscribes: &[crate::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

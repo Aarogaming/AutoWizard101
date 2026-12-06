@@ -10,6 +10,25 @@
 //!    released on pauses, mode transitions, or runner detachment.
 //! 4. Pluggable Backends: Works natively with Win32 APIs or in offline deterministic test harnesses.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.host.runtime-runner",
+        inputs: &["window", "frames", "supervisor"],
+        outputs: &["input-events", "cycle-report"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Resources,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

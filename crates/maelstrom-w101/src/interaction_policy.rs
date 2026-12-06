@@ -9,6 +9,21 @@
 //! `process_observation_allowed` explicitly by value (constructor injection, fail-closed `false` by
 //! default, `no_std` + `alloc` compatible, zero ambient state).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.adapter.admission-policy",
+        inputs: &["adapter-identity", "tool-name"],
+        outputs: &["tool-class", "block-reason"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use core::fmt;
 use serde::{Deserialize, Serialize};
 

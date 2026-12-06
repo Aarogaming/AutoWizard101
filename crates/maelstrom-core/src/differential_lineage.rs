@@ -17,6 +17,21 @@
 //!     *"what if mana drops by 25%?"*) and returns only `newly_enabled_rules` / `newly_disabled_rules`
 //!     without mutating committed runtime truth.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.facts.differential-view",
+        inputs: &["fact-deltas", "rules"],
+        outputs: &["rule-satisfaction", "counterfactual-diff"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;

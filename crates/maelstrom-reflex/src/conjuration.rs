@@ -1,5 +1,20 @@
 //! Bounded, input-free card comparison for the first Conjuration board profile.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.conjuration-rank",
+        inputs: &["card-crops"],
+        outputs: &["ranked-matches"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 const PATCH_SIDE: usize = 30;
 const SIDE: usize = 32;
 const CHANNELS: usize = 3;

@@ -8,6 +8,21 @@
 //! fail-closed validation (rejects empty, ragged, or oversized grids and negative displacement
 //! limits). Never treats unknown/empty/placeholder cells as matching colors.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.minigame.potion-motion-solve",
+        inputs: &["board-rows"],
+        outputs: &["move-proposal"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec;

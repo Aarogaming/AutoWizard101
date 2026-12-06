@@ -1,6 +1,21 @@
 //! `tray_host`: Native Win32 system tray (`Shell_NotifyIconW`) state & RAII guard,
 //! replacing `ProjectMaelstrom.Utilities.MaelstromTrayHost` (`NotifyIcon`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.ui.tray",
+        inputs: &["tray-status"],
+        outputs: &["tray-actions"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayStatus {
     Idle,

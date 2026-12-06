@@ -16,6 +16,21 @@
 //!    - Seamlessly displays only when the target Wizard101 window is running, non-minimized,
 //!      and holds foreground focus. Automatically parks/hides when focus shifts.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.overlay.coordinate",
+        inputs: &["window-bounds", "visibility-policy"],
+        outputs: &["dock-and-book-bounds"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::folio::{
     CardFace, CardSchool, PageSide, RungEvaluationResult, SpellbookCard, SpellbookFolio,
     SpellbookHitTarget, SpellbookTab,

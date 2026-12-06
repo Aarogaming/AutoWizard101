@@ -1,5 +1,20 @@
 //! KingsIsle WAD (.wad) archive reader ported from libkiwad, wizwad, and ProjectMaelstrom's WadArchiveReader.cs.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.archive.wad-read",
+        inputs: &["wad-file"],
+        outputs: &["entry-listing", "entry-bytes"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
 use std::fs::File;

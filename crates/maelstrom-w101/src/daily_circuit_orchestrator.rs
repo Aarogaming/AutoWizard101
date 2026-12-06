@@ -15,6 +15,24 @@
 //! 4. Unconditional Crown Shop Rejection: Any detected Crown Shop / Elixir / Speedup prompt emits
 //!    an immediate `AbortCrownPrompt` (`VK_ESCAPE` / 0x1B) and halts spending.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.account.daily-circuit-plan",
+        inputs: &["wizard-profiles", "circuit-policy"],
+        outputs: &["circuit-plan"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Intent,
+            maelstrom_core::data_service::DataTopic::Resources,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

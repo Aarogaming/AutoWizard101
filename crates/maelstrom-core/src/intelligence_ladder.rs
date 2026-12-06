@@ -2,6 +2,21 @@
 //! `intelligence_ladder`: 5-Tier "Compiled Intelligence" economic hierarchy (`PROP-ORGANELLE-01`)
 //! routing tasks to the cheapest tier and tracking downward compilation from Tier 4 -> Tier 0.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.intelligence.tier-route",
+        inputs: &["task", "truth-gate"],
+        outputs: &["tier-choice", "promotion"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 

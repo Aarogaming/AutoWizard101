@@ -15,6 +15,21 @@
 //!    - Folio Two-Page Spread: leather cover binding, center spine shadow, category navigation tabs
 //!      (`Deck`, `Routines`, `Sensory`, `Locomotion`, `Supervisor`), pagination footer, and close button.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.overlay.rasterize",
+        inputs: &["overlay-state"],
+        outputs: &["pixel-buffer"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::folio::{CardFace, CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
 
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, PhysicalRect};

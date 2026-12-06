@@ -2,6 +2,21 @@
 //! takeover detector with `dwExtraInfo` self-exemption matching
 //! `ProjectMaelstrom.Utilities.DesktopActivityMonitor`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.input.takeover-detect",
+        inputs: &["os-input-hooks"],
+        outputs: &["takeover-verdict"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 

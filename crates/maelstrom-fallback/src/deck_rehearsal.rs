@@ -1,6 +1,21 @@
 //! Cooperative, single-pass traversal of borrowed decks for offline rehearsal.
 //! The caller owns leaf execution and returns its outcome before traversal continues.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.deck.rehearse",
+        inputs: &["borrowed-deck", "leaf-outcomes"],
+        outputs: &["next-leaf", "checkpoint"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::RunnerError;
 use maelstrom_core::{CardPayload, Deck, FailPolicy, MacroCard};
 use std::collections::HashMap;

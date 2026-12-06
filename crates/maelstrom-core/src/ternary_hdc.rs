@@ -20,6 +20,21 @@
 //!    `u32` matrix (`4,096` bytes forever), catching heavy-hitter oscillation loops and novel `1`-count
 //!    transitions with zero memory growth over multi-hour soaks.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.classify.ternary-hdc",
+        inputs: &["multimodal-frame"],
+        outputs: &["screen-cluster", "route-verdict"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

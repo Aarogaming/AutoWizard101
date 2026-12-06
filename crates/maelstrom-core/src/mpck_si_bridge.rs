@@ -21,6 +21,21 @@
 //! 5. **External Weights Only:** Block 1 SSM weights are never embedded inside `.mpck` v1; instead
 //!    their SHA-256 is recorded as an external sidecar [`MpckExternalBlobRef`].
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.cartridge.si-convert",
+        inputs: &["si-bytes", "conversion-policy"],
+        outputs: &["candidate-package", "audit"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;

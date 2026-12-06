@@ -9,6 +9,24 @@
 //! 4. Receipts explicitly distinguish `Rejected`, `Simulated`, `Dispatched`, and `VerifiedOutcome`
 //!    so an accepted input dispatch is never conflated with a verified game-state outcome.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.actuation.leaf-execute",
+        inputs: &["leaf-intent", "bindings", "lease"],
+        outputs: &["input-events", "execution-receipt"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

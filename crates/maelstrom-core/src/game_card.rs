@@ -1,4 +1,19 @@
 //! Game-owned cards are immutable observations. Runtime job cards are separate authoring objects.
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.cards.hand-ledger",
+        inputs: &["card-observations", "enchantment-rule"],
+        outputs: &["predicted-effect", "card-lineage"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

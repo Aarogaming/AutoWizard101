@@ -22,6 +22,21 @@
 //! - Missing fields in the type dump are reported explicitly in `missing_fields` and NEVER
 //!   fabricated as offset `0`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.memory.layout-candidate",
+        inputs: &["type-dump", "reviewed-layout"],
+        outputs: &["layout-patch-proposal"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};

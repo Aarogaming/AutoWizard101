@@ -11,6 +11,21 @@
 //!   `frame_seq`, and is cached in `last_frame` so sequential `capture-frame-meta` and
 //!   `evaluate-sensors` calls can inspect and measure the exact same frame.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.capture.wgc",
+        inputs: &["window-handle"],
+        outputs: &["bgra-frames"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Double-buffered WGC frame pool size recommended so DWM presentation does not stall on readback.
 pub const WGC_FRAME_POOL_BUFFERS: i32 = 2;
 

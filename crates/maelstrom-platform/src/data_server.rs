@@ -5,6 +5,19 @@
 //! tracks shifts & defragments memory availability, and broadcasts mapped state snapshots
 //! to in-process subscribers and optional local loopback consumers.
 
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.data.server",
+        inputs: &["domain-publications", "module-stacks"],
+        outputs: &["broadcast-snapshots", "subscriptions"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::io::{BufRead, BufReader};
@@ -129,9 +142,11 @@ impl MaelstromDataServer {
     pub fn new(expected_build_hash: impl Into<String>) -> Self {
         let registry = MemoryMapRegistry::new(expected_build_hash);
         let manifest = registry.manifest();
-        // The service's own entry plus one for every undeclared module. A refused stack leaves
-        // the registry empty, which the tests below reject.
+        // The service's own entry, the declared core and platform stacks, and one entry for every
+        // undeclared module. A refused stack leaves the registry empty, which the tests reject.
         let mut stack: Vec<&'static ModuleRegistry> = vec![&data_registry::REGISTRY];
+        stack.extend_from_slice(maelstrom_core::module_registries::STACK);
+        stack.extend_from_slice(crate::module_registries::STACK);
         stack.extend_from_slice(module_catalog::DISCOVERED);
         let categorized = CategorizedDataStore::with_modules(&stack).unwrap_or_default();
         Self {
@@ -1226,10 +1241,13 @@ mod adapter_snapshot_tests {
     fn a_caller_subscribes_by_capability_without_naming_the_module() {
         let mut srv = MaelstromDataServer::new("build");
         assert!(srv.subscribe_capability("w101.fishing.session").is_none());
-        assert_eq!(
-            srv.categorized.actions().registered_capabilities,
-            ["data.registry"]
-        );
+        // Only declared capabilities are published: never a discovered identity or a game's.
+        let published = &srv.categorized.actions().registered_capabilities;
+        assert!(published.iter().any(|c| c == "data.registry"));
+        assert!(published.iter().any(|c| c == "platform.data.server"));
+        assert!(!published
+            .iter()
+            .any(|c| c.starts_with("module.") || c.starts_with("w101.")));
         assert!(srv.subscribe_capability("data.registry").is_some());
     }
 
@@ -1238,12 +1256,18 @@ mod adapter_snapshot_tests {
         let mut srv = MaelstromDataServer::new("build");
         let master = srv.categorized.modules();
         assert!(module_catalog::DISCOVERED.len() > 100);
-        assert_eq!(master.len(), module_catalog::DISCOVERED.len() + 1);
+        assert_eq!(
+            master.len(),
+            module_catalog::DISCOVERED.len() + declared_len()
+        );
         assert_eq!(master.undeclared().len(), module_catalog::DISCOVERED.len());
         assert!(master.module("maelstrom_platform::data_server").is_some());
-        assert!(srv
-            .subscribe_capability("module.maelstrom_platform.data_server")
-            .is_some());
+        assert!(srv.subscribe_capability("platform.data.server").is_some());
+    }
+
+    /// The data service's own entry plus the stacks every server loads.
+    fn declared_len() -> usize {
+        1 + maelstrom_core::module_registries::STACK.len() + crate::module_registries::STACK.len()
     }
 
     #[test]
@@ -1280,7 +1304,9 @@ mod adapter_snapshot_tests {
         assert!(srv.categorized.modules().unresolved_calls().is_empty());
         assert_eq!(
             srv.categorized.modules().len(),
-            maelstrom_w101::module_registries::STACK.len() + module_catalog::DISCOVERED.len() + 1
+            maelstrom_w101::module_registries::STACK.len()
+                + module_catalog::DISCOVERED.len()
+                + declared_len()
         );
         let (found, _, receiver) = srv
             .subscribe_capability("w101.combat.turn-evaluate")

@@ -6,6 +6,21 @@
 //! double buffers (`committed` vs `next`). A failed reduction rolls back scratch state without
 //! exposing partial mutations; a succeeding reduction commits both state and output via O(1) swap.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.plc.scan-cycle",
+        inputs: &["inputs", "reducer"],
+        outputs: &["outputs"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use core::marker::PhantomData;
 
 /// Pure deterministic transition reducer executed inside one scan cycle (`S(t+1), O(t+1) = f(S(t), I)`).

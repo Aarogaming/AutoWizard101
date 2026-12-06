@@ -22,6 +22,21 @@
 //!   candidates, malformed buffers, or stale/non-monotonic timestamps ALWAYS fail closed without
 //!   emitting a stale or guessed bearing. Zero ambient clocks (`observed_ms` is caller-injected).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.quest-arrow",
+        inputs: &["crop", "ocr-text"],
+        outputs: &["arrow-candidate", "distance"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 

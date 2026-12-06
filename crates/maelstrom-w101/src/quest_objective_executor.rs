@@ -5,6 +5,24 @@
 //! navigation hazard policies (`MobEngagementPolicy`), and post-combat victory accounting
 //! to autonomously satisfy and advance multi-step quest chains.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.quest.objective-track",
+        inputs: &["quest-fact", "arrival", "combat-result"],
+        outputs: &["objective-status", "engagement-policy"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Intent,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 

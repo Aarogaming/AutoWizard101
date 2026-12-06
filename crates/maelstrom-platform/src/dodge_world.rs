@@ -31,6 +31,21 @@
 //! Pure computation with no I/O. Non-finite inputs cannot arise: all state is produced here
 //! from the seed and the bounded move direction.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.test.dodge-model",
+        inputs: &["rules", "actions"],
+        outputs: &["world-state"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Window and rule constants of the private Dodge test copy (see the module header).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DodgeRules {

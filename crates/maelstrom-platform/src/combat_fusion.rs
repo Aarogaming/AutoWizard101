@@ -4,6 +4,21 @@
 //! reported, never resolved by invention. No process access, input or live capture here:
 //! the caller supplies a bounded BGRA8 frame already captured by the single owner.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.combat.fuse-observations",
+        inputs: &["host-facts", "vision-candidates"],
+        outputs: &["fused-observation"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 
 use maelstrom_core::recording_env::{

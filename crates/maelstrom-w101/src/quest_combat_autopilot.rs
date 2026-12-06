@@ -14,6 +14,26 @@
 //! 9. Quest tracker parsing (`W101QuestFact::parse_from_text`) -> Navigation / Sigil / Pull.
 //! 10. Safe-Hub Energy-cap fallback into Side-Activity / Daily Circuit.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.autopilot.evaluate-tick",
+        inputs: &["state-snapshot", "policy"],
+        outputs: &["tick-action"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Resources,
+            maelstrom_core::data_service::DataTopic::Intent,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};

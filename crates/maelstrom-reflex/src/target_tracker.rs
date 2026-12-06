@@ -21,6 +21,21 @@
 //!      expire after 1 missed tick) so lost targets fail closed rather than drifting indefinitely.
 //!   4. Active track table is hard-capped at `max_tracks` (`64` by default).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.track.targets",
+        inputs: &["detections"],
+        outputs: &["tracked-targets", "prediction"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::onnx_detector::UiDetectionBox;
 
 /// ByteTrack Stage 1 primary confidence split (`conf >= 0.60` enters Stage 1 and can spawn tracks).

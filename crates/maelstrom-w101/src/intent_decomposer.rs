@@ -3,6 +3,24 @@
 //! Translates high-level goals (e.g. `GoalIntent::CollectAmber`) into unlocked,
 //! profile-qualified `PrimitiveCommand` sequences.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.intent.decompose",
+        inputs: &["goal-intent", "wizard-profile"],
+        outputs: &["primitive-commands", "universal-goal"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Intent,
+            maelstrom_core::data_service::DataTopic::Knowledge,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

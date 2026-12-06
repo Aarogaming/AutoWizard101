@@ -4,6 +4,21 @@
 //!    and inter-zone `ZonePortalLink`s inside `WorldTopologyPack` (`world_topology.json`).
 //! 2. Playable `SpellbookCard` routines via `AutoCardSynthesizer::synthesize_cards`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.pack.distill-demonstration",
+        inputs: &["walkthrough-samples"],
+        outputs: &["topology-anchors", "portal-links"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Knowledge],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

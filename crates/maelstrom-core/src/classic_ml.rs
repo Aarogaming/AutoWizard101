@@ -4,6 +4,21 @@
 //! 2. Lossless Grammar Induction (`BPE`/`Sequitur`-style) for mining hierarchical `SubDeck`s
 //!    from raw Shadow Mode `InputRoll` action traces.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.learning.classic",
+        inputs: &["arm-outcomes", "action-sequences"],
+        outputs: &["arm-verdict", "repeated-pairs"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

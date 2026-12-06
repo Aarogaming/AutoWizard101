@@ -23,6 +23,24 @@
 //!   coordinates, keycodes, unknown card IDs, and timeouts by failing closed to
 //!   `safe_fallback_card_id`.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.plc.watchdog-supervise",
+        inputs: &["card-scan", "tag-state"],
+        outputs: &["escalation", "blocked-contacts"],
+        subscribes: &[
+            crate::data_service::DataTopic::Context,
+            crate::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

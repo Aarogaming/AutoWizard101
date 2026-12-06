@@ -7,6 +7,21 @@
 //! atomic `<log>.tip` anchor (`<seq>:<hash>`), and fails closed on mid-log mutation, sequence
 //! deletion, truncated JSON lines, or `.tip` anchor divergence.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.audit.hash-chain",
+        inputs: &["session-events"],
+        outputs: &["chained-log", "verify-summary"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::virtual_patch::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

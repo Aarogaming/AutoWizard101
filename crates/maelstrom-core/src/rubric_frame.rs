@@ -4,6 +4,21 @@
 //! (`[u64; 4]`), normalized `[0.0, 1.0]` Q16 meter slots, pose confidence, modal flags, and an
 //! explicit `unknown_mask` so unknown sensors remain first-class without heap allocation.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.vision.tick-digest",
+        inputs: &["bgra-frame", "meters"],
+        outputs: &["rubric-frame", "distance"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::state_hash::compute_edge_grid_phash;
 use serde::{Deserialize, Serialize};
 

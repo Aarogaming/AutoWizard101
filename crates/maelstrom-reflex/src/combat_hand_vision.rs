@@ -5,6 +5,21 @@
 //! - Castable (saturated/vibrant) vs. uncastable (grayed-out/low-chroma) cards (`is_castable`)
 //! - Gold-bordered enchanted cards (`is_enchanted`)
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.combat-hand",
+        inputs: &["bgra-frame", "slot-rects"],
+        outputs: &["hand-slot-observations"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::visual_reflex::rgb_to_luminance;
 use maelstrom_core::viewport_grid::NormalizedRect;
 

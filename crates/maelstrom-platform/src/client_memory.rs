@@ -1,6 +1,21 @@
 //! `client_memory`: Bounded, read-only Win32 `ReadProcessMemory` transport
 //! implementing `maelstrom_core::memory_reader::MemoryReader` (no writes, no injection).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.client.read-memory",
+        inputs: &["pid", "addresses"],
+        outputs: &["memory-bytes"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::memory_reader::MemoryReader;
 
 pub const MAX_READ_BYTES_PER_CALL: usize = 4096;

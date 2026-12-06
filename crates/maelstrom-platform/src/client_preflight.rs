@@ -5,6 +5,21 @@
 //! the loaded image, byte-identical signatures do not prove identical semantics, and only
 //! the r13-current profile is checked. A pass is a pre-screen, never live qualification.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.client.signature-prescan",
+        inputs: &["client-executable"],
+        outputs: &["signature-scan"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs;
 use std::path::Path;
 

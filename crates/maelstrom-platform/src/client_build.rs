@@ -14,6 +14,21 @@
 //! - Appends source-tagged drift records into [`crate::replay_index::ReplayIndexStore`] using
 //!   [`maelstrom_core::repro_bundle::EpisodeProvenanceHeader`] without introducing a parallel DB.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.client.build-drift",
+        inputs: &["install-directory", "baseline"],
+        outputs: &["drift-classification", "ledger-entry"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};

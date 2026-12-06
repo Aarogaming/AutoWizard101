@@ -5,6 +5,21 @@
 //! input is not treated as a person's unless asked for. It fails when the recording is unverified,
 //! truncated or does not match its video.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.analysis.input-compare",
+        inputs: &["predicted-presses", "recording"],
+        outputs: &["score-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;

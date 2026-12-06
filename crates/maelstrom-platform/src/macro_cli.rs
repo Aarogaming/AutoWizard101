@@ -7,6 +7,21 @@
 //!   positional arguments, non-finite or negative `--epsilon`, and `--out` aliasing any input.
 //! - Bounds input JSON files to `16 MiB` and rejects non-finite timestamps before compilation.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.cli.macro-compile",
+        inputs: &["trace-json"],
+        outputs: &["routine-graph"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::offline_game_pack::{parent_dir, read_bounded_bytes, resolve_path_for_collision};
 use maelstrom_w101::macro_pipeline::{
     macro_to_graph, MacroCompiler, MacroGraph, MacroNodePayload, MacroRecorder, RawInputEvent,

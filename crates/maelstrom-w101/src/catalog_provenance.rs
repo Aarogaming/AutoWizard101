@@ -17,6 +17,21 @@
 //! `status` stays [`STATUS_UNVERIFIED`] until a recorded session qualifies the catalog's game
 //! facts. Consumers must not treat an unverified catalog's game facts as qualified.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.catalog.provenance",
+        inputs: &["catalog-field"],
+        outputs: &["provenance-label"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};

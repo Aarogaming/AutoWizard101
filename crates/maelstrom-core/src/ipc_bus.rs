@@ -1,6 +1,21 @@
 //! `ipc_bus`: Zero-polling local socket/pipe IPC backed by `interprocess`
 //! for streaming `DataBorrow` snapshots between `maelstrom-runner` and subscribers.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.transport.local-lines",
+        inputs: &["text-line"],
+        outputs: &["text-line"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use interprocess::local_socket::{
     prelude::*, GenericNamespaced, ListenerOptions, Stream, ToNsName,
 };

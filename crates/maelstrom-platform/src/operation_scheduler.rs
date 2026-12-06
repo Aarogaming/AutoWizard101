@@ -9,6 +9,24 @@
 //!   (never auto-restarts).
 //! - Bounded queue capacity (`MAX_QUEUE_CAPACITY = 32`), single sequential worker, cooperative cancel.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.operations.schedule",
+        inputs: &["operation-requests"],
+        outputs: &["journal-entries", "state"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Actions,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

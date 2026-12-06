@@ -1,6 +1,21 @@
 //! `minigame_and_fishing_bridge`: JSON-serializable bridge over `silver_chest_orchestrator`,
 //! `minigame_domain`, and `fishing_domain` for FFI and `MaelstromCapabilityRouter` (`chest.solve` & `fishing.evaluate`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.minigame.json-bridge",
+        inputs: &["solve-request-json"],
+        outputs: &["solve-plan-json"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -2,6 +2,21 @@
 //! The probe is not a capture owner and is not invoked by tests or production; live audio
 //! capture remains with the existing single-owner desktop bridge.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.audio.cue-energy",
+        inputs: &["pcm-audio"],
+        outputs: &["cue-energy", "device-info"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use cpal::traits::{DeviceTrait, HostTrait};
 
 /// Describes an available OS audio input device for tone/chime monitoring.

@@ -3,6 +3,21 @@
 //! Parses human-readable commands (`goto`, `interact`, `card run`, `loop`, `pause`,
 //! `resume`, `stop`, `status`) into `PrimitiveCommand`s and `PlatformRuntimeRunner` actions.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.cli.parse",
+        inputs: &["command-line"],
+        outputs: &["cli-command"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::primitives::{InteractFilter, ObservePredicate, PathTarget, PrimitiveCommand};
 
 /// Parsed CLI command for controlling the Maelstrom runtime.

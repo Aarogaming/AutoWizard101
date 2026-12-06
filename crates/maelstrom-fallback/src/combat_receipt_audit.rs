@@ -5,6 +5,21 @@
 //! action needs an observation of it taken after a released input. It only reads, stops at the first
 //! defect, and grants no live action authority.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.combat.receipt-audit",
+        inputs: &["combat-receipts"],
+        outputs: &["audit-report"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;

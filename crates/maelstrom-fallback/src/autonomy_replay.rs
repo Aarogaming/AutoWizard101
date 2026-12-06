@@ -7,6 +7,21 @@
 //! here are synthetic. See docs/OFFLINE_AUTONOMY_REPLAY.md.
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.replay.autonomy",
+        inputs: &["session-trace"],
+        outputs: &["replay-metrics"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use serde::{Deserialize, Serialize};
 
 use crate::maelstrom_bridge::{AutonomyCycleResult, MaelstromAutonomyBridge, NativeHostState};
@@ -112,7 +127,10 @@ impl AutonomyReplaySession {
     /// Serializes this session trace atomically (temp file + rename) to a formatted JSON file.
     pub fn to_file<P: AsRef<std::path::Path>>(&self, path: P) -> std::io::Result<()> {
         let dest = path.as_ref();
-        let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
         std::fs::create_dir_all(parent)?;
         let pid = std::process::id();
         let nanos = std::time::SystemTime::now()
@@ -121,7 +139,9 @@ impl AutonomyReplaySession {
             .unwrap_or(0);
         let tmp = parent.join(format!(
             ".{}.tmp-{}-{}",
-            dest.file_name().and_then(|n| n.to_str()).unwrap_or("replay"),
+            dest.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("replay"),
             pid,
             nanos
         ));

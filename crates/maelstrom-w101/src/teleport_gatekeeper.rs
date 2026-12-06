@@ -10,6 +10,25 @@
 //! 4. Recall to Dorm ("Go Home"): Teleports to character dorm in Ravenwood.
 //! 5. Cooldown & safety gating: Enforces teleport cooldown timer, combat safety, and mana validation.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.travel.teleport-gate",
+        inputs: &["zone", "topology", "clock"],
+        outputs: &["teleport-decision"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Knowledge,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;

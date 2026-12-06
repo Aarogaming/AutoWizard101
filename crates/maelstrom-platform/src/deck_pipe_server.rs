@@ -1,6 +1,27 @@
 //! `deck_pipe_server`: Native Rust Windows named-pipe server foundation
 //! matching `JobDeckWire.cs` (`\\.\pipe\maelstrom-deck-<SHA256_24>`, 4-byte LE framing).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.host.deck-pipe",
+        inputs: &["pipe-requests"],
+        outputs: &["pipe-replies", "input-events"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Intent,
+            maelstrom_core::data_service::DataTopic::Resources,
+            maelstrom_core::data_service::DataTopic::Actions,
+            maelstrom_core::data_service::DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::io::{Read, Write};
 use std::path::Path;
 

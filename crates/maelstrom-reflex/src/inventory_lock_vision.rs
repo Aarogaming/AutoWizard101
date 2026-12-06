@@ -3,6 +3,21 @@
 //! In Wizard101's backpack/equipment UI, locked items display a bright gold closed padlock icon
 //! whereas unlocked items show a muted grey/brown open padlock (or empty corner).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.inventory-locks",
+        inputs: &["bgra-frame"],
+        outputs: &["lock-observations"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Visual observation of one inventory item's padlock badge region.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InventoryLockObservation {

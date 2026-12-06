@@ -1,6 +1,21 @@
 //! `desktop_uia`: Zero-dependency Tier 1 Win32 desktop control inspector
 //! matching `ProjectMaelstrom.Vision.DesktopUiAutomation` (`EnumChildWindows`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.desktop.inspect-controls",
+        inputs: &["window-handle"],
+        outputs: &["control-boxes"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlRect {
     pub left: i32,

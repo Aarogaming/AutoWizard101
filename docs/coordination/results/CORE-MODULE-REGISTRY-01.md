@@ -63,3 +63,23 @@ wiring after being told. The file had no uncommitted changes. `data_service.rs`,
 The isolated navigation provider binding (`mc-registry-7bbf6a84`, `data_server.rs`) is not in this
 tree. It overlaps this registry in purpose and its file has now changed on the branch, so the
 combined candidate needs a rebase. It was read, not edited.
+
+## Remaining W101 calls and bulk declarations
+
+Owner request, 2026-12-05. `w101.housing.planting` and `w101.housing.castle-magic` are typed; the
+engine routes castle magic through the registry and stops it on refusal. Modules that had only a
+discovered entry gained a `REGISTRY` where the file had no other agent's uncommitted changes; they
+were authored from headers and public signatures. 93 stay listed in `unregistered_modules.txt`
+(reasons in `docs/MODULE_REGISTRY.md`). The data server stacks the core and platform lists, and
+`build.rs` no longer counts a declaration or a stack as use.
+
+Clean detached worktree at `0fca285b` plus this change: `cargo test --workspace --locked` 1463
+passed, 2 ignored; `maelstrom-platform` lib with `w101-builtin` 256 passed, 1 ignored;
+`cargo xtask check` passed. `cargo check -p maelstrom-core --no-default-features` fails both with
+and without this change. No live run.
+
+## For Codex (bulk declarations)
+
+Declaration-only edits reached files in active claims, including `deck_pipe_server.rs`
+(`MC-OBSERVED-RESUME-01`), `platform_runner.rs` (`SOFTPATH-HOST-DISPATCH-01`) and `data_server.rs`
+(`TYPED-INVENTORY-OBS-01`, which also gained the two new stacks). Rebase isolated copies.

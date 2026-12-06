@@ -12,6 +12,21 @@
 //! - **Explicit withholding semantics:** Missing `expectedAction` = unscored; explicit
 //!   `expectedAction: null` = withholding was expected; `recommendedAction: null` = system withheld.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.score.replay-report",
+        inputs: &["replay-report-json", "thresholds"],
+        outputs: &["gate-result", "comparison"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};

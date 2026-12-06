@@ -9,6 +9,21 @@
 //! hunk's integrity digest, relative workspace path, base-file digest, and explicit human
 //! [`ReviewDisposition::Approved`] decision match.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.patch.virtual-stage",
+        inputs: &["candidate-hunks", "digests"],
+        outputs: &["patch-set", "integrity-verdict"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

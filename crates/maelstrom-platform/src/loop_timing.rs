@@ -5,6 +5,21 @@
 //! reports one folder below the operations folder and lists the newest runs first. It only reads;
 //! a report that cannot be read, or carries no timing block, is left out.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.analysis.loop-timing",
+        inputs: &["operation-reports"],
+        outputs: &["timing-table"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};

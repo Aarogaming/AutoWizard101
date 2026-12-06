@@ -29,6 +29,21 @@
 //!    intended window, exact `(encounter_id, revision)` binding, unexpired [`WindowTurnDeadline`],
 //!    and preserves exactly-once virtual receipts across `A -> B -> A` window switches.
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.replay.recorded-encounter",
+        inputs: &["recorded-assets"],
+        outputs: &["replay-observations"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -9,6 +9,24 @@
 //! 4. Safe-hub Pet Pavilion Dance Game energy sink with strict `SnackFeedingPolicy.authorized` gating
 //!    (`false` by default in unattended mode per `AGENTS.md`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.activity.side-arbitrate",
+        inputs: &["activity-context"],
+        outputs: &["activity-decision"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Resources,
+            maelstrom_core::data_service::DataTopic::Intent,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -23,6 +23,21 @@
 //!   [`EpisodeTerminalVerdict::Defeat`] strictly separate from
 //!   [`EpisodeTerminalVerdict::ClipEndedMidFight`] and [`EpisodeTerminalVerdict::Timeout`].
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.cards.instance-track",
+        inputs: &["hand-frame-samples"],
+        outputs: &["hover-selection", "terminal-outcome"],
+        subscribes: &[crate::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

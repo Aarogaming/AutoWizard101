@@ -1,6 +1,21 @@
 //! Pet Dance Sequence and State Observer ported from ProjectMaelstrom's PetDanceSequence.cs.
 //! Tracks pet dance phases and arrow cues using timing constraints rather than blind sleeps.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "fallback.pet.dance-sequence",
+        inputs: &["arrow-cues", "clock"],
+        outputs: &["dance-decision"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DancePhase {
     Unknown,

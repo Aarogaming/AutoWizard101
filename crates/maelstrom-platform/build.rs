@@ -46,8 +46,15 @@ fn code_of(source: &str) -> String {
     let mut code = String::new();
     let mut lines = source.lines().peekable();
     let mut reexport = false;
+    let mut registry = false;
     while let Some(line) = lines.next() {
         let text = line.trim_start();
+        // A declaration's names and field text are not use of another module.
+        registry |= line.starts_with("pub const REGISTRY: ModuleRegistry");
+        if registry {
+            registry = line.trim_end() != "};";
+            continue;
+        }
         if text.starts_with("#[cfg(test)]")
             && lines
                 .peek()
@@ -195,6 +202,10 @@ fn users(modules: &[Module]) -> Vec<BTreeSet<usize>> {
                 .filter(|other| *other != at)
                 .filter(|other| {
                     let o = &modules[*other];
+                    // A stack names every declared module without using any of them.
+                    if o.id.ends_with("::module_registries") {
+                        return false;
+                    }
                     let reachable = o.id.split("::").next() == Some(krate)
                         || vocabulary[*other].contains(krate);
                     (reachable && names_path(&o.code, stem))

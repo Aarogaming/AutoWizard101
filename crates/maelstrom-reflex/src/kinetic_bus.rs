@@ -1,6 +1,21 @@
 //! `kinetic_bus`: Lane 1 in-process zero-serialization bus (`rtrb` wait-free
 //! ring buffer + `arc-swap` lock-free state snapshot) (`PROP-M2M-BUS-01`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.transport.kinetic-ring",
+        inputs: &["tick-frames", "snapshot"],
+        outputs: &["tick-frames", "snapshot"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;

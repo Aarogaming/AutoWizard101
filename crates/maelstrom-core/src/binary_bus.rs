@@ -1,6 +1,21 @@
 //! `binary_bus`: Lane 2 zero-copy binary serialization (`rkyv`) for sidecar
 //! & offline replay packets (`PROP-M2M-BUS-01`).
 
+use crate::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[crate::data_service::CallSpec {
+        capability: "core.telemetry.binary-codec",
+        inputs: &["telemetry-packet"],
+        outputs: &["archived-bytes"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use rkyv::{Archive, Deserialize, Serialize};
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]

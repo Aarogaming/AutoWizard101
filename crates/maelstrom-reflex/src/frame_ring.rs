@@ -4,6 +4,21 @@
 //! during high-FPS screen capture (DXGI / WGC / BitBlt). Integrates directly with
 //! `PaneSubscriptionBroker`.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.capture.frame-ring",
+        inputs: &["frames"],
+        outputs: &["frame-slots"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::pane_subscription::{PaneDelivery, PaneSubscriptionBroker, PixelFormat};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;

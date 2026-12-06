@@ -6,6 +6,25 @@
 //! level-gated training/gear milestones (Feint Lv26, Olympus Lv30, Sun Enchants Lv50/64/110),
 //! and active quest objective execution (`W101QuestFact`).
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.progression.arbitrate",
+        inputs: &["progression-context"],
+        outputs: &["progression-decision"],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Context,
+            maelstrom_core::data_service::DataTopic::Resources,
+            maelstrom_core::data_service::DataTopic::Intent,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::String;
 use serde::{Deserialize, Serialize};

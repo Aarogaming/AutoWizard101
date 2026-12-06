@@ -2,6 +2,21 @@
 //! Facts can carry a caller-supplied compass bearing or an unresolved interaction.
 //! The dialogue state machine emits proposals. This module performs no game input.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "w101.quest.interpret-tracker",
+        inputs: &["tracker-text", "prompt-text"],
+        outputs: &["quest-facts", "dialogue-proposal"],
+        subscribes: &[maelstrom_core::data_service::DataTopic::Context],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};

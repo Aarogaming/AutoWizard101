@@ -2,6 +2,21 @@
 //! a runtime availability probe. No inference session runner is wired yet; keeping that
 //! path absent avoids claiming an unqualified 5-15 ms host integration.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.detection-decode",
+        inputs: &["detection-rows"],
+        outputs: &["ui-boxes", "runtime-availability"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiDetectionBox {
     pub class_id: usize,

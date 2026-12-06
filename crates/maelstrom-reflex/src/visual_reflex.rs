@@ -5,6 +5,21 @@
 //! loading screens, vitals gauge fill levels, and combat deck presence) to feed
 //! `DispatchSupervisor` and domain decision engines without heap reallocations.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "reflex.vision.motion-and-gauges",
+        inputs: &["pane-slice"],
+        outputs: &["motion-metric", "loading-state", "gauge-fill"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::pane_subscription::{PaneSlice, PixelFormat};
 use maelstrom_core::viewport_grid::NormalizedRect;
 

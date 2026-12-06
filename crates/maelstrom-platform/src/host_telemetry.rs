@@ -4,6 +4,21 @@
 //! No pipe connection is opened here; the runner stays a consumer of saved, fresh snapshots.
 //! Wizard school is engine configuration and is NOT inferred from telemetry.
 
+use maelstrom_core::data_service::ModuleRegistry;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[maelstrom_core::data_service::CallSpec {
+        capability: "platform.telemetry.host-ingest",
+        inputs: &["host-snapshot-file"],
+        outputs: &["qualified-observation"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use std::path::Path;
 
 use crate::platform_runner::PlatformRuntimeRunner;
