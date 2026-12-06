@@ -77,6 +77,8 @@ OPTIONS:
                                Offline: digest a saved raw frame, or compare two.
     --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
     --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
+    --frame-from-sensors '<json array>' [--tick N] [--wake-threshold N]  Fill the multi-radix frame from sensor readings.
+    --replay-trace <file.json>  Replay a recorded sensor trace through the frame, wake gate and failure diagnosis.
     --cue-energy <wav> --hz F  Goertzel energy of one frequency in a saved 16-bit mono WAV.
     --audio-cues <wav> --cue id:target_hz:offband_hz:min_power:min_snr  Best cue match (repeatable).
     --flow-synthetic WxH [--shift PX] [--threshold PX]  Motion class on generated frames.
@@ -263,6 +265,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let registry = || maelstrom_platform::data_server::MaelstromDataServer::default();
+    if let Some(report) =
+        maelstrom_platform::frame_inspect::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
+    if let Some(report) =
+        maelstrom_platform::replay_harness::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
+    }
     if let Some(report) =
         maelstrom_platform::navigation_inspect::run(&args, registry().categorized.modules())
     {

@@ -17,6 +17,7 @@ Everything else in this index is either a focused component guide, a current wor
 - [MaelstromVision](MAELSTROM_VISION.md) — unified OCR, multi-scale template matching, `ContextAnchorRegistry`, desktop UIA, and tiered VLM grounding.
 - [Codex live handoff: Vision, DataHub & CapabilityRouter](CODEX_LIVE_HANDOFF_VISION_HUB.md) — plug-and-play live qualification steps, 6-domain categorized DataHub, `MaelstromDataHubInspector`, and `25` capability routes.
 - [Navigation checkpoints archive (124–140)](history/NAVIGATION_CHECKPOINTS_202611.md) — historical navigation geometry & pose-observer logs moved out of `ROADMAP.md`.
+- [Maximizing what we have (plan, 2026-12-05)](MAXIMIZE_PLAN_20261205.md) — connect modules through the multi-radix frame, replay harness, VLM fallback; plan not evidence.
 - [Current roadmap](ROADMAP.md) — ordered integration work, current installed/source distinction and acceptance gates.
 - [W101 automation readiness](W101_AUTOMATION_READINESS.md) — task-by-task progress, remaining gates and dependency order; live demonstrations distinguished from complete unattended routines.
 - [Cards, routines and decks](ROUTINE_EXECUTION_MODEL.md) — Action Cards, Routine Cards and the Routine Deck; shared constraints, verified results and controlled interruption in game-player terms.
