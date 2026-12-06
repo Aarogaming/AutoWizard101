@@ -48,6 +48,7 @@ Everything else in this index is either a focused component guide, a current wor
 - [External-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md) — bounded task briefs and shared-checkout coordination for Codex, Claude or Gemini.
 - [Draft → revision → live loop](coordination/PIPELINE.md) — Gemini drafts, Claude grounds each Gemini commit, Codex qualifies live and returns proposed changes.
 - [Shared routine graphs](ROUTINE_GRAPHS.md) — reusable transition runner, registered actions and offline rehearsal.
+- [Module registry](MODULE_REGISTRY.md) — module self-declaration, discovery, subscriptions and the accountability ratchet.
 - [Reusable modules](REUSABLE_MODULES.md) — versioned navigation, sigil, menu and Auto-Idle contracts, composition and saved bundle replay.
 - [Screen/scheduler integration](MODULE_SCREEN_INTEGRATION_20261110.md) — actual saved pixels through OCR, module decisions, ordinary job receipts and the existing Dance cleanup source.
 - [Current scheduler reuse checkpoint](SCHEDULER_REUSE_INTEGRATION_20261110.md) — refreshed Devtools, immutable admission/history, cancellation repair, 1,379 passing tests and compiled offline workflow evidence.

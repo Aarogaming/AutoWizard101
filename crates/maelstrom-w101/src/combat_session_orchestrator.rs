@@ -19,6 +19,32 @@ use maelstrom_core::normalized_interaction::NormalizedInteractionScaler;
 use maelstrom_core::trajectory_streamer::{StreamStep, TrajectoryStreamer};
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.combat.turn-execution",
+        inputs: &[
+            "combat-visual",
+            "health",
+            "pips",
+            "hand",
+            "combatants",
+            "supervisor",
+        ],
+        outputs: &["input-events"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &["w101.combat.turn-evaluate"],
+};
+
 use crate::combat_turn_evaluator::{
     CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
 };

@@ -23,6 +23,31 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.fishing.session",
+        inputs: &[
+            "energy",
+            "audio-cue",
+            "target-fish",
+            "reward-dialog",
+            "supervisor",
+        ],
+        outputs: &["input-events", "cast-proposal"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::audio_cue::{AudioCueDetector, AudioCueEvent, AudioCueType};
 use crate::fishing_domain::{
     CaughtFish, FishEntity, FishSchool, FishingOutcome, FishingProposal, FishingSessionStats,

@@ -10,6 +10,34 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.combat.farming-loop",
+        inputs: &[
+            "pose",
+            "combat-state",
+            "vitals",
+            "prompt-text",
+            "pips",
+            "hand",
+            "combatants",
+            "supervisor",
+        ],
+        outputs: &["input-events"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &["w101.combat.turn-execution"],
+};
+
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::primitives::{
     InteractFilter, InteractPhase, InteractPrimitive, PathTarget, SoftPathTo,

@@ -10,6 +10,25 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.subsystem.arbitrate",
+        inputs: &["perception-context", "supervisor", "safety-veto"],
+        outputs: &["input-events", "telemetry"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::combat_turn_evaluator::{CombatCardCandidate, CombatPips, CombatantState};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};

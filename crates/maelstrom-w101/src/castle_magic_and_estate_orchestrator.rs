@@ -21,6 +21,30 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[
+        CallSpec {
+            capability: "w101.housing.castle-magic",
+            inputs: &["player-position", "prompt-text", "supervisor"],
+            outputs: &["input-events"],
+            subscribes: &[DataTopic::Context, DataTopic::Governance],
+            publishes: &[],
+        },
+        CallSpec {
+            capability: "w101.housing.tapestry-travel",
+            inputs: &["tapestry-id", "supervisor"],
+            outputs: &["input-events"],
+            subscribes: &[DataTopic::Context, DataTopic::Governance],
+            publishes: &[],
+        },
+    ],
+    calls: &[],
+};
+
 /// Types of Castle Magic triggers placed in housing estates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MagicTriggerType {

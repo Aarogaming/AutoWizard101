@@ -26,6 +26,21 @@
 use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
 use alloc::{collections::BTreeMap, string::String};
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.combat.turn-evaluate",
+        inputs: &["hand", "pips", "combatants"],
+        outputs: &["combat-decision"],
+        subscribes: &[DataTopic::Context, DataTopic::Resources],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::recording_env::{
     MitigationExpiry, MultiWindowDispatchReceipt, MultiWindowDispatchRequest,
     MultiWindowEncounterArbiter, OrderedInterruptSpec, OutcomeDistribution, PartyVitalEntry,

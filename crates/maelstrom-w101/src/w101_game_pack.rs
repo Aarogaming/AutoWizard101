@@ -8,6 +8,25 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.activity.game-pack",
+        inputs: &["perception-context", "activity-config", "supervisor"],
+        outputs: &["input-events", "telemetry"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::maelstrom_vm::{
     evaluate_threshold_goal, ActiveKernelControl, ActivityKernelKind, ActivitySpec,

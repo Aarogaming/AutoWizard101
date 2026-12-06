@@ -34,6 +34,25 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.gardening.session",
+        inputs: &["energy", "prompt-text", "supervisor"],
+        outputs: &["input-events"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::bazaar_and_crafting_orchestrator::{
     BazaarPolicy, CrafterRank, CraftingRecipe, CraftingStationKind, RecipeIngredient,
 };

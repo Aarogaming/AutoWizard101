@@ -13,6 +13,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod registry;
+pub use registry::{CallSpec, MasterRegistry, ModuleRegistry, RegistryError, Resolution};
+
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     T: Default + Deserialize<'de>,
@@ -874,6 +877,10 @@ pub struct CategorizedDataStore {
     /// wrote it, so it cannot serve as a second view of what OCR read.
     #[serde(skip)]
     ui_tree_prompt: Option<(String, ObservationIdentity)>,
+    /// The master module registry; the only source of `actions.registered_capabilities`.
+    /// Rebuilt from compiled modules at start-up, never restored from a snapshot.
+    #[serde(skip)]
+    modules: MasterRegistry,
 }
 
 /// Provider ID prefix of the resident host's own screen sensors (OCR over captured frames).
@@ -1539,7 +1546,40 @@ impl CategorizedDataStore {
         rev
     }
 
+    /// A store whose registry already holds `stack`. Nothing has been published, so `sequence`
+    /// and revisions stay at zero.
+    pub fn with_modules(stack: &[&'static ModuleRegistry]) -> Result<Self, RegistryError> {
+        let mut store = Self::new();
+        store.modules.register(stack)?;
+        store.actions.registered_capabilities = store.modules.capabilities();
+        Ok(store)
+    }
+
+    /// Stacks module registries into the master registry and publishes the capability list.
+    pub fn register_modules(
+        &mut self,
+        stack: &[&'static ModuleRegistry],
+    ) -> Result<u64, RegistryError> {
+        self.modules.register(stack)?;
+        Ok(self.publish_actions(self.actions.clone()))
+    }
+
+    /// Removes one module's registry and publishes the capability list.
+    pub fn unregister_module(&mut self, module: &str) -> bool {
+        let removed = self.modules.unregister(module);
+        if removed {
+            self.publish_actions(self.actions.clone());
+        }
+        removed
+    }
+
+    /// The master registry.
+    pub fn modules(&self) -> &MasterRegistry {
+        &self.modules
+    }
+
     pub fn publish_actions(&mut self, mut next: ActionsDomainState) -> u64 {
+        next.registered_capabilities = self.modules.capabilities();
         self.sequence = self.sequence.saturating_add(1);
         next.revision = self.actions.revision.saturating_add(1).max(next.revision);
         let rev = next.revision;

@@ -25,6 +25,21 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.minigame.silver-chest",
+        inputs: &["puzzle-screen", "reward-screen", "supervisor"],
+        outputs: &["input-events"],
+        subscribes: &[DataTopic::Context, DataTopic::Governance],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 use crate::minigame_domain::{
     solve_catch_a_key_step, CatchAKeyAction, CatchAKeyFallingItem, SilverChestPolicy,
     SilverChestPuzzleType,

@@ -33,6 +33,31 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.economy.craft-and-trade",
+        inputs: &[
+            "prompt-text",
+            "target-recipe",
+            "current-station",
+            "supervisor",
+        ],
+        outputs: &["input-events"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Intent,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Crafting station categories recognized in Wizard101.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CraftingStationKind {

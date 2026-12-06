@@ -33,6 +33,35 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[
+        CallSpec {
+            capability: "w101.housing.plot-layout",
+            inputs: &["target-seed"],
+            outputs: &["plot-grid"],
+            subscribes: &[DataTopic::Intent],
+            publishes: &[],
+        },
+        CallSpec {
+            capability: "w101.housing.planting",
+            inputs: &["energy", "prompt-text", "target-seed", "supervisor"],
+            outputs: &["input-events"],
+            subscribes: &[
+                DataTopic::Context,
+                DataTopic::Intent,
+                DataTopic::Resources,
+                DataTopic::Governance,
+            ],
+            publishes: &[],
+        },
+    ],
+    calls: &[],
+};
+
 use crate::gardening_session_orchestrator::{GardenPlant, PlantGrowthStage};
 
 /// Soil plot dimension tiers recognized in Wizard101.

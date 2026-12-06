@@ -15,10 +15,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use maelstrom_core::data_service::registry as data_registry;
 use maelstrom_core::data_service::{
     ActionsDomainState, AdapterInternalSnapshot, CategorizedDataSnapshot, CategorizedDataStore,
     ContextDomainState, DataIngestionReceipt, DataTopic, DataTopicMask, GovernanceDomainState,
-    IntentDomainState, KnowledgeDomainState, ObservationIdentity, ResourcesDomainState,
+    IntentDomainState, KnowledgeDomainState, ModuleRegistry, ObservationIdentity, RegistryError,
+    Resolution, ResourcesDomainState,
 };
 #[cfg(feature = "w101-builtin")]
 use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
@@ -116,10 +118,13 @@ impl MaelstromDataServer {
     pub fn new(expected_build_hash: impl Into<String>) -> Self {
         let registry = MemoryMapRegistry::new(expected_build_hash);
         let manifest = registry.manifest();
+        // A one-entry stack into an empty registry cannot conflict; a test pins its presence.
+        let categorized =
+            CategorizedDataStore::with_modules(&[&data_registry::REGISTRY]).unwrap_or_default();
         Self {
             memory_registry: registry,
             router: MapRouter::new(),
-            categorized: CategorizedDataStore::new(),
+            categorized,
             latest: BroadcastSnapshot::empty(0, manifest),
             subscribers: Vec::new(),
             topic_subscribers: Vec::new(),
@@ -158,6 +163,8 @@ impl MaelstromDataServer {
             });
         }
         srv.latest.available_data = srv.memory_registry.manifest();
+        // All or nothing: a conflict leaves the W101 capabilities unresolvable, which a test pins.
+        let _ = srv.register_modules(maelstrom_w101::module_registries::STACK);
 
         let topo = WorldTopologyPack::w101_default();
         let combat = CombatKnowledgePack::w101_default();
@@ -368,6 +375,27 @@ impl MaelstromDataServer {
         self.topic_subscribers
             .retain(|(id, _, _)| *id != registration_id);
         self.topic_subscribers.len() < before
+    }
+
+    /// Stacks module registries into the master registry and tells `Actions` subscribers.
+    pub fn register_modules(
+        &mut self,
+        stack: &[&'static ModuleRegistry],
+    ) -> Result<u64, RegistryError> {
+        let revision = self.categorized.register_modules(stack)?;
+        let _ = self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Actions));
+        Ok(revision)
+    }
+
+    /// Resolves a capability and subscribes its caller to exactly the topics that call needs,
+    /// so the caller never names the providing module. `None` when nothing provides it.
+    pub fn subscribe_capability(
+        &mut self,
+        capability: &str,
+    ) -> Option<(Resolution, u64, Receiver<CategorizedDataSnapshot>)> {
+        let found = self.categorized.modules().resolve(capability)?;
+        let (id, receiver) = self.subscribe_topics_with_id(found.call.subscription());
+        Some((found, id, receiver))
     }
 
     pub fn publish_domain_json(&mut self, topic_bit: u32, json: &str) -> Result<u64, String> {
@@ -1180,6 +1208,35 @@ mod tests {
 #[cfg(test)]
 mod adapter_snapshot_tests {
     use super::*;
+
+    #[test]
+    fn a_caller_subscribes_by_capability_without_naming_the_module() {
+        let mut srv = MaelstromDataServer::new("build");
+        assert!(srv.subscribe_capability("w101.fishing.session").is_none());
+        assert_eq!(
+            srv.categorized.actions().registered_capabilities,
+            ["data.registry"]
+        );
+        assert!(srv.subscribe_capability("data.registry").is_some());
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn the_w101_stack_loads_whole_with_every_call_provided() {
+        let mut srv = MaelstromDataServer::new_w101_default("build");
+        assert!(srv.categorized.modules().unresolved_calls().is_empty());
+        assert_eq!(
+            srv.categorized.modules().len(),
+            maelstrom_w101::module_registries::STACK.len() + 1
+        );
+        let (found, _, receiver) = srv
+            .subscribe_capability("w101.combat.turn-evaluate")
+            .expect("registered by the W101 stack");
+        assert!(found.module.ends_with("combat_turn_evaluator"));
+        let first = receiver.recv().expect("initial snapshot");
+        assert!(first.context.is_some() && first.resources.is_some());
+        assert!(first.intent.is_none() && first.actions.is_none());
+    }
     use maelstrom_core::data_service::{
         AdapterUiTreeNode, ObservationIdentity, ObservedContextBooleans,
     };

@@ -13,6 +13,35 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "w101.autonomy.mode-multiplex",
+        inputs: &[
+            "visual-reflex",
+            "pose",
+            "hazards",
+            "pips",
+            "hand",
+            "combatants",
+            "focus",
+            "human-activity",
+            "supervisor",
+        ],
+        outputs: &["input-events"],
+        subscribes: &[
+            DataTopic::Context,
+            DataTopic::Resources,
+            DataTopic::Governance,
+        ],
+        publishes: &[],
+    }],
+    calls: &["w101.combat.turn-execution"],
+};
+
 use maelstrom_core::costmap::Vec2D;
 use maelstrom_core::dispatch_supervisor::{
     DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,

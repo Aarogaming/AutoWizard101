@@ -48,6 +48,7 @@ pub mod macro_pipeline;
 pub mod memory_decoders;
 pub mod minigame_and_fishing_bridge;
 pub mod minigame_domain;
+pub mod module_registries;
 pub mod navigation_conductor;
 #[path = "../../../MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs"]
 pub mod navigation_session_orchestrator;
