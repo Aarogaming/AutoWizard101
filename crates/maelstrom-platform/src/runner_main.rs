@@ -81,6 +81,10 @@ OPTIONS:
     --replay-trace <file.json>  Replay a recorded sensor trace through the frame, wake gate and failure diagnosis.
     --record-trace <session.json> [--out <trace.json>]  Convert a saved autonomy session into a replay trace (w101-builtin).
     --grid-diff <before.bgra> --after <after.bgra> --width W --height H [--roi x0,y0,x1,y1] [--threshold N]  Changed 64x64 luma cells between two saved frames.
+    --diego-observe <PACK_DIR> <FRAME_PNG>... [--threshold <0.8..0.999>]
+                               Offline: Dueling Diego example-based observer and scene tracker (Rust port of tools/diego_vision.py).
+    --diego-pack <REPLAY_JSON> [--output <DIR>]
+                               Offline: build schema-2 Dueling Diego recorded pack from saved replay (Rust port of tools/diego_game_pack.py).
     --plan-preview '{{"current":..,"goal":..,"actions":[..]}}'  GOAP plan preview (not executed).
     --resolve-control <label> --controls '[[label,[l,t,r,b]],...]' --size WxH  Click point for an observed control (candidate only).
     --transcribe-menu <bgra-file> --width W --height H --count N --model M  Read menu labels via a local loopback model.
@@ -322,6 +326,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         println!("{}", serde_json::to_string_pretty(&report?)?);
         return Ok(());
+    }
+    if let Some(report) =
+        maelstrom_platform::offline_diego_tools::run(&args, registry().categorized.modules())
+    {
+        match report {
+            Ok(val) => {
+                println!("{}", serde_json::to_string_pretty(&val)?);
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
+            }
+        }
     }
     if let Some(report) =
         maelstrom_platform::frame_inspect::run(&args, registry().categorized.modules())

@@ -5,6 +5,7 @@ pub mod audio_reflex;
 pub mod capture_service;
 pub mod combat_hand_vision;
 pub mod conjuration;
+pub mod diego_vision;
 pub mod frame_ring;
 pub mod inventory_lock_vision;
 pub mod kinetic_bus;
