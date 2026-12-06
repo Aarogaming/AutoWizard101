@@ -51,6 +51,7 @@ pub mod offline_inspect;
 pub mod offline_menu_tools;
 pub mod offline_platform_tools;
 pub mod offline_reflex_tools;
+pub mod offline_vision_tools;
 pub mod replay_harness;
 pub mod onboard_attach;
 pub mod operation_scheduler;

@@ -520,6 +520,32 @@ pub fn action_interact_puzzle_affordance(
     action.effect(unlocks_predicate, true)
 }
 
+/// Contract of `core.planning.goap`: plan the cheapest action sequence from a state to a goal.
+pub struct PlanGoap;
+
+/// A start state, a goal and the actions the planner may use.
+pub struct GoapQuery<'a> {
+    /// State the plan starts from.
+    pub current: &'a WorldState,
+    /// State the plan must reach.
+    pub goal: &'a WorldState,
+    /// Repertoire of actions.
+    pub actions: &'a [GoapAction],
+}
+
+impl crate::data_service::Capability for PlanGoap {
+    const ID: &'static str = "core.planning.goap";
+    type Request<'a> = GoapQuery<'a>;
+    type Response = Option<Vec<GoapAction>>;
+}
+
+impl crate::data_service::CapabilityProvider<PlanGoap> for GoapPlanner {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, q: GoapQuery<'_>) -> Option<Vec<GoapAction>> {
+        self.plan(q.current, q.goal, q.actions)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

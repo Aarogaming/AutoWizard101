@@ -36,6 +36,13 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         outputs: &["ternary-planes", "utility-view"],
         subscribes: &[],
         publishes: &[],
+    },
+    crate::data_service::CallSpec {
+        capability: "core.vision.grid-diff",
+        inputs: &["bgra-frame-pair", "roi"],
+        outputs: &["changed-cell-count"],
+        subscribes: &[],
+        publishes: &[],
     }],
     calls: &[],
 };
@@ -1363,6 +1370,50 @@ mod kani_proofs {
 
         assert_eq!(frame.ro_cells[gy * GRID_SIDE + gx], before_cell);
         assert_eq!(frame.popcnt_dirty_ro_cells(), before_dirty);
+    }
+}
+
+/// Contract of `core.vision.grid-diff`: project two BGRA frames onto the 64x64 luma grid and count
+/// the cells inside a region that changed by at least a threshold.
+pub struct DiffGrids;
+
+/// Two same-sized BGRA frames and how to compare them.
+pub struct GridDiffQuery<'a> {
+    /// Earlier frame, tightly packed BGRA.
+    pub before: &'a [u8],
+    /// Later frame, tightly packed BGRA.
+    pub after: &'a [u8],
+    /// Frame width in pixels.
+    pub width: u32,
+    /// Frame height in pixels.
+    pub height: u32,
+    /// Region of the 64x64 grid to compare.
+    pub roi: GridRoiRect,
+    /// Smallest per-cell luma change that counts as changed.
+    pub cell_delta_threshold: u16,
+}
+
+impl crate::data_service::Capability for DiffGrids {
+    const ID: &'static str = "core.vision.grid-diff";
+    type Request<'a> = GridDiffQuery<'a>;
+    /// `(changed_cells, total_abs_delta)`, or why a frame was refused.
+    type Response = Result<(u16, u64), &'static str>;
+}
+
+/// Answers [`DiffGrids`] with [`project_bgra_to_64x64_luma`] and [`diff_grid_roi_cells`].
+pub struct GridDiffer;
+
+impl crate::data_service::CapabilityProvider<DiffGrids> for GridDiffer {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, q: GridDiffQuery<'_>) -> Result<(u16, u64), &'static str> {
+        let mut a = alloc::boxed::Box::new([0u16; GRID_CELLS]);
+        let mut b = alloc::boxed::Box::new([0u16; GRID_CELLS]);
+        project_bgra_to_64x64_luma(q.before, q.width, q.height, &mut a)?;
+        project_bgra_to_64x64_luma(q.after, q.width, q.height, &mut b)?;
+        if !q.roi.is_valid() {
+            return Err("roi is empty or outside the 64x64 grid");
+        }
+        Ok(diff_grid_roi_cells(&a, &b, q.roi, q.cell_delta_threshold))
     }
 }
 

@@ -58,6 +58,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::offline_menu_tools::REGISTRY,
     &crate::offline_platform_tools::REGISTRY,
     &crate::offline_reflex_tools::REGISTRY,
+    &crate::offline_vision_tools::REGISTRY,
     &crate::replay_harness::REGISTRY,
     &crate::onboard_attach::REGISTRY,
     &crate::operation_scheduler::REGISTRY,
