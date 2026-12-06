@@ -1,0 +1,32 @@
+{
+  "ticks": [
+    { "tick": 1, "pin_screen": "patrol", "scan": { "card_id": "nav.walk", "elapsed_ms": 200, "valid_next": ["safe.idle_recover"] }, "readings": [
+      { "sensor": "lease", "held": true, "paused": false, "stopped": false },
+      { "sensor": "budget", "level": 12 },
+      { "sensor": "heading", "degrees": 95 },
+      { "sensor": "zone-route", "hops": 3 },
+      { "sensor": "flow", "class": 1 },
+      { "sensor": "hand-slots", "count": 5 },
+      { "sensor": "audio-cue", "level": 2 },
+      { "sensor": "watchdog", "state": 0 },
+      { "sensor": "costmap", "x": 2, "y": 0, "trit": 1 }
+    ], "menu": {
+      "controls": [["Resume Game", [100, 200, 300, 240]], ["Options", [100, 260, 300, 300]]],
+      "size": [800, 600], "want": "Resume Game"
+    } },
+    { "tick": 2, "classify_screen": true, "readings": [
+      { "sensor": "heading", "degrees": 95 },
+      { "sensor": "flow", "class": 0 }
+    ] },
+    { "tick": 3, "scan": { "card_id": "nav.walk", "elapsed_ms": 9000, "valid_next": ["nav.strafe"] }, "readings": [
+      { "sensor": "flow", "class": 0 },
+      { "sensor": "watchdog", "state": 1 }
+    ], "evidence": {
+      "window_focused": true, "state_hash_surprise": false, "flow_stagnant": true,
+      "audio_error_cue": false, "target_still_visible": true, "frame_latency_spike": false
+    } },
+    { "tick": 4, "classify_screen": true, "readings": [
+      { "sensor": "lease", "held": true, "paused": true, "stopped": false }
+    ] }
+  ]
+}

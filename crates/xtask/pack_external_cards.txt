@@ -1,0 +1,8 @@
+# Cards that a pack manifest lists as dependent but its decks.json does not define.
+# <slug> <card> <source file naming it, or - when nothing defines it>
+# See `cargo xtask verify-pack-references`. Update a line when its card moves or is ported.
+
+w101 w101.travel -
+w101 w101.autopilot -
+w101 w101.interact -
+w101 w101.fishing -

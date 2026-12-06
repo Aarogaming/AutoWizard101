@@ -1,0 +1,1432 @@
+//! `safe_input_actuator`: State-tracking, fail-safe input actuator enforcing
+//! single-owner input lease authority, foreground focus validation, and guaranteed cleanup.
+//!
+//! # Safety Invariants (`W101_CLIENT_SIDE_EXCEPTION_20261110.md` & `AGENTS.md`)
+//! 1. Single Input Ownership: Actuation may require an active, unexpired `InputLeaseToken`.
+//! 2. Latch Tracking: All physical `KeyDown` and `MouseDown` inputs are tracked in memory.
+//! 3. Cleanup: `release_all_held()` emits a matching `KeyUp`/`MouseUp` for every active input
+//!    latch across pauses, mode transitions, or process exits. A release the backend rejects
+//!    stays latched and is returned as an error, so cleanup checks never pass over a stuck input.
+//! 4. Foreground Guarding: Optional foreground window verification immediately halts dispatch
+//!    and triggers emergency cleanup if the client window loses OS focus.
+//! 5. Drop Safety: Dropping an actuator with held keys automatically releases them.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use maelstrom_core::capability_token::InputLeaseToken;
+use maelstrom_core::InputEvent;
+
+use crate::{InputActuator, PlatformError};
+
+#[cfg(windows)]
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, PostMessageW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
+};
+
+/// Abstraction for low-level OS window message delivery.
+pub trait RawInputBackend: Send + Sync {
+    fn post_key_down(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError>;
+    fn post_key_up(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError>;
+    fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError>;
+    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
+    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
+    fn post_relative_mouse_delta(
+        &self,
+        _hwnd: u64,
+        _dx: i32,
+        _dy: i32,
+    ) -> Result<(), PlatformError> {
+        Err(PlatformError::ActuationFailed(
+            "relative mouse delta not supported by this RawInputBackend".into(),
+        ))
+    }
+    fn is_window_foreground(&self, hwnd: u64) -> bool;
+}
+
+/// Dual-dispatch mode separating hardware scan codes (`Locomotion`/`RawGame`) from
+/// virtual keys (`Desktop`/`TextEntry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyDispatchMode {
+    #[default]
+    VirtualKey,
+    ScanCode,
+}
+
+/// Hardware Set-1 scan code + Win32 extended-key flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanCodeDescriptor {
+    pub scancode: u16,
+    pub extended: bool,
+}
+
+/// Maps common Win32 Virtual-Key codes to Set-1 hardware scan codes and extended flags.
+pub fn vk_to_scancode(vk: u32) -> Option<ScanCodeDescriptor> {
+    let (scancode, extended) = match vk {
+        0x1B => (0x01, false),        // Escape
+        0x31 => (0x02, false),        // 1
+        0x32 => (0x03, false),        // 2
+        0x33 => (0x04, false),        // 3
+        0x34 => (0x05, false),        // 4
+        0x09 => (0x0F, false),        // Tab
+        0x51 => (0x10, false),        // Q
+        0x57 => (0x11, false),        // W
+        0x45 => (0x12, false),        // E
+        0x52 => (0x13, false),        // R
+        0x0D => (0x1C, false),        // Enter
+        0xA2 | 0x11 => (0x1D, false), // LCtrl
+        0xA3 => (0x1D, true),         // RCtrl
+        0x41 => (0x1E, false),        // A
+        0x53 => (0x1F, false),        // S
+        0x44 => (0x20, false),        // D
+        0x46 => (0x21, false),        // F
+        0xA0 | 0x10 => (0x2A, false), // LShift
+        0xA1 => (0x36, false),        // RShift
+        0x58 => (0x2D, false),        // X
+        0xA4 | 0x12 => (0x38, false), // LAlt
+        0xA5 => (0x38, true),         // RAlt
+        0x20 => (0x39, false),        // Space
+        0x26 => (0x48, true),         // Up
+        0x25 => (0x4B, true),         // Left
+        0x27 => (0x4D, true),         // Right
+        0x28 => (0x50, true),         // Down
+        0x2D => (0x52, true),         // Insert
+        0x2E => (0x53, true),         // Delete
+        0x24 => (0x47, true),         // Home
+        0x23 => (0x4F, true),         // End
+        _ => return None,
+    };
+    Some(ScanCodeDescriptor { scancode, extended })
+}
+
+/// Encodes repeat count, hardware scan code, extended-key bit, and release bits into `LPARAM`.
+pub fn lparam_for_key(vk: u32, release: bool) -> isize {
+    let mut lp: usize = 1;
+    if let Some(desc) = vk_to_scancode(vk) {
+        lp |= (desc.scancode as usize) << 16;
+        if desc.extended {
+            lp |= 1usize << 24;
+        }
+    }
+    if release {
+        lp |= 0xC000_0000;
+    }
+    lp as isize
+}
+
+/// Snapshot of leaked modifier/toggle state neutralized before acquiring `GameInputLease`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PreLeaseModifierState {
+    pub caps_lock_active: bool,
+    pub num_lock_active: bool,
+    pub alt_held: bool,
+    pub shift_held: bool,
+    pub ctrl_held: bool,
+}
+
+impl PreLeaseModifierState {
+    /// Returns the list of modifier VKs that must be released before actuation starts.
+    pub fn neutralizer_releases(&self) -> Vec<u32> {
+        let mut releases = Vec::new();
+        if self.alt_held {
+            releases.push(0x12);
+        }
+        if self.shift_held {
+            releases.push(0x10);
+        }
+        if self.ctrl_held {
+            releases.push(0x11);
+        }
+        releases
+    }
+}
+
+/// Native Windows hardware input dispatch backend via Win32 `SendInput`
+/// using physical scan codes (`KEYEVENTF_SCANCODE`), `KEYEVENTF_EXTENDEDKEY`,
+/// and a caller-supplied `dwExtraInfo` tag for LL-hook self-exemption.
+#[cfg(windows)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SendInputScanCodeBackend {
+    pub injection_tag: usize,
+}
+
+#[cfg(windows)]
+impl SendInputScanCodeBackend {
+    pub fn new(injection_tag: usize) -> Self {
+        Self { injection_tag }
+    }
+
+    /// Queries the physical OS async key state (`GetAsyncKeyState`) for `vk`.
+    pub fn is_vk_held_os(vk: i32) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        // SAFETY: `GetAsyncKeyState` is a stateless read-only Win32 key-state query; bit 15 (`0x8000`) = held.
+        (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+    }
+
+    fn send_key(&self, key_code: u32, release: bool) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, VIRTUAL_KEY,
+        };
+
+        let desc = vk_to_scancode(key_code).ok_or_else(|| {
+            PlatformError::ActuationFailed(format!(
+                "No scan code mapping for virtual key 0x{key_code:X}"
+            ))
+        })?;
+        let mut flags = KEYEVENTF_SCANCODE;
+        if desc.extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if release {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: desc.scancode,
+                    dwFlags: KEYBD_EVENT_FLAGS(flags.0),
+                    time: 0,
+                    dwExtraInfo: self.injection_tag,
+                },
+            },
+        };
+        // SAFETY: Single `INPUT` struct has exact `size_of::<INPUT>()` stride and `self.injection_tag` for LL exemption.
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(PlatformError::ActuationFailed(
+                "SendInput keyboard event was rejected by Windows".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl RawInputBackend for SendInputScanCodeBackend {
+    fn post_key_down(&self, _hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.send_key(key_code, false)
+    }
+
+    fn post_key_up(&self, _hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.send_key(key_code, true)
+    }
+
+    fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_move(hwnd, x, y)
+    }
+
+    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_down(hwnd, button, x, y)
+    }
+
+    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_up(hwnd, button, x, y)
+    }
+
+    fn post_relative_mouse_delta(&self, _hwnd: u64, dx: i32, dy: i32) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+        };
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: self.injection_tag,
+                },
+            },
+        };
+        // SAFETY: Single `INPUT` struct has exact `size_of::<INPUT>()` stride and `self.injection_tag` for LL exemption.
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(PlatformError::ActuationFailed(
+                "SendInput relative mouse delta rejected by Windows".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_window_foreground(&self, hwnd: u64) -> bool {
+        WindowsRawBackend.is_window_foreground(hwnd)
+    }
+}
+
+/// Native Windows OS message dispatch backend via Win32 `PostMessageW`.
+#[cfg(windows)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WindowsRawBackend;
+
+#[cfg(windows)]
+impl RawInputBackend for WindowsRawBackend {
+    fn post_key_down(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        let hwnd_val = HWND(hwnd as usize as _);
+        // SAFETY: Value-encoded `WM_KEYDOWN` posted asynchronously to `hwnd_val` without pointer aliasing.
+        unsafe {
+            PostMessageW(
+                Some(hwnd_val),
+                WM_KEYDOWN,
+                WPARAM(key_code as usize),
+                LPARAM(0),
+            )
+            .map_err(|e| PlatformError::ActuationFailed(format!("PostMessageW WM_KEYDOWN: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn post_key_up(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        let hwnd_val = HWND(hwnd as usize as _);
+        // SAFETY: Value-encoded `WM_KEYUP` (`0xC0000001` transition+prev flags) posted to `hwnd_val`.
+        unsafe {
+            PostMessageW(
+                Some(hwnd_val),
+                WM_KEYUP,
+                WPARAM(key_code as usize),
+                LPARAM(0xC0000001), // transition state = 1, previous state = 1
+            )
+            .map_err(|e| PlatformError::ActuationFailed(format!("PostMessageW WM_KEYUP: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
+        let hwnd_val = HWND(hwnd as usize as _);
+        let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
+        // SAFETY: Value-encoded client `(x, y)` posted via `PostMessageW`.
+        unsafe {
+            PostMessageW(Some(hwnd_val), WM_MOUSEMOVE, WPARAM(0), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW WM_MOUSEMOVE: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        let hwnd_val = HWND(hwnd as usize as _);
+        let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
+        let (msg, wparam) = match button {
+            2 => (WM_RBUTTONDOWN, 0x0002usize), // 1-based Right -> MK_RBUTTON
+            3 => (WM_MBUTTONDOWN, 0x0010usize), // 1-based Middle -> MK_MBUTTON
+            _ => (WM_LBUTTONDOWN, 0x0001usize), // 0 or 1 -> Left (MK_LBUTTON)
+        };
+        // SAFETY: Value-encoded mouse button down posted via `PostMessageW`.
+        unsafe {
+            PostMessageW(Some(hwnd_val), msg, WPARAM(wparam), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW mouse down: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        let hwnd_val = HWND(hwnd as usize as _);
+        let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
+        let msg = match button {
+            2 => WM_RBUTTONUP,
+            3 => WM_MBUTTONUP,
+            _ => WM_LBUTTONUP,
+        };
+        // SAFETY: Value-encoded mouse button up posted via `PostMessageW`.
+        unsafe {
+            PostMessageW(Some(hwnd_val), msg, WPARAM(0), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW mouse up: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn is_window_foreground(&self, hwnd: u64) -> bool {
+        // SAFETY: `GetForegroundWindow` is a read-only Win32 query returning the foreground HWND or null.
+        let foreground = unsafe { GetForegroundWindow() };
+        (foreground.0 as usize as u64) == hwnd
+    }
+}
+
+/// Recorded raw OS event for mock inspection and offline replay testing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MockRawEvent {
+    KeyDown {
+        hwnd: u64,
+        key_code: u32,
+    },
+    KeyUp {
+        hwnd: u64,
+        key_code: u32,
+    },
+    MouseMove {
+        hwnd: u64,
+        x: i32,
+        y: i32,
+    },
+    MouseDown {
+        hwnd: u64,
+        button: u8,
+        x: i32,
+        y: i32,
+    },
+    MouseUp {
+        hwnd: u64,
+        button: u8,
+        x: i32,
+        y: i32,
+    },
+    RelativeMouseMove {
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+    },
+}
+
+/// Thread-safe in-memory mock backend for offline testing, verification, and headless environments.
+#[derive(Debug, Default)]
+pub struct MockRawBackend {
+    pub events: Mutex<Vec<MockRawEvent>>,
+    pub foreground_hwnd: Mutex<Option<u64>>,
+    pub fail_next_dispatch: Mutex<bool>,
+}
+
+impl MockRawBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_foreground(&self, hwnd: Option<u64>) {
+        *self
+            .foreground_hwnd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hwnd;
+    }
+
+    pub fn set_fail_next(&self, fail: bool) {
+        *self
+            .fail_next_dispatch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = fail;
+    }
+
+    pub fn recorded_events(&self) -> Vec<MockRawEvent> {
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn clear_events(&self) {
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    fn check_failure(&self) -> Result<(), PlatformError> {
+        let mut fail_lock = self
+            .fail_next_dispatch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *fail_lock {
+            *fail_lock = false;
+            Err(PlatformError::ActuationFailed(
+                "Injected mock dispatch failure".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl RawInputBackend for MockRawBackend {
+    fn post_key_down(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::KeyDown { hwnd, key_code });
+        Ok(())
+    }
+
+    fn post_key_up(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::KeyUp { hwnd, key_code });
+        Ok(())
+    }
+
+    fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::MouseMove { hwnd, x, y });
+        Ok(())
+    }
+
+    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::MouseDown { hwnd, button, x, y });
+        Ok(())
+    }
+
+    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::MouseUp { hwnd, button, x, y });
+        Ok(())
+    }
+
+    fn post_relative_mouse_delta(&self, hwnd: u64, dx: i32, dy: i32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockRawEvent::RelativeMouseMove { hwnd, dx, dy });
+        Ok(())
+    }
+
+    fn is_window_foreground(&self, hwnd: u64) -> bool {
+        self.foreground_hwnd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map_or(true, |f| f == hwnd)
+    }
+}
+
+/// Configuration settings for the fail-safe input actuator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SafeActuatorConfig {
+    /// Enforces that the target window must hold OS foreground focus before any dispatch.
+    pub enforce_foreground: bool,
+    /// Automatically releases all held inputs on any dispatch error or focus loss.
+    pub auto_release_on_error: bool,
+    /// Minimum sleep duration clamp (ms) to avoid CPU thread starvation.
+    pub min_sleep_clamp_ms: u64,
+}
+
+impl Default for SafeActuatorConfig {
+    fn default() -> Self {
+        Self {
+            // Fail closed by default (AGENTS.md & E-005e): require OS foreground focus on the
+            // target window before dispatching physical input.
+            enforce_foreground: true,
+            auto_release_on_error: true,
+            min_sleep_clamp_ms: 1,
+        }
+    }
+}
+
+/// Internal tracked input state.
+#[derive(Debug, Default)]
+struct InputTrackerState {
+    held_keys: HashSet<u32>,
+    held_mouse_buttons: HashSet<u8>,
+    cursor_pos: (i32, i32),
+    total_dispatched: u64,
+    emergency_releases_count: u64,
+    last_target_hwnd: Option<u64>,
+}
+
+/// Fail-safe, state-tracking input actuator enforcing ownership leases and zero stuck inputs.
+pub struct FailSafeInputActuator {
+    backend: Arc<dyn RawInputBackend>,
+    config: SafeActuatorConfig,
+    state: Mutex<InputTrackerState>,
+}
+
+impl FailSafeInputActuator {
+    /// Creates a new `FailSafeInputActuator` with a custom OS message backend.
+    pub fn new_with_backend(backend: Arc<dyn RawInputBackend>, config: SafeActuatorConfig) -> Self {
+        Self {
+            backend,
+            config,
+            state: Mutex::new(InputTrackerState::default()),
+        }
+    }
+
+    /// Creates a native Windows input actuator using Win32 `PostMessageW`.
+    #[cfg(windows)]
+    pub fn new_native(config: SafeActuatorConfig) -> Self {
+        Self::new_with_backend(Arc::new(WindowsRawBackend), config)
+    }
+
+    /// Creates an offline mock actuator paired with an inspectable event recorder.
+    pub fn new_mock(config: SafeActuatorConfig) -> (Self, Arc<MockRawBackend>) {
+        let mock = Arc::new(MockRawBackend::new());
+        let actuator = Self::new_with_backend(mock.clone(), config);
+        (actuator, mock)
+    }
+
+    pub fn config(&self) -> &SafeActuatorConfig {
+        &self.config
+    }
+
+    /// Returns `true` if and only if zero physical keys and zero mouse buttons are held down.
+    pub fn is_clean(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.held_keys.is_empty() && state.held_mouse_buttons.is_empty()
+    }
+
+    /// Returns the number of currently latched keyboard keys.
+    pub fn held_key_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_keys
+            .len()
+    }
+
+    /// Returns the number of currently latched mouse buttons.
+    pub fn held_button_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_mouse_buttons
+            .len()
+    }
+
+    /// Returns a snapshot of all currently latched virtual key codes.
+    pub fn held_keys(&self) -> Vec<u32> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_keys
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// Returns a snapshot of all currently latched mouse buttons.
+    pub fn held_buttons(&self) -> Vec<u8> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_mouse_buttons
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// Returns the last known cursor client position.
+    pub fn cursor_pos(&self) -> (i32, i32) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cursor_pos
+    }
+
+    /// Returns total successful event dispatches.
+    pub fn total_dispatched(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_dispatched
+    }
+
+    /// Returns total emergency release invocations.
+    pub fn total_emergency_releases(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .emergency_releases_count
+    }
+
+    /// Verifies that no keys or mouse buttons remain held; returns an error if unclean.
+    pub fn verify_cleanup(&self) -> Result<(), PlatformError> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
+            Ok(())
+        } else {
+            Err(PlatformError::ActuationFailed(format!(
+                "Dangling held inputs detected: {} keys ({:?}), {} buttons ({:?})",
+                state.held_keys.len(),
+                state.held_keys,
+                state.held_mouse_buttons.len(),
+                state.held_mouse_buttons,
+            )))
+        }
+    }
+
+    /// Verifies both internal actuator latch cleanup and live OS key state (`GetAsyncKeyState`).
+    pub fn verify_os_cleanup(&self, vks_to_check: &[u32]) -> Result<(), PlatformError> {
+        self.verify_cleanup()?;
+        #[cfg(windows)]
+        {
+            let mut still_held = Vec::new();
+            for &vk in vks_to_check {
+                if SendInputScanCodeBackend::is_vk_held_os(vk as i32) {
+                    still_held.push(vk);
+                }
+            }
+            if !still_held.is_empty() {
+                return Err(PlatformError::ActuationFailed(format!(
+                    "OS GetAsyncKeyState reports keys still held: {:?}",
+                    still_held
+                )));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = vks_to_check;
+        Ok(())
+    }
+
+    /// Releases all currently tracked keys and mouse buttons by emitting explicit Up messages.
+    ///
+    /// Every held input gets one Up attempt. An input whose Up message failed stays in the held
+    /// set, so `is_clean()` and `verify_cleanup()` keep reporting it, and the call returns `Err`.
+    /// Dropping failed releases would let a key stay held in the OS while every cleanup check
+    /// passed. Returns the number released on success.
+    pub fn release_all_held(&self, hwnd: u64) -> Result<usize, PlatformError> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut released_count = 0;
+        let cursor = state.cursor_pos;
+
+        // 1. Release all held keyboard keys
+        let keys: Vec<u32> = state.held_keys.drain().collect();
+        for key in keys {
+            if self.backend.post_key_up(hwnd, key).is_ok() {
+                released_count += 1;
+            } else {
+                state.held_keys.insert(key);
+            }
+        }
+
+        // 2. Release all held mouse buttons
+        let buttons: Vec<u8> = state.held_mouse_buttons.drain().collect();
+        for button in buttons {
+            if self
+                .backend
+                .post_mouse_up(hwnd, button, cursor.0, cursor.1)
+                .is_ok()
+            {
+                released_count += 1;
+            } else {
+                state.held_mouse_buttons.insert(button);
+            }
+        }
+
+        state.emergency_releases_count += 1;
+        if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
+            Ok(released_count)
+        } else {
+            Err(PlatformError::ActuationFailed(format!(
+                "release failed; still held: keys {:?}, buttons {:?}",
+                state.held_keys, state.held_mouse_buttons
+            )))
+        }
+    }
+
+    /// Dispatches an input event guarded by an active, unexpired `InputLeaseToken`.
+    pub fn dispatch_with_lease(
+        &self,
+        hwnd: u64,
+        event: &InputEvent,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(), PlatformError> {
+        if !lease.is_valid(now_ms) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(format!(
+                "InputLeaseToken #{} owned by '{}' has expired or is invalid at now_ms={}",
+                lease.lease_id, lease.owner, now_ms
+            )));
+        }
+
+        self.dispatch_event(hwnd, event)
+    }
+
+    /// Dispatches a relative mouse look delta (`TurnCamera`, `PROP-LOOK-01`) after enforcing
+    /// `CursorLockGuard` and `lease`.
+    pub fn dispatch_guarded_relative_look(
+        &self,
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+        guard: &CursorLockGuard,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(i32, i32), PlatformError> {
+        let (cdx, cdy) = guard.validate_delta(dx, dy)?;
+        self.dispatch_relative_look(hwnd, cdx, cdy, lease, now_ms)?;
+        Ok((cdx, cdy))
+    }
+
+    /// Dispatches a relative mouse look delta (`TurnCamera`, `PROP-LOOK-01`) under `lease`
+    /// after checking optional foreground focus.
+    pub fn dispatch_relative_look(
+        &self,
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(), PlatformError> {
+        if !lease.is_valid(now_ms) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(
+                "InputLeaseToken expired or invalid for relative look".into(),
+            ));
+        }
+        if self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(
+                "Target window is not foreground for relative look".into(),
+            ));
+        }
+        self.backend.post_relative_mouse_delta(hwnd, dx, dy)
+    }
+
+    /// Resolves a `Verified` function binding from `AdapterManifest` and dispatches a bounded
+    /// press+release pulse under `lease`. Fails closed on missing/unverified bindings.
+    pub fn dispatch_verified_manifest_action(
+        &self,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+        action_id: &str,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(), PlatformError> {
+        use maelstrom_core::mimicry::{BindingStatus, BindingTrigger};
+
+        let binding = manifest
+            .requires_functions
+            .get(action_id)
+            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
+        if binding.status != BindingStatus::Verified {
+            return Err(PlatformError::AccessDenied(format!(
+                "Binding '{action_id}' is {:?}, not Verified",
+                binding.status
+            )));
+        }
+        match binding.trigger {
+            BindingTrigger::Key(vk) => {
+                self.dispatch_with_lease(
+                    hwnd,
+                    &InputEvent::KeyDown { key_code: vk },
+                    lease,
+                    now_ms,
+                )?;
+                self.dispatch_with_lease(hwnd, &InputEvent::KeyUp { key_code: vk }, lease, now_ms)
+            }
+            BindingTrigger::MouseButton(btn) => {
+                let button = btn.saturating_sub(1);
+                self.dispatch_with_lease(hwnd, &InputEvent::MouseDown { button }, lease, now_ms)?;
+                self.dispatch_with_lease(hwnd, &InputEvent::MouseUp { button }, lease, now_ms)
+            }
+        }
+    }
+
+    /// Dispatches a batch of events sequentially.
+    ///
+    /// Halts and executes `release_all_held` immediately upon the first failure.
+    pub fn dispatch_batch(&self, hwnd: u64, events: &[InputEvent]) -> Result<usize, PlatformError> {
+        let mut dispatched = 0;
+        for event in events {
+            match self.dispatch_event(hwnd, event) {
+                Ok(_) => dispatched += 1,
+                Err(err) => {
+                    if self.config.auto_release_on_error {
+                        let _ = self.release_all_held(hwnd);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(dispatched)
+    }
+
+    /// Dispatches a batch of events guarded by an active input lease.
+    pub fn dispatch_batch_with_lease(
+        &self,
+        hwnd: u64,
+        events: &[InputEvent],
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<usize, PlatformError> {
+        if !lease.is_valid(now_ms) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(format!(
+                "InputLeaseToken #{} expired at now_ms={}",
+                lease.lease_id, now_ms
+            )));
+        }
+
+        self.dispatch_batch(hwnd, events)
+    }
+}
+
+impl InputActuator for FailSafeInputActuator {
+    fn dispatch_event(&self, hwnd: u64, event: &InputEvent) -> Result<(), PlatformError> {
+        // 1. Foreground window focus enforcement
+        if self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(format!(
+                "Target window 0x{:X} does not hold OS foreground focus",
+                hwnd
+            )));
+        }
+
+        // 2. Dispatch event with latch tracking
+        let result = match event {
+            InputEvent::KeyDown { key_code } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.held_keys.insert(*key_code);
+                drop(state);
+
+                self.backend.post_key_down(hwnd, *key_code)
+            }
+            InputEvent::KeyUp { key_code } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                self.backend.post_key_up(hwnd, *key_code)?;
+                state.held_keys.remove(key_code);
+                Ok(())
+            }
+            InputEvent::KeyPress { key_code } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.held_keys.insert(*key_code);
+                let down = self.backend.post_key_down(hwnd, *key_code);
+                let up = self.backend.post_key_up(hwnd, *key_code);
+                if up.is_ok() {
+                    state.held_keys.remove(key_code);
+                }
+                down.and(up)
+            }
+            InputEvent::MouseDown { button } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.held_mouse_buttons.insert(*button);
+                let (cx, cy) = state.cursor_pos;
+                drop(state);
+
+                self.backend.post_mouse_down(hwnd, *button, cx, cy)
+            }
+            InputEvent::MouseUp { button } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.held_mouse_buttons.remove(button);
+                let (cx, cy) = state.cursor_pos;
+                drop(state);
+
+                self.backend.post_mouse_up(hwnd, *button, cx, cy)
+            }
+            InputEvent::MouseClick { x, y, button } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.cursor_pos = (*x, *y);
+                state.held_mouse_buttons.insert(*button);
+                drop(state);
+
+                let _ = self.backend.post_mouse_move(hwnd, *x, *y);
+                let res_down = self.backend.post_mouse_down(hwnd, *button, *x, *y);
+
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.held_mouse_buttons.remove(button);
+                drop(state);
+
+                let res_up = self.backend.post_mouse_up(hwnd, *button, *x, *y);
+                res_down.and(res_up)
+            }
+            InputEvent::MouseMove { x, y } => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.last_target_hwnd = Some(hwnd);
+                state.cursor_pos = (*x, *y);
+                drop(state);
+
+                self.backend.post_mouse_move(hwnd, *x, *y)
+            }
+            InputEvent::Sleep { duration_ms } => {
+                let dur = (*duration_ms).max(self.config.min_sleep_clamp_ms);
+                std::thread::sleep(Duration::from_millis(dur));
+                Ok(())
+            }
+        };
+
+        if let Err(ref e) = result {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::ActuationFailed(format!(
+                "Dispatch failed: {e}"
+            )));
+        }
+
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_dispatched += 1;
+        Ok(())
+    }
+
+    fn release_all_keys(&self) -> Result<(), PlatformError> {
+        let hwnd = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_target_hwnd
+            .unwrap_or(0);
+        let _ = self.release_all_held(hwnd);
+        Ok(())
+    }
+}
+
+impl Drop for FailSafeInputActuator {
+    fn drop(&mut self) {
+        if !self.is_clean() {
+            let hwnd = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_target_hwnd
+                .unwrap_or(0);
+            let _ = self.release_all_held(hwnd);
+        }
+    }
+}
+
+/// Deterministic cursor-lock guard (`PROP-LOOK-01`) preventing camera spin on absolute-cursor
+/// fallback by requiring verified pointer-lock, foreground focus, and bounded per-step deltas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorLockGuard {
+    pub pointer_locked: bool,
+    pub foreground_verified: bool,
+    pub max_step_px: i32,
+}
+
+impl CursorLockGuard {
+    pub fn validate_delta(&self, dx: i32, dy: i32) -> Result<(i32, i32), PlatformError> {
+        if !self.pointer_locked {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: pointer_locked=false".into(),
+            ));
+        }
+        if !self.foreground_verified {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: foreground_verified=false".into(),
+            ));
+        }
+        if self.max_step_px <= 0 {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: max_step_px <= 0".into(),
+            ));
+        }
+        Ok((
+            dx.clamp(-self.max_step_px, self.max_step_px),
+            dy.clamp(-self.max_step_px, self.max_step_px),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_w_release_is_retained_for_cleanup_retry() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        actuator.dispatch_event(42, &InputEvent::KeyDown { key_code: 87 }).unwrap();
+        mock.set_fail_next(true);
+        assert!(actuator.dispatch_event(42, &InputEvent::KeyUp { key_code: 87 }).is_err());
+        assert_eq!(actuator.held_keys(), vec![87]);
+        assert!(actuator.verify_cleanup().is_err());
+        mock.set_fail_next(false);
+        assert_eq!(actuator.release_all_held(42).unwrap(), 1);
+        assert!(actuator.verify_cleanup().is_ok());
+    }
+
+    #[test]
+    fn test_key_latch_tracking_and_normal_release() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        assert!(actuator.is_clean());
+        assert_eq!(actuator.held_key_count(), 0);
+
+        // Press 'W' (VK 0x57)
+        actuator
+            .dispatch_event(0x1001, &InputEvent::KeyDown { key_code: 0x57 })
+            .expect("KeyDown W failed");
+        assert!(!actuator.is_clean());
+        assert_eq!(actuator.held_key_count(), 1);
+        assert_eq!(actuator.held_keys(), vec![0x57]);
+        assert!(actuator.verify_cleanup().is_err());
+
+        // Release 'W'
+        actuator
+            .dispatch_event(0x1001, &InputEvent::KeyUp { key_code: 0x57 })
+            .expect("KeyUp W failed");
+        assert!(actuator.is_clean());
+        assert_eq!(actuator.held_key_count(), 0);
+        assert!(actuator.verify_cleanup().is_ok());
+
+        let events = mock.recorded_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0],
+            MockRawEvent::KeyDown {
+                hwnd: 0x1001,
+                key_code: 0x57
+            }
+        );
+        assert_eq!(
+            events[1],
+            MockRawEvent::KeyUp {
+                hwnd: 0x1001,
+                key_code: 0x57
+            }
+        );
+    }
+
+    #[test]
+    fn test_mouse_button_latch_and_cursor_tracking() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+
+        actuator
+            .dispatch_event(0x1001, &InputEvent::MouseMove { x: 400, y: 300 })
+            .expect("MouseMove failed");
+        assert_eq!(actuator.cursor_pos(), (400, 300));
+
+        // Press left mouse button
+        actuator
+            .dispatch_event(0x1001, &InputEvent::MouseDown { button: 0 })
+            .expect("MouseDown failed");
+        assert_eq!(actuator.held_button_count(), 1);
+        assert_eq!(actuator.held_buttons(), vec![0]);
+
+        // Release left mouse button
+        actuator
+            .dispatch_event(0x1001, &InputEvent::MouseUp { button: 0 })
+            .expect("MouseUp failed");
+        assert!(actuator.is_clean());
+
+        let events = mock.recorded_events();
+        assert_eq!(events.len(), 3);
+        assert_eq!(
+            events[1],
+            MockRawEvent::MouseDown {
+                hwnd: 0x1001,
+                button: 0,
+                x: 400,
+                y: 300
+            }
+        );
+        assert_eq!(
+            events[2],
+            MockRawEvent::MouseUp {
+                hwnd: 0x1001,
+                button: 0,
+                x: 400,
+                y: 300
+            }
+        );
+    }
+
+    /// A rejected Up message must not be dropped from the latch set: the input may still be held
+    /// in the OS, so cleanup checks have to keep failing until a release succeeds.
+    #[test]
+    fn failed_release_stays_latched_and_fails_cleanup() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        actuator
+            .dispatch_event(0x2002, &InputEvent::KeyDown { key_code: 0x57 })
+            .unwrap();
+        mock.set_fail_next(true);
+        assert!(actuator.release_all_held(0x2002).is_err());
+        assert_eq!(actuator.held_keys(), vec![0x57]);
+        assert!(!actuator.is_clean());
+        assert!(actuator.verify_cleanup().is_err());
+
+        assert_eq!(actuator.release_all_held(0x2002).expect("retry"), 1);
+        assert!(actuator.verify_cleanup().is_ok());
+    }
+
+    #[test]
+    fn test_emergency_release_all_held_multi_input() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+
+        // Latch W (0x57), D (0x44), and Right Click (1)
+        actuator
+            .dispatch_event(0x2002, &InputEvent::KeyDown { key_code: 0x57 })
+            .unwrap();
+        actuator
+            .dispatch_event(0x2002, &InputEvent::KeyDown { key_code: 0x44 })
+            .unwrap();
+        actuator
+            .dispatch_event(0x2002, &InputEvent::MouseDown { button: 1 })
+            .unwrap();
+
+        assert_eq!(actuator.held_key_count(), 2);
+        assert_eq!(actuator.held_button_count(), 1);
+        assert!(!actuator.is_clean());
+
+        // Command emergency release
+        let released = actuator
+            .release_all_held(0x2002)
+            .expect("Emergency release failed");
+        assert_eq!(released, 3);
+        assert!(actuator.is_clean());
+        assert_eq!(actuator.total_emergency_releases(), 1);
+        assert!(actuator.verify_cleanup().is_ok());
+
+        // Verify all 3 Up messages were emitted to backend
+        let events = mock.recorded_events();
+        assert_eq!(events.len(), 6); // 3 down + 3 up
+        let up_key_count = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::KeyUp { .. }))
+            .count();
+        let up_mouse_count = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::MouseUp { .. }))
+            .count();
+        assert_eq!(up_key_count, 2);
+        assert_eq!(up_mouse_count, 1);
+    }
+
+    #[test]
+    fn test_batch_dispatch_auto_release_on_error() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig {
+            auto_release_on_error: true,
+            ..Default::default()
+        });
+
+        // Set up batch: Down(W), Down(A), Down(S)
+        let batch = vec![
+            InputEvent::KeyDown { key_code: 0x57 }, // W
+            InputEvent::KeyDown { key_code: 0x41 }, // A
+            InputEvent::KeyDown { key_code: 0x53 }, // S
+        ];
+
+        // First two succeed; third will fail
+        actuator.dispatch_event(0x3003, &batch[0]).unwrap();
+        actuator.dispatch_event(0x3003, &batch[1]).unwrap();
+
+        assert_eq!(actuator.held_key_count(), 2);
+
+        // Inject backend failure
+        mock.set_fail_next(true);
+
+        let err = actuator.dispatch_event(0x3003, &batch[2]);
+        assert!(err.is_err());
+
+        // Because auto_release_on_error is enabled, all previously held keys must be released!
+        assert!(actuator.is_clean());
+        assert!(actuator.verify_cleanup().is_ok());
+    }
+
+    #[test]
+    fn test_default_config_enforces_foreground_by_default() {
+        let cfg = SafeActuatorConfig::default();
+        assert!(cfg.enforce_foreground);
+        assert!(cfg.auto_release_on_error);
+
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let target_hwnd = 0x4005;
+        mock.set_foreground(Some(0x9999));
+        let res = actuator.dispatch_event(target_hwnd, &InputEvent::KeyDown { key_code: 0x57 });
+        assert!(matches!(res, Err(PlatformError::AccessDenied(_))));
+        assert!(actuator.is_clean());
+    }
+
+    #[test]
+    fn test_foreground_enforcement_blocks_and_cleans() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig {
+            enforce_foreground: true,
+            auto_release_on_error: true,
+            ..Default::default()
+        });
+
+        let target_hwnd = 0x4004;
+        mock.set_foreground(Some(target_hwnd));
+
+        // Latch key while window is in foreground
+        actuator
+            .dispatch_event(target_hwnd, &InputEvent::KeyDown { key_code: 0x57 })
+            .expect("Foreground dispatch should succeed");
+        assert_eq!(actuator.held_key_count(), 1);
+
+        // Focus changes to another window (e.g. 0x9999)
+        mock.set_foreground(Some(0x9999));
+
+        // Next dispatch must be rejected with AccessDenied and clean up held keys
+        let res = actuator.dispatch_event(target_hwnd, &InputEvent::KeyDown { key_code: 0x41 });
+        match res {
+            Err(PlatformError::AccessDenied(msg)) => {
+                assert!(msg.contains("does not hold OS foreground focus"));
+            }
+            _ => panic!(
+                "Expected AccessDenied error when foreground focus lost, got: {:?}",
+                res
+            ),
+        }
+
+        // Keys were automatically cleaned up
+        assert!(actuator.is_clean());
+    }
+
+    #[test]
+    fn test_input_lease_validation_and_expiration() {
+        let (actuator, _) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        let target_hwnd = 0x5005;
+
+        // Acquire lease: valid from 1000ms to 1500ms
+        let lease = InputLeaseToken::acquire(99, "nav_agent", 1000, 500);
+
+        // 1. Dispatch within valid window (1200ms)
+        let res1 = actuator.dispatch_with_lease(
+            target_hwnd,
+            &InputEvent::KeyPress { key_code: 0x57 },
+            &lease,
+            1200,
+        );
+        assert!(res1.is_ok());
+        assert!(actuator.is_clean());
+
+        // 2. Dispatch past expiration (1600ms)
+        let res2 = actuator.dispatch_with_lease(
+            target_hwnd,
+            &InputEvent::KeyPress { key_code: 0x57 },
+            &lease,
+            1600,
+        );
+        match res2 {
+            Err(PlatformError::AccessDenied(msg)) => {
+                assert!(msg.contains("has expired or is invalid"));
+            }
+            _ => panic!("Expected AccessDenied for expired lease, got: {:?}", res2),
+        }
+    }
+
+    #[test]
+    fn test_drop_cleanup_guarantee() {
+        let mock = Arc::new(MockRawBackend::new());
+        {
+            let actuator = FailSafeInputActuator::new_with_backend(
+                mock.clone(),
+                SafeActuatorConfig::default(),
+            );
+            actuator
+                .dispatch_event(0x6006, &InputEvent::KeyDown { key_code: 0x57 })
+                .unwrap();
+            actuator
+                .dispatch_event(0x6006, &InputEvent::MouseDown { button: 0 })
+                .unwrap();
+            assert!(!actuator.is_clean());
+            // actuator drops here out of scope!
+        }
+
+        // Verify that Drop released both inputs to the backend
+        let events = mock.recorded_events();
+        assert_eq!(events.len(), 4); // Down(W), Down(btn), Up(W), Up(btn)
+        let up_events = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::KeyUp { .. } | MockRawEvent::MouseUp { .. }))
+            .count();
+        assert_eq!(up_events, 2);
+    }
+
+    #[test]
+    fn test_scancode_mapping_lparam_and_modifier_neutralizer() {
+        let w = vk_to_scancode(0x57).expect("W scancode");
+        assert_eq!((w.scancode, w.extended), (0x11, false));
+        let up_arrow = vk_to_scancode(0x26).expect("Up arrow scancode");
+        assert_eq!((up_arrow.scancode, up_arrow.extended), (0x48, true));
+
+        let lp_down = lparam_for_key(0x26, false) as usize;
+        assert_ne!(
+            lp_down & (1 << 24),
+            0,
+            "extended bit must be set for arrows"
+        );
+        assert_eq!((lp_down >> 16) & 0xFF, 0x48);
+
+        let leaked = PreLeaseModifierState {
+            alt_held: true,
+            ctrl_held: true,
+            ..Default::default()
+        };
+        assert_eq!(leaked.neutralizer_releases(), vec![0x12, 0x11]);
+    }
+
+    #[test]
+    fn test_dispatch_verified_manifest_action_enforces_verified_status_and_lease() {
+        let mock = Arc::new(MockRawBackend::default());
+        let actuator =
+            FailSafeInputActuator::new_with_backend(mock.clone(), SafeActuatorConfig::default());
+        let lease = InputLeaseToken::acquire(1, "rust-host", 0, 1000);
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "requires_functions": {
+                    "MoveForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Verified", "provenance": "ManualSeed" },
+                    "Attack": { "trigger": { "MouseButton": 1 }, "revision": 1, "status": "Candidate", "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        assert!(actuator
+            .dispatch_verified_manifest_action(&manifest, "Attack", 0x1001, &lease, 100)
+            .is_err());
+        actuator
+            .dispatch_verified_manifest_action(&manifest, "MoveForward", 0x1001, &lease, 100)
+            .expect("verified MoveForward dispatches");
+        assert_eq!(mock.recorded_events().len(), 2);
+        assert!(actuator.is_clean());
+
+        actuator
+            .dispatch_relative_look(0x1001, 45, -10, &lease, 100)
+            .expect("relative look");
+        assert!(matches!(
+            mock.recorded_events().last(),
+            Some(MockRawEvent::RelativeMouseMove {
+                hwnd: 0x1001,
+                dx: 45,
+                dy: -10
+            })
+        ));
+
+        let unlocked = CursorLockGuard {
+            pointer_locked: false,
+            foreground_verified: true,
+            max_step_px: 120,
+        };
+        assert!(actuator
+            .dispatch_guarded_relative_look(0x1001, 20, 0, &unlocked, &lease, 100)
+            .is_err());
+        let locked = CursorLockGuard {
+            pointer_locked: true,
+            foreground_verified: true,
+            max_step_px: 50,
+        };
+        let clamped = actuator
+            .dispatch_guarded_relative_look(0x1001, 200, -10, &locked, &lease, 100)
+            .expect("locked relative look");
+        assert_eq!(clamped, (50, -10));
+    }
+}

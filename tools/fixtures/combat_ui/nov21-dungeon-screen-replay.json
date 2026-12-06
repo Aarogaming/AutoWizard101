@@ -1,0 +1,92 @@
+{
+  "clips": [
+    {
+      "id": "nov21-dungeon-screen-1",
+      "source_kind": "screen-only",
+      "video": "dungeon-capture-63f565188d094309b42e38004dc4b2fe/screen-video-123735e1705d4a71a9b224979ee74f64/capture.mp4",
+      "timestamps": "dungeon-capture-63f565188d094309b42e38004dc4b2fe/screen-video-123735e1705d4a71a9b224979ee74f64/source-timestamps.json",
+      "frames": [
+        {
+          "ms": 18010.967,
+          "file": "dungeon-combat-review-bc6cfde5/phase-18.jpg",
+          "cue": "planning-hand",
+          "note": "Timer shows 29; hand and Pass control visible."
+        },
+        {
+          "ms": 25005.283,
+          "file": "dungeon-combat-review-bc6cfde5/phase-25.jpg",
+          "cue": "planning-card-raised",
+          "note": "Rebirth card raised; visual evidence cannot distinguish hover from armed selection."
+        },
+        {
+          "ms": 32005.15,
+          "file": "dungeon-combat-review-bc6cfde5/phase-32.jpg",
+          "cue": "planning-card-raised",
+          "note": "Rebirth card raised and timer shows 15."
+        },
+        {
+          "ms": 33016.233,
+          "file": "dungeon-combat-review-bc6cfde5/phase-33.jpg",
+          "cue": "submitted-waiting",
+          "note": "Waiting for Other Players panel and Change control; timer shows 14. Panel does not disclose the queued card."
+        },
+        {
+          "ms": 38005.033,
+          "file": "dungeon-combat-review-bc6cfde5/phase-38.jpg",
+          "cue": "submitted-waiting",
+          "note": "Waiting for Other Players, Change and timer 9 still visible."
+        },
+        {
+          "ms": 39005,
+          "file": "dungeon-combat-review-bc6cfde5/phase-39.jpg",
+          "cue": "phase-transition",
+          "note": "Waiting panel and timer are gone; active duel ring still visible. Clip alone does not establish precise engine phase."
+        },
+        {
+          "ms": 40016.1,
+          "file": "dungeon-combat-review-bc6cfde5/phase-40.jpg",
+          "cue": "turn-resolution",
+          "note": "Duel-ring camera and active cast cues; no actionable hand or victory."
+        },
+        {
+          "ms": 59000.767,
+          "file": "dungeon-combat-review-bc6cfde5/clip-1-59.jpg",
+          "cue": "turn-resolution",
+          "note": "Duel-ring animation continues with no visible battle result."
+        }
+      ]
+    },
+    {
+      "id": "nov21-dungeon-screen-2",
+      "source_kind": "screen-only",
+      "video": "dungeon-capture-63f565188d094309b42e38004dc4b2fe/screen-video-76fa423b26f448b8b692dc9d35b0b8f2/capture.mp4",
+      "timestamps": "dungeon-capture-63f565188d094309b42e38004dc4b2fe/screen-video-76fa423b26f448b8b692dc9d35b0b8f2/source-timestamps.json",
+      "frames": [
+        {
+          "ms": 0,
+          "file": "dungeon-combat-review-bc6cfde5/clip-2-00.jpg",
+          "cue": "turn-resolution",
+          "note": "Resist visible during active spell animation; no actionable hand."
+        },
+        {
+          "ms": 35022.917,
+          "file": "dungeon-combat-review-bc6cfde5/clip-2-35.jpg",
+          "cue": "turn-resolution",
+          "note": "Active duel-ring animation; no actionable hand or victory."
+        },
+        {
+          "ms": 40028.367,
+          "file": "dungeon-combat-review-bc6cfde5/clip-2-40.jpg",
+          "cue": "planning-hand",
+          "note": "Hand and 30-second timer reappear alongside visible pip gain cues."
+        },
+        {
+          "ms": 59005.783,
+          "file": "dungeon-combat-review-bc6cfde5/clip-2-59.jpg",
+          "cue": "planning-hand",
+          "note": "Planning remains visible near the end of this clip."
+        }
+      ]
+    }
+  ]
+}

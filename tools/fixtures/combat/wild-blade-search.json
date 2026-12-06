@@ -1,0 +1,349 @@
+{
+  "pack": "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt",
+  "frames": [
+    {
+      "path": ".local/twofaces-visit-01/live-161220/operations/3747d481d1e048709a9b91a0a322096e/02-battle/turn-001/live-combat-read-005/paired.png",
+      "sha256": "f8b993b47c4682a626eb81093da2748aa1c6168efbb42da0f144e4ca3ca986ec",
+      "split": "teach",
+      "encounter": "twoface-training",
+      "box": [
+        503,
+        365,
+        42,
+        66
+      ],
+      "art": [
+        511,
+        378,
+        27,
+        20
+      ]
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-161716/operations/f1d651cbd36e4e4fb6ae3e79b5344357/02-battle/live-combat-read-020/paired.png",
+      "sha256": "5afc6962552f7fad1c001a3a83abe3d0aad894fa03dac76110243a306a901d4b",
+      "split": "development",
+      "encounter": "twoface-training",
+      "box": [
+        503,
+        365,
+        42,
+        66
+      ]
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-162012/operations/544a1decd58f4cb98a915cb74cec66a1/02-battle/live-combat-read-005/paired.png",
+      "sha256": "85f66062c9e6f84403fa70a1553f2fcbce549289f1c069f6d5e2b1e31e945fee",
+      "split": "development",
+      "encounter": "twoface-training",
+      "box": [
+        503,
+        365,
+        42,
+        66
+      ]
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-162332/operations/8e326248cf5c449d9fc7dec319d2346a/02-battle/live-combat-read-005/paired.png",
+      "sha256": "4e8f8f881858c23b127e6539baf46d7d664db821bc1b9d9e0a9e876c36d259c3",
+      "split": "development",
+      "encounter": "twoface-training",
+      "box": [
+        503,
+        365,
+        42,
+        66
+      ]
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-163930/operations/0602d714a945481985f32dc06be60ce8/02-battle/resume-round-01/turn-001/live-combat-read-025/paired.png",
+      "sha256": "183cc5526ee014126bff7139bfcf6edf89af6dc602b10533d11fb7558e550770",
+      "split": "development",
+      "encounter": "twoface-training"
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-164611/operations/c4b5044b64aa45ffa07acae928f81738/02-battle/live-combat-read-025/paired.png",
+      "sha256": "a67922cbe7930c5051036e6a7e86ff261d754895b0b0faf90947735bb9f96000",
+      "split": "development",
+      "encounter": "twoface-training"
+    },
+    {
+      "path": ".local/twofaces-visit-01/live-165743/operations/e9e88a2199154e8787cbfd4cc6e67e3f/live-combat-read-001/paired.png",
+      "sha256": "94c86893ecfda30ba9bccaa81daa0d87fabb1c230d88745cd521f8f113f87ac4",
+      "split": "development",
+      "encounter": "twoface-training"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/20.png",
+      "sha256": "f38503153a2024586d0a99c4a7a2201dff133910e9fafa359507fec2d4e70a9c",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/42.png",
+      "sha256": "f76e405a5e194c056afff8d62ec8afd8741d6f833dd625e351dcc06503b925d8",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/99.png",
+      "sha256": "e05524196f4659dda118d0d02d48ba2777712758ac85c83822db7818cbd33d10",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/173.png",
+      "sha256": "aa4d2deb14c671036b9d5e9b931a2f163596d573e24a7d1447cd5b7d02ade46d",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/260.png",
+      "sha256": "ffe42add07bc5129c46d9960c0dcf18c3344c536d996e40496d00dc84e263a41",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/312.png",
+      "sha256": "62631ed206d4223a50279820079f34bc7e1f09c275e536ba19469d7f9a6558cc",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/319.png",
+      "sha256": "7b64082ff28c5d32a44bf37f6b9f425e983d44ad13c891b52f807583da9e01a2",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/324.png",
+      "sha256": "164c39c837b3f2a9345b3ad3e6a11717d4d4d8f4c8fea5f95aaaceb96a95a412",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/365.png",
+      "sha256": "afb05a1b769379b9cb56dda7b3496b98ed3438aeee47388a48c001c11af3efd4",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/412.png",
+      "sha256": "e252f41b134551f6b9ccf8e89bba75479faa6083707ad7da1b5e3190859ed496",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/459.png",
+      "sha256": "99ab434a362b2bd61a61321140417143cf2816dace3be57692f9cdd2ab4cce8f",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/551.png",
+      "sha256": "a99e1eda028c8b2210a540dddc9f667916943517f69889d558d629f6e2664b9b",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/battle-prediction-e2e/art-review/602.png",
+      "sha256": "8d708ed1db2b8a8932133dbca170dff89b27a22c68c51a7a40314984bd7fa4db",
+      "split": "development",
+      "encounter": "twoface-annotated"
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-01.png",
+      "sha256": "cae6457cce963a7a644475fa8a22a93442ce28e0f57b4a3e29044bb7c92fb8f7",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-02.png",
+      "sha256": "ea2757b85507c656ab81ce90a0a6643342e8dd335b9cd7411b5bbfef9f256c65",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-03.png",
+      "sha256": "39f52e993013db4387eaec871622185a3d4ccd49cd26f999dd367da8baea6cc5",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-04.png",
+      "sha256": "7390a8174c41a119f31f66c9ab9c7377c1da5c1de295659fdbbc89a0cb1c994b",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-05.png",
+      "sha256": "9cf6d09fcb97a49a30c74c86209d0c1614ae99d0ebbf127caa28d5e908708cf2",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-06.png",
+      "sha256": "8b3fb8758c8adec561f5ba87b21d5c50570dd73a8a53d7b13aed80209a404484",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-07.png",
+      "sha256": "f7ef411f935d9c0df17995f83a8fa14ac40eb89ff273dd9150fd3eb615d8e6de",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-live-combat-entry-01/battle-replay/frame-08.png",
+      "sha256": "5e42ce07066f8a0ffc792ab9d7812306c64fde216c701f36ce6489d01a1441cf",
+      "split": "holdout",
+      "encounter": "entry-duel",
+      "box": [
+        1017,
+        633,
+        76,
+        135
+      ],
+      "slot_pitch": 87
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0032.png",
+      "sha256": "a2076ab38b609720b33a275a37288ca01e255b1a1c1e00a59adec2204a4a3267",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0162.png",
+      "sha256": "c40724fffa56aa215d914e960bfa27c4fccbb1276e6bd3ba63be12c4ebe35204",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0292.png",
+      "sha256": "1d288fc4bcc4a0e9a848886fa88c563a469263d76f49550ccb8fae9a57efaac0",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0422.png",
+      "sha256": "bb24185717d2e4f7228c66afc599ee444d8d4e361df9dcc310219a3174434872",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0552.png",
+      "sha256": "5e0c58ce87e03f3e7d07ceb035c8328ed62d360e01ca7ad436733209a9b52444",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0682.png",
+      "sha256": "4a539801a3c04885f1d987e443765b2feaf780e29dfbf149a86b5d0fd0a647da",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0812.png",
+      "sha256": "4e3523270dcf042d7aba2d0543ca4cc6bab9a55b207d9b424beb9d774ae39c2f",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/w101-coach-paired-hover-20261125/raid-0942.png",
+      "sha256": "4f68eb607ec4aed72650258d556a1e53969575c895f1679c00997fa85adeaa85",
+      "split": "holdout",
+      "encounter": "raid"
+    },
+    {
+      "path": ".local/combat-teacher-6b1d5f5b/paired/visual/recordings/20261120-015452-de192883/frame-0000.png",
+      "sha256": "1fe0ac84183a7f3409512623a3b1b6d217ff8a05cbfa83cd60d561014d935cee",
+      "split": "holdout",
+      "encounter": "teacher-animation"
+    },
+    {
+      "path": ".local/combat-teacher-6b1d5f5b/paired/visual/recordings/20261120-015452-de192883/frame-0005.png",
+      "sha256": "79449f2aba3ec3854187cdc5348e6a3921c97d731738fe1706e3f81312443097",
+      "split": "holdout",
+      "encounter": "teacher-animation"
+    },
+    {
+      "path": ".local/combat-teacher-6b1d5f5b/paired/visual/recordings/20261120-015452-de192883/frame-0010.png",
+      "sha256": "700a329e50e70e532705bac7cedc01a4d081fc8f3b56d2aa927955de3eb2589d",
+      "split": "holdout",
+      "encounter": "teacher-animation"
+    },
+    {
+      "path": ".local/combat-teacher-6b1d5f5b/paired/visual/recordings/20261120-015452-de192883/frame-0015.png",
+      "sha256": "0ca333312af521a8e7f32b3761aecafbdbda50f0f069cf3eecf4be9a1d920ab2",
+      "split": "holdout",
+      "encounter": "teacher-animation"
+    },
+    {
+      "path": ".local/combat-teacher-6b1d5f5b/paired/visual/recordings/20261120-015452-de192883/frame-0020.png",
+      "sha256": "f40e612f1b941a7efd61da1ec9aca096c0827c94559bb805bdcdc1d06d672e4e",
+      "split": "holdout",
+      "encounter": "teacher-animation"
+    }
+  ],
+  "training_templates": {
+    "Deck.png": "2ef4971ae877375e518cc694b44c281cdff2da1859e65ea7f2d4688ca2cdc4c6",
+    "Heck_Hound.png": "399493b8613e4129cfb5edbaf4296138cb5b312a90a6da20b0e6698160823af9",
+    "Immolate.png": "eb97951434474b4e10232a7bde26d5f609aa38301f883fcdd0bbf608221063b9",
+    "Pixie-color.png": "6a41acfeefb5510c07349e648fdb73ac7528d7258b0569c9bfdeea05224bb629",
+    "Pixie-gray.png": "d8b0960b4ef19bcd607c370304ed0bd1cfeee693b6a88414c991f50bbafe1673",
+    "Reshuffle-color.png": "f997e01b04ebe33af6c54efe184014e5e7bef544c96002a7492ea52be6bfe930",
+    "Reshuffle-gray.png": "d55c5c4828d802f89cd6c4862508e8d68dcd27661082d21adc8727a5aecdd71b",
+    "Satyr.png": "0df23d201617c63ebe57aa5fd5762a952ef5597833465a3888fb38085f7db447",
+    "Wild_Blade-resting.png": "ed4ec547af6c5dedc6e7b0a344a644d0168511716a609b8c3960ea5c215b43f9",
+    "Wild_Blade.png": "652d847fa9159f2fe2a84195459057dfb20a11ac8f469cb5b64d5d415dbe3cf3"
+  }
+}

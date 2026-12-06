@@ -1,0 +1,4 @@
+# Modules nothing appears to use. This list may only shrink.
+maelstrom_core::pack_store
+maelstrom_fallback::bazaar_bot
+maelstrom_reflex::reflex_coordinator

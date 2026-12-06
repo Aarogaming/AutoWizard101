@@ -1,0 +1,11 @@
+[workspace]
+[package]
+name = "maelstrom-hand-sampler"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+maelstrom-core = { path = "../../../crates/maelstrom-core" }
+maelstrom-w101 = { path = "../../../crates/maelstrom-w101", default-features = false, features = ["std"] }
+serde_json = "1"

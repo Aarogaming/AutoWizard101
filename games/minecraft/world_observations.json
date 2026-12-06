@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "kind": "minecraft.world-observations.v1",
+  "status": "Candidate",
+  "read_only": true,
+  "no_live_process": true,
+  "no_save_write": true,
+  "provenance": [
+    {
+      "world": "Kirby",
+      "artifact": "advancements",
+      "sha256": "6f533afd25fdbb20ba701b1403d908c40c5da7e28ad9c758110d3f58b4640c83",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Kirby",
+      "artifact": "level",
+      "sha256": "5c9f0ab72d56b0bc487aa4b79042720be2b0fef3d838bc419cb415114744780b",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Kirby",
+      "artifact": "options",
+      "sha256": "b6eb3d3a2ecf077b13cdb450f7748eaddc7cdb62d52c0e92e6ec275e23b9810b",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Kirby",
+      "artifact": "stats",
+      "sha256": "2730f534d0a54006cd27e896cc7d5fefdeb59606a938326a724a3b0ee9e8bfad",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "New World",
+      "artifact": "advancements",
+      "sha256": "c96506da49159df279101190b8c1de977cdb4ca4de16d4ebf301b322ac3d70ad",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "New World",
+      "artifact": "level",
+      "sha256": "d2be7ad7950134010f80027ff0a65b8f22d74f0c548ed008d81f96b1cb0e4e11",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "New World",
+      "artifact": "options",
+      "sha256": "b6eb3d3a2ecf077b13cdb450f7748eaddc7cdb62d52c0e92e6ec275e23b9810b",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "New World",
+      "artifact": "stats",
+      "sha256": "eff86d89030e4f49504582bcb1b0c91ba7163380dcccd7044ab38632a2e57d29",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Ope",
+      "artifact": "advancements",
+      "sha256": "cf70b821dfa9dd89f5ee1be6011351d506931e9b6c605f46a45a69e4a046d43b",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Ope",
+      "artifact": "level",
+      "sha256": "159af00197795ebf6eccfd905bef9b1e02bc19a5d10eebf235b31b657c5c2732",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Ope",
+      "artifact": "options",
+      "sha256": "b6eb3d3a2ecf077b13cdb450f7748eaddc7cdb62d52c0e92e6ec275e23b9810b",
+      "via": "maelstrom-runner --minecraft-inspect"
+    },
+    {
+      "world": "Ope",
+      "artifact": "stats",
+      "sha256": "fdc714c55bfa576a9c8e8fa3eba23880b31c01a3ca9973e4a48733817fd57cbc",
+      "via": "maelstrom-runner --minecraft-inspect"
+    }
+  ],
+  "observations": [
+    {
+      "world": "Kirby",
+      "level_name": "Kirby",
+      "version_name": "1.16.5",
+      "version_id": 2586,
+      "spawn": [
+        -128,
+        71,
+        -64
+      ],
+      "seed": null,
+      "seed_note": "RandomSeed not present in reviewed NBT fields; unknown, not zero.",
+      "binding_count": 9,
+      "crafting_completed": 18
+    },
+    {
+      "world": "New World",
+      "level_name": "New World",
+      "version_name": "1.21.8",
+      "version_id": 4440,
+      "spawn": [
+        -976,
+        73,
+        336
+      ],
+      "seed": null,
+      "seed_note": "RandomSeed not present in reviewed NBT fields; unknown, not zero.",
+      "binding_count": 9,
+      "crafting_completed": 11
+    },
+    {
+      "world": "Ope",
+      "level_name": "Ope",
+      "version_name": "1.16.5",
+      "version_id": 2586,
+      "spawn": [
+        -128,
+        49,
+        -16
+      ],
+      "seed": null,
+      "seed_note": "RandomSeed not present in reviewed NBT fields; unknown, not zero.",
+      "binding_count": 9,
+      "crafting_completed": 2
+    }
+  ]
+}

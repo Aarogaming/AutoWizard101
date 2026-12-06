@@ -1,0 +1,480 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "olde_town_and_triton": [
+    {
+      "name": "Sergeant Muldoon",
+      "zone": "WizardCity_OldeTown",
+      "x": 120.0,
+      "y": -450.0,
+      "z": 15.0,
+      "is_npc": true
+    },
+    {
+      "name": "Susie Gryphonbane",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 350.0,
+      "y": -200.0,
+      "z": 10.0,
+      "is_npc": true
+    },
+    {
+      "name": "Duncan Grimwater",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 820.0,
+      "y": -110.0,
+      "z": 20.0,
+      "is_npc": true
+    },
+    {
+      "name": "Artur Wethersfield",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 1400.0,
+      "y": 30.0,
+      "z": 15.0,
+      "is_npc": true
+    },
+    {
+      "name": "Haunted Towers",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 950.0,
+      "y": 500.0,
+      "z": 35.0,
+      "is_npc": false
+    },
+    {
+      "name": "Kraken Gate",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 2100.0,
+      "y": -80.0,
+      "z": 5.0,
+      "is_npc": false
+    },
+    {
+      "name": "Galvanost Tower",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 1750.0,
+      "y": -320.0,
+      "z": 25.0,
+      "is_npc": false
+    },
+    {
+      "name": "Tempest Nexus",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 2400.0,
+      "y": 120.0,
+      "z": 40.0,
+      "is_npc": false
+    }
+  ],
+  "wizard_city_starter": [
+    {
+      "name": "Merle Ambrose",
+      "zone": "HeadmasterOffice",
+      "x": 0.0,
+      "y": 50.0,
+      "z": 0.0,
+      "is_npc": true
+    },
+    {
+      "name": "Bartleby",
+      "zone": "WizardCity_Ravenwood",
+      "x": 0.0,
+      "y": 150.0,
+      "z": 0.0,
+      "is_npc": true
+    },
+    {
+      "name": "Professor Dalia Falmea",
+      "zone": "WizardCity_Ravenwood",
+      "x": 220.0,
+      "y": 180.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Professor Lydia Greyrose",
+      "zone": "WizardCity_Ravenwood",
+      "x": -220.0,
+      "y": 180.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Professor Halston Balestrom",
+      "zone": "WizardCity_Ravenwood",
+      "x": 300.0,
+      "y": -50.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Professor Cyrus Drake",
+      "zone": "WizardCity_Ravenwood",
+      "x": -300.0,
+      "y": -50.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Professor Moolinda Wu",
+      "zone": "WizardCity_Ravenwood",
+      "x": 150.0,
+      "y": -250.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Malorn Ashthorn",
+      "zone": "WizardCity_Ravenwood",
+      "x": -150.0,
+      "y": -250.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Mr. Lincoln",
+      "zone": "WizardCity_GolemCourt",
+      "x": 0.0,
+      "y": 100.0,
+      "z": 0.0,
+      "is_npc": true
+    },
+    {
+      "name": "Commons Potion Vendor",
+      "zone": "WizardCity_Commons",
+      "x": 120.0,
+      "y": -80.0,
+      "z": 0.0,
+      "is_npc": true
+    },
+    {
+      "name": "Commons Center",
+      "zone": "WizardCity_Commons",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false
+    },
+    {
+      "name": "Private O'Ryan",
+      "zone": "WizardCity_UnicornWay",
+      "x": 50.0,
+      "y": -100.0,
+      "z": 0.0,
+      "is_npc": true
+    },
+    {
+      "name": "Private Stillson",
+      "zone": "WizardCity_UnicornWay",
+      "x": 180.0,
+      "y": 250.0,
+      "z": 5.0,
+      "is_npc": true
+    },
+    {
+      "name": "Lady Oriel",
+      "zone": "WizardCity_UnicornWay",
+      "x": 300.0,
+      "y": 600.0,
+      "z": 20.0,
+      "is_npc": true
+    },
+    {
+      "name": "Fireglobe Theatre",
+      "zone": "WizardCity_FirecatAlley",
+      "x": 650.0,
+      "y": -120.0,
+      "z": 10.0,
+      "is_npc": false
+    },
+    {
+      "name": "Lost Souls",
+      "zone": "WizardCity_UnicornWay",
+      "x": 120.0,
+      "y": 150.0,
+      "z": 0.0,
+      "is_npc": false
+    },
+    {
+      "name": "Skeletal Pirates",
+      "zone": "WizardCity_UnicornWay",
+      "x": 220.0,
+      "y": 420.0,
+      "z": 10.0,
+      "is_npc": false
+    },
+    {
+      "name": "Dark Fairies",
+      "zone": "WizardCity_UnicornWay",
+      "x": 250.0,
+      "y": 300.0,
+      "z": 5.0,
+      "is_npc": false
+    },
+    {
+      "name": "Rotting Fodder",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 400.0,
+      "y": -300.0,
+      "z": 15.0,
+      "is_npc": false
+    },
+    {
+      "name": "Scarlet Screamers",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 500.0,
+      "y": -450.0,
+      "z": 20.0,
+      "is_npc": false
+    },
+    {
+      "name": "Field Guards",
+      "zone": "WizardCity_FirecatAlley",
+      "x": 300.0,
+      "y": -100.0,
+      "z": 5.0,
+      "is_npc": false
+    },
+    {
+      "name": "Golem Tower",
+      "zone": "WizardCity_GolemCourt",
+      "x": 0.0,
+      "y": 250.0,
+      "z": 0.0,
+      "is_npc": false
+    },
+    {
+      "name": "Hedge Maze",
+      "zone": "WizardCity_UnicornWay",
+      "x": 280.0,
+      "y": 550.0,
+      "z": 15.0,
+      "is_npc": false
+    },
+    {
+      "name": "Triton Waterfall",
+      "zone": "WizardCity_TritonAvenue",
+      "x": 600.0,
+      "y": -600.0,
+      "z": 25.0,
+      "is_npc": false
+    },
+    {
+      "name": "Commons Library",
+      "zone": "WizardCity_Commons",
+      "x": -120.0,
+      "y": 180.0,
+      "z": 0.0,
+      "is_npc": false
+    },
+    {
+      "name": "Zeke Stray Cat",
+      "zone": "WizardCity_Commons",
+      "x": -80.0,
+      "y": -150.0,
+      "z": 0.0,
+      "is_npc": false
+    }
+  ],
+  "zone_portals": [
+    {
+      "portal_id": "travel_office_to_commons",
+      "anchor": {
+        "name": "Office to Commons Door",
+        "zone": "HeadmasterOffice",
+        "x": 0.0,
+        "y": -120.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_office",
+      "anchor": {
+        "name": "Commons to Office Door",
+        "zone": "WizardCity_Commons",
+        "x": 0.0,
+        "y": -300.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_ravenwood",
+      "anchor": {
+        "name": "Commons to Ravenwood Tunnel",
+        "zone": "WizardCity_Commons",
+        "x": 250.0,
+        "y": 480.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_ravenwood_to_commons",
+      "anchor": {
+        "name": "Ravenwood to Commons Tunnel",
+        "zone": "WizardCity_Ravenwood",
+        "x": 0.0,
+        "y": -350.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_golem_court",
+      "anchor": {
+        "name": "Commons to Golem Court Arch",
+        "zone": "WizardCity_Commons",
+        "x": -300.0,
+        "y": 150.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_golem_court_to_commons",
+      "anchor": {
+        "name": "Golem Court to Commons Arch",
+        "zone": "WizardCity_GolemCourt",
+        "x": 0.0,
+        "y": -200.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_shopping_district",
+      "anchor": {
+        "name": "Commons to Shopping District Gate",
+        "zone": "WizardCity_Commons",
+        "x": 450.0,
+        "y": 50.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_shopping_district_to_commons",
+      "anchor": {
+        "name": "Shopping District to Commons Gate",
+        "zone": "WizardCity_ShoppingDistrict",
+        "x": -350.0,
+        "y": 0.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_unicorn_way",
+      "anchor": {
+        "name": "Commons to Unicorn Way Gate",
+        "zone": "WizardCity_Commons",
+        "x": -150.0,
+        "y": 520.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_unicorn_way_to_commons",
+      "anchor": {
+        "name": "Unicorn Way to Commons Gate",
+        "zone": "WizardCity_UnicornWay",
+        "x": 0.0,
+        "y": -300.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_commons_to_olde_town",
+      "anchor": {
+        "name": "Commons to Olde Town Gate",
+        "zone": "WizardCity_Commons",
+        "x": 500.0,
+        "y": 320.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_olde_town_to_commons",
+      "anchor": {
+        "name": "Olde Town to Commons Gate",
+        "zone": "WizardCity_OldeTown",
+        "x": -400.0,
+        "y": 0.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_olde_town_to_triton",
+      "anchor": {
+        "name": "Olde Town to Triton Avenue Gate",
+        "zone": "WizardCity_OldeTown",
+        "x": 120.0,
+        "y": -450.0,
+        "z": 15.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_triton_to_olde_town",
+      "anchor": {
+        "name": "Triton Avenue to Olde Town Gate",
+        "zone": "WizardCity_TritonAvenue",
+        "x": 0.0,
+        "y": -50.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_olde_town_to_firecat",
+      "anchor": {
+        "name": "Olde Town to Firecat Alley Gate",
+        "zone": "WizardCity_OldeTown",
+        "x": -200.0,
+        "y": 100.0,
+        "z": 10.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_firecat_to_olde_town",
+      "anchor": {
+        "name": "Firecat Alley to Olde Town Gate",
+        "zone": "WizardCity_FirecatAlley",
+        "x": 0.0,
+        "y": -50.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_olde_town_to_cyclops",
+      "anchor": {
+        "name": "Olde Town to Cyclops Lane Gate",
+        "zone": "WizardCity_OldeTown",
+        "x": 350.0,
+        "y": 100.0,
+        "z": 10.0,
+        "is_npc": false
+      }
+    },
+    {
+      "portal_id": "travel_cyclops_to_olde_town",
+      "anchor": {
+        "name": "Cyclops Lane to Olde Town Gate",
+        "zone": "WizardCity_CyclopsLane",
+        "x": 0.0,
+        "y": -50.0,
+        "z": 0.0,
+        "is_npc": false
+      }
+    }
+  ]
+}

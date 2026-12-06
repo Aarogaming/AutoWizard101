@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "game_id": "w101",
+  "pack_revision": "w101-v1.0.0",
+  "game_build_fingerprint": "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960",
+  "inherits_skills": [
+    "skill.locomotion.wasd3d",
+    "skill.hud.ocr_prompts",
+    "skill.hud.bar_gauges",
+    "skill.ui.slot_grid",
+    "skill.audio.wasapi_splash"
+  ],
+  "provides_data": {
+    "vital.health_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.health",
+      "orientation": "orb-red"
+    },
+    "vital.mana_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.mana",
+      "orientation": "orb-blue"
+    },
+    "vital.energy_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "fishing.energyOrb",
+      "orientation": "vertical"
+    },
+    "hud.prompt_text": {
+      "kind": "ocr_region",
+      "roi_key": "hud.interactionPrompt"
+    },
+    "quest.objective": {
+      "kind": "ocr_region",
+      "roi_key": "hud.questObjective"
+    }
+  },
+  "requires_functions": {
+    "MoveForward": {
+      "trigger": { "Key": 87 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.travel", "w101.autopilot"]
+    },
+    "Interact": {
+      "trigger": { "Key": 88 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.interact", "w101.autopilot"]
+    },
+    "CastOrCatch": {
+      "trigger": { "Key": 32 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fishing"]
+    },
+    "DismissModal": {
+      "trigger": { "Key": 27 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    }
+  },
+  "skeleton_slots": {
+    "ToggleSpellbook": {
+      "slot_kind": "control_binding",
+      "status": "Verified",
+      "active_revision": 1,
+      "active_trigger": { "Key": 80 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "NavigateToAnchor": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "FollowQuestArrow": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "AdvanceDialoguePage": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "CompleteQuestTurnIn": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "AcceptQuestOffer": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    }
+  }
+}

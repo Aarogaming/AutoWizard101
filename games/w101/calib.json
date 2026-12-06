@@ -1,0 +1,7 @@
+{
+  "layout_id": "archived-wizwalker-actor-body",
+  "health_max": [1, 30000],
+  "pose_gain": 1.0,
+  "pose_deadband": 0.05,
+  "yaw_deg": [-360.0, 360.0]
+}

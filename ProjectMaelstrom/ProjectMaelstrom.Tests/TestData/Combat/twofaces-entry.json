@@ -1,0 +1,1740 @@
+{
+  "door": {
+    "source": "live-160540/operations/3a7eecbd14d44203a058e18d5aa025f8/01-entry/read-00/ui-result.json",
+    "sha256": "af2989d1342250619aa8bb57510f25a69aabb44e13005b7567d6e4f0ad9b10dd",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "3a7eecbd14d44203a058e18d5aa025f8",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-snapshot-finished",
+      "Loading": false,
+      "States": {
+        "interactionPrompt": true,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": true
+      },
+      "ObservedUtcTicks": 639310647454246535,
+      "StatesObservedUtcTicks": 639310647454231450,
+      "DurationMs": 2077,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 5,
+      "TreeSamples": 2,
+      "TreeFailures": 0,
+      "StableStates": {
+        "interactionPrompt": true,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": true
+      },
+      "InteractionTitle": "Twoface's Lair",
+      "StableInteractionTitle": "Twoface's Lair"
+    }
+  },
+  "neighbor": {
+    "source": "minigame-idle-recovered-221944/operations/8d446f92ab104d27bd88c16977cf8668/read-01/ui-result.json",
+    "sha256": "96160a850cb3d16e9de9d57359d05b9340769f0ba28000b861bf2d52e60c410e",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "8d446f92ab104d27bd88c16977cf8668",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-snapshot-finished",
+      "Loading": false,
+      "States": {
+        "interactionPrompt": true,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": true
+      },
+      "ObservedUtcTicks": 639310691934647089,
+      "StatesObservedUtcTicks": 639310691934627093,
+      "DurationMs": 2202,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 5,
+      "TreeSamples": 2,
+      "TreeFailures": 0,
+      "StableStates": {
+        "interactionPrompt": true,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": true
+      },
+      "InteractionTitle": "Mini Game Sigil",
+      "StableInteractionTitle": "Mini Game Sigil"
+    }
+  },
+  "loading": {
+    "source": "live-160540/operations/3a7eecbd14d44203a058e18d5aa025f8/02-battle/turn-001/live-combat-read-003/ui-result.json",
+    "sha256": "e8d27748fd521e556d5920241b6a15ec75ae7a5d95b8588d784d1afba42a8556",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "65ca3ac8666a47e28ed4610de04da548",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-watch-finished",
+      "Loading": true,
+      "States": {
+        "interactionPrompt": null,
+        "dialogue": null,
+        "menu": null,
+        "nativeIdle": null
+      },
+      "ObservedUtcTicks": 639310647584690218,
+      "StatesObservedUtcTicks": 0,
+      "DurationMs": 3952,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 12,
+      "TreeSamples": 2,
+      "TreeFailures": 1,
+      "StableStates": {
+        "interactionPrompt": null,
+        "dialogue": null,
+        "menu": null,
+        "nativeIdle": null
+      },
+      "InteractionTitle": null,
+      "StableInteractionTitle": null
+    }
+  },
+  "landing": {
+    "source": "live-161220/operations/3747d481d1e048709a9b91a0a322096e/01-entry/interior-approach/read-06/ui-result.json",
+    "sha256": "6fe7cc8ae4f20946121a33946755e675d4544aad4ea2016e0170aa0b114a013e",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "3747d481d1e048709a9b91a0a322096e",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-snapshot-finished",
+      "Loading": false,
+      "States": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "ObservedUtcTicks": 639310651696307216,
+      "StatesObservedUtcTicks": 639310651696297210,
+      "DurationMs": 3406,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 5,
+      "TreeSamples": 2,
+      "TreeFailures": 0,
+      "StableStates": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "InteractionTitle": null,
+      "StableInteractionTitle": null,
+      "PoseCandidate": {
+        "LayoutId": "archived-wizwalker-actor-body",
+        "Status": "candidate",
+        "LiveQualified": false,
+        "MovementAuthorized": false,
+        "Position": {
+          "X": 473.4665832519531,
+          "Y": 2397.5849609375,
+          "Z": 0.0491943396627903
+        },
+        "YawRadians": 2.1991147994995117,
+        "ObservedUtcTicks": 639310651709748309,
+        "ReadCalls": 6,
+        "ReadBytes": 72,
+        "ZoneCandidate": {
+          "zoneName": "Khrysalis/Interiors/KR_Z00_TwoFaced",
+          "ownerBinding": "registry-owner-endpoints-matched",
+          "wizardOwnership": {
+            "status": "observed",
+            "source": "client-object-registry-v1",
+            "characterKey": "b16fcb8638392b6ff1c69d140c9ba56c9c651cb578bf5e970daf63bd3e393560",
+            "profileId": "b16fcb8638392b6ff1c69d140c9ba56c",
+            "statsMatched": true,
+            "nodesVisited": 1,
+            "ownerMatched": true,
+            "readCalls": 58,
+            "readBytes": 606
+          }
+        }
+      }
+    }
+  },
+  "hand": {
+    "source": "live-161220/operations/3747d481d1e048709a9b91a0a322096e/02-battle/turn-001/live-combat-read-001/ui-result.json",
+    "sha256": "6541f7d83938f8bf703c995de61a136b2642f364a371443a5d52112cf19b20e6",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "a8dc5c184e4241adb81a31a248d6513a",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-watch-finished",
+      "Loading": false,
+      "States": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "ObservedUtcTicks": 639310651749090107,
+      "StatesObservedUtcTicks": 639310651742680395,
+      "DurationMs": 3952,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 12,
+      "TreeSamples": 3,
+      "TreeFailures": 0,
+      "StableStates": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "InteractionTitle": null,
+      "StableInteractionTitle": null,
+      "CombatContext": {
+        "SchemaVersion": 1,
+        "Qualification": "structural-unqualified",
+        "GeometrySpace": "raw-layout-unqualified",
+        "MetadataQualified": false,
+        "CastabilityKnown": false,
+        "PlanningVisible": true,
+        "HandVisible": true,
+        "Controls": [
+          {
+            "Index": 8,
+            "Parent": 1,
+            "Name": "PlanningPhase",
+            "Kind": "planning-container",
+            "RawRectangle": [
+              0,
+              0,
+              1827,
+              1027
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 63,
+            "Parent": 58,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              66,
+              0,
+              233,
+              115
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 64,
+            "Parent": 59,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              484,
+              0,
+              651,
+              115
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 65,
+            "Parent": 60,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              1386,
+              902,
+              1548,
+              1017
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 109,
+            "Parent": 67,
+            "Name": "Hand",
+            "Kind": "hand-container",
+            "RawRectangle": [
+              0,
+              92,
+              800,
+              220
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 113,
+            "Parent": 74,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              17,
+              38,
+              133,
+              54
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 63,
+            "DisplayedHealth": "18,880/18,880"
+          },
+          {
+            "Index": 128,
+            "Parent": 84,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              17,
+              38,
+              133,
+              54
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 64,
+            "DisplayedHealth": "3,730/3,730"
+          },
+          {
+            "Index": 143,
+            "Parent": 94,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              19,
+              39,
+              135,
+              55
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 65,
+            "DisplayedHealth": "5,034/5,034"
+          },
+          {
+            "Index": 163,
+            "Parent": 108,
+            "Name": "Focus",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              0,
+              1,
+              100,
+              33
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 164,
+            "Parent": 108,
+            "Name": "Flee",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              373,
+              1,
+              473,
+              33
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 165,
+            "Parent": 108,
+            "Name": "Draw",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              186,
+              1,
+              286,
+              33
+            ],
+            "Visible": true,
+            "Enabled": false,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 166,
+            "Parent": 109,
+            "Name": "Card1",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              602,
+              16,
+              666,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 167,
+            "Parent": 109,
+            "Name": "Card2",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              535,
+              16,
+              599,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 168,
+            "Parent": 109,
+            "Name": "Card3",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              468,
+              16,
+              532,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 169,
+            "Parent": 109,
+            "Name": "Card4",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              401,
+              16,
+              465,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 170,
+            "Parent": 109,
+            "Name": "Card5",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              334,
+              16,
+              398,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 171,
+            "Parent": 109,
+            "Name": "Card6",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              267,
+              16,
+              331,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 172,
+            "Parent": 109,
+            "Name": "Card7",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              200,
+              16,
+              264,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 173,
+            "Parent": 109,
+            "Name": "DeckCounter",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              133,
+              16,
+              197,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 196,
+            "Parent": 173,
+            "Name": "CountText",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              2,
+              30,
+              62,
+              66
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          }
+        ],
+        "FieldCandidates": {
+          "SchemaVersion": 1,
+          "LayoutId": "deimos-development-df2283f",
+          "Qualification": "source-layout-only",
+          "MetadataQualified": false,
+          "Phase": null,
+          "Round": null,
+          "SelectedCard": null,
+          "Cards": [
+            {
+              "ControlIndex": 166,
+              "TemplateId": 322641447,
+              "SpellId": 4414959,
+              "TemplateName": "Wand-Fire-T8-Blade-006",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 140,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 8,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 167,
+              "TemplateId": 322641447,
+              "SpellId": 4414958,
+              "TemplateName": "Wand-Fire-T8-Blade-006",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 140,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 8,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 168,
+              "TemplateId": 1036631401,
+              "SpellId": 4414911,
+              "TemplateName": "Furnace",
+              "SpellType": "Aura",
+              "SchoolId": 2625203,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 28,
+                  "Parameter": 25,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 40,
+                  "Parameter": 5,
+                  "Disposition": 0,
+                  "SchoolId": 80289,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 23,
+                  "Parameter": 10,
+                  "Disposition": 0,
+                  "SchoolId": 72777,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 169,
+              "TemplateId": 1078540257,
+              "SpellId": 4414954,
+              "TemplateName": "Rain of Fire - T02 - A",
+              "SpellType": "AOE",
+              "SchoolId": 2343174,
+              "Accuracy": 75,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": true,
+              "CastableCandidate": false,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 130,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 76,
+                  "Parameter": 825,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "TieredSpellTemplate"
+            },
+            {
+              "ControlIndex": 170,
+              "TemplateId": 1596035799,
+              "SpellId": 4414907,
+              "TemplateName": "Primordial",
+              "SpellType": "Enchantment",
+              "SchoolId": 78483,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 53,
+                  "Parameter": 100,
+                  "Disposition": 0,
+                  "SchoolId": 80289,
+                  "Target": 1,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 171,
+              "TemplateId": 921541606,
+              "SpellId": 4414950,
+              "TemplateName": "Fire Dragon",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 75,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": true,
+              "CastableCandidate": false,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 540,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 76,
+                  "Parameter": 435,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "TieredSpellTemplate"
+            },
+            {
+              "ControlIndex": 172,
+              "TemplateId": 1143725836,
+              "SpellId": 4414924,
+              "TemplateName": "Wild Blade",
+              "SpellType": "Charm",
+              "SchoolId": 2330892,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 28,
+                  "Parameter": 45,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 9,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 28,
+                  "Parameter": 45,
+                  "Disposition": 0,
+                  "SchoolId": 2330892,
+                  "Target": 9,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            }
+          ],
+          "Participants": [
+            {
+              "ControlIndex": 63,
+              "OwnerId": "2466283745943483305",
+              "TemplateId": "2199024478786",
+              "TeamId": 1,
+              "IsPlayer": false,
+              "SchoolId": 2330892,
+              "Health": 18880,
+              "MaxHealth": 18880,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 0,
+                "power": 5,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 0,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 64,
+              "OwnerId": "2466283745943483311",
+              "TemplateId": "2199024478650",
+              "TeamId": 1,
+              "IsPlayer": false,
+              "SchoolId": 2330892,
+              "Health": 3730,
+              "MaxHealth": 3730,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 1,
+                "power": 3,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 0,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 65,
+              "OwnerId": "1688849862594384",
+              "TemplateId": "2199023255553",
+              "TeamId": 0,
+              "IsPlayer": true,
+              "SchoolId": 2343174,
+              "Health": 5034,
+              "MaxHealth": 5034,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 1,
+                "power": 1,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 1,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            }
+          ],
+          "Rejected": [],
+          "BytesRead": 8974,
+          "ReadCalls": 464,
+          "ParticipantIdentities": [
+            {
+              "ControlIndex": 63,
+              "OwnerId": "2466283745943483305",
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 64,
+              "OwnerId": "2466283745943483311",
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 65,
+              "OwnerId": "1688849862594384",
+              "RuntimeType": "ClientCombatParticipant"
+            }
+          ]
+        },
+        "DuelCandidates": {
+          "SchemaVersion": 1,
+          "LayoutId": "deimos-development-df2283f",
+          "Qualification": "source-layout-only",
+          "MetadataQualified": false,
+          "Status": "matched",
+          "Reason": null,
+          "DuelId": "2466283745943483172",
+          "Phase": "planning",
+          "PhaseCode": 2,
+          "Round": 1,
+          "ParticipantOwnerIds": [
+            "1688849862594384",
+            "2466283745943483305",
+            "2466283745943483311"
+          ],
+          "Outcome": null,
+          "WinnerTeamId": null,
+          "BytesRead": 769,
+          "ReadCalls": 41
+        },
+        "DuelContinuityCandidate": null
+      }
+    }
+  },
+  "paired": {
+    "source": "live-161716/operations/f1d651cbd36e4e4fb6ae3e79b5344357/01-entry/interior-approach/read-00/ui-result.json",
+    "sha256": "2c8b61771437d9708741777b2db94669c015f784d59be6a1f4a8d1d326d159c3",
+    "observation": {
+      "SchemaVersion": 1,
+      "RunId": "f1d651cbd36e4e4fb6ae3e79b5344357",
+      "Operation": "w101-ui-tree-v1",
+      "SourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
+      "Target": {
+        "Handle": 1911949122,
+        "ProcessId": 15752,
+        "StartedUtcTicks": 639310499980145056,
+        "ProcessName": "WizardGraphicalClient",
+        "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+        "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+      },
+      "Status": "observed",
+      "Code": "bounded-ui-snapshot-finished",
+      "Loading": false,
+      "States": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "ObservedUtcTicks": 639310654420190709,
+      "StatesObservedUtcTicks": 639310654420110556,
+      "DurationMs": 3469,
+      "CleanupConfirmed": true,
+      "HookRestored": true,
+      "LoadingSamples": 5,
+      "TreeSamples": 2,
+      "TreeFailures": 0,
+      "StableStates": {
+        "interactionPrompt": false,
+        "dialogue": false,
+        "menu": false,
+        "nativeIdle": false
+      },
+      "InteractionTitle": null,
+      "StableInteractionTitle": null,
+      "CombatContext": {
+        "SchemaVersion": 1,
+        "Qualification": "structural-unqualified",
+        "GeometrySpace": "raw-layout-unqualified",
+        "MetadataQualified": false,
+        "CastabilityKnown": false,
+        "PlanningVisible": true,
+        "HandVisible": true,
+        "Controls": [
+          {
+            "Index": 8,
+            "Parent": 1,
+            "Name": "PlanningPhase",
+            "Kind": "planning-container",
+            "RawRectangle": [
+              0,
+              0,
+              1827,
+              1027
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 64,
+            "Parent": 58,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              66,
+              0,
+              233,
+              115
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 65,
+            "Parent": 59,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              484,
+              0,
+              651,
+              115
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 66,
+            "Parent": 60,
+            "Name": "CombatantControl",
+            "Kind": "combatant-container",
+            "RawRectangle": [
+              1386,
+              902,
+              1548,
+              1017
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 110,
+            "Parent": 68,
+            "Name": "Hand",
+            "Kind": "hand-container",
+            "RawRectangle": [
+              0,
+              92,
+              800,
+              220
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 114,
+            "Parent": 75,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              17,
+              38,
+              133,
+              54
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 64,
+            "DisplayedHealth": "18,880/18,880"
+          },
+          {
+            "Index": 129,
+            "Parent": 85,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              17,
+              38,
+              133,
+              54
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 65,
+            "DisplayedHealth": "3,730/3,730"
+          },
+          {
+            "Index": 144,
+            "Parent": 95,
+            "Name": "Health",
+            "Kind": "combatant-label",
+            "RawRectangle": [
+              19,
+              39,
+              135,
+              55
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": 66,
+            "DisplayedHealth": "2,749/5,034"
+          },
+          {
+            "Index": 164,
+            "Parent": 109,
+            "Name": "Focus",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              0,
+              1,
+              100,
+              33
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 165,
+            "Parent": 109,
+            "Name": "Flee",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              373,
+              1,
+              473,
+              33
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 166,
+            "Parent": 109,
+            "Name": "Draw",
+            "Kind": "button-candidate",
+            "RawRectangle": [
+              186,
+              1,
+              286,
+              33
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 167,
+            "Parent": 110,
+            "Name": "Card1",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              602,
+              16,
+              666,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 168,
+            "Parent": 110,
+            "Name": "Card2",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              535,
+              16,
+              599,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 169,
+            "Parent": 110,
+            "Name": "Card3",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              468,
+              16,
+              532,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 170,
+            "Parent": 110,
+            "Name": "Card4",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              401,
+              16,
+              465,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 171,
+            "Parent": 110,
+            "Name": "Card5",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              334,
+              16,
+              398,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 172,
+            "Parent": 110,
+            "Name": "Card6",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              267,
+              16,
+              331,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 173,
+            "Parent": 110,
+            "Name": "Card7",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              200,
+              16,
+              264,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 174,
+            "Parent": 110,
+            "Name": "DeckCounter",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              133,
+              16,
+              197,
+              112
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          },
+          {
+            "Index": 197,
+            "Parent": 174,
+            "Name": "CountText",
+            "Kind": "hand-descendant",
+            "RawRectangle": [
+              2,
+              30,
+              62,
+              66
+            ],
+            "Visible": true,
+            "Enabled": true,
+            "CombatantIndex": null,
+            "DisplayedHealth": null
+          }
+        ],
+        "FieldCandidates": {
+          "SchemaVersion": 1,
+          "LayoutId": "deimos-development-df2283f",
+          "Qualification": "source-layout-only",
+          "MetadataQualified": false,
+          "Phase": null,
+          "Round": null,
+          "SelectedCard": null,
+          "Cards": [
+            {
+              "ControlIndex": 167,
+              "TemplateId": 322641447,
+              "SpellId": 4414959,
+              "TemplateName": "Wand-Fire-T8-Blade-006",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 140,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 8,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 168,
+              "TemplateId": 322641447,
+              "SpellId": 4414958,
+              "TemplateName": "Wand-Fire-T8-Blade-006",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 140,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 8,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 169,
+              "TemplateId": 1036631401,
+              "SpellId": 4414911,
+              "TemplateName": "Furnace",
+              "SpellType": "Aura",
+              "SchoolId": 2625203,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 28,
+                  "Parameter": 25,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 40,
+                  "Parameter": 5,
+                  "Disposition": 0,
+                  "SchoolId": 80289,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 23,
+                  "Parameter": 10,
+                  "Disposition": 0,
+                  "SchoolId": 72777,
+                  "Target": 11,
+                  "Rounds": 4,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 170,
+              "TemplateId": 1078540257,
+              "SpellId": 4414954,
+              "TemplateName": "Rain of Fire - T02 - A",
+              "SpellType": "AOE",
+              "SchoolId": 2343174,
+              "Accuracy": 75,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 130,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 76,
+                  "Parameter": 825,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "TieredSpellTemplate"
+            },
+            {
+              "ControlIndex": 171,
+              "TemplateId": 1596035799,
+              "SpellId": 4414907,
+              "TemplateName": "Primordial",
+              "SpellType": "Enchantment",
+              "SchoolId": 78483,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 53,
+                  "Parameter": 100,
+                  "Disposition": 0,
+                  "SchoolId": 80289,
+                  "Target": 1,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            },
+            {
+              "ControlIndex": 172,
+              "TemplateId": 921541606,
+              "SpellId": 4414950,
+              "TemplateName": "Fire Dragon",
+              "SpellType": "Damage",
+              "SchoolId": 2343174,
+              "Accuracy": 75,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 1,
+                  "Parameter": 540,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 76,
+                  "Parameter": 435,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 5,
+                  "Rounds": 3,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "TieredSpellTemplate"
+            },
+            {
+              "ControlIndex": 173,
+              "TemplateId": 1143725836,
+              "SpellId": 4414924,
+              "TemplateName": "Wild Blade",
+              "SpellType": "Charm",
+              "SchoolId": 2330892,
+              "Accuracy": 100,
+              "EnchantmentId": 0,
+              "Treasure": false,
+              "GrayedCandidate": false,
+              "CastableCandidate": true,
+              "CheckedCandidate": false,
+              "Selected": null,
+              "Effects": [
+                {
+                  "EffectType": 28,
+                  "Parameter": 45,
+                  "Disposition": 0,
+                  "SchoolId": 2343174,
+                  "Target": 9,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                },
+                {
+                  "EffectType": 28,
+                  "Parameter": 45,
+                  "Disposition": 0,
+                  "SchoolId": 2330892,
+                  "Target": 9,
+                  "Rounds": 0,
+                  "ParameterPerRound": 0,
+                  "Cloaked": false
+                }
+              ],
+              "RuntimeType": "SpellTemplate"
+            }
+          ],
+          "Participants": [
+            {
+              "ControlIndex": 64,
+              "OwnerId": "2466283745943483305",
+              "TemplateId": "2199024478786",
+              "TeamId": 1,
+              "IsPlayer": false,
+              "SchoolId": 2330892,
+              "Health": 18880,
+              "MaxHealth": 18880,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 1,
+                "power": 4,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 0,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 65,
+              "OwnerId": "2466283745943483311",
+              "TemplateId": "2199024478650",
+              "TeamId": 1,
+              "IsPlayer": false,
+              "SchoolId": 2330892,
+              "Health": 3730,
+              "MaxHealth": 3730,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 2,
+                "power": 0,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 0,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 66,
+              "OwnerId": "1688849862594384",
+              "TemplateId": "2199023255553",
+              "TeamId": 0,
+              "IsPlayer": true,
+              "SchoolId": 2343174,
+              "Health": 2749,
+              "MaxHealth": 5034,
+              "HealthHidden": false,
+              "Pips": {
+                "generic": 1,
+                "power": 0,
+                "balance": 0,
+                "death": 0,
+                "fire": 0,
+                "ice": 0,
+                "life": 6,
+                "myth": 0,
+                "storm": 0,
+                "shadow": 0
+              },
+              "SchoolPipsKnown": true,
+              "Relation": null,
+              "RuntimeType": "ClientCombatParticipant"
+            }
+          ],
+          "Rejected": [],
+          "BytesRead": 8974,
+          "ReadCalls": 464,
+          "ParticipantIdentities": [
+            {
+              "ControlIndex": 64,
+              "OwnerId": "2466283745943483305",
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 65,
+              "OwnerId": "2466283745943483311",
+              "RuntimeType": "ClientCombatParticipant"
+            },
+            {
+              "ControlIndex": 66,
+              "OwnerId": "1688849862594384",
+              "RuntimeType": "ClientCombatParticipant"
+            }
+          ]
+        },
+        "DuelCandidates": {
+          "SchemaVersion": 1,
+          "LayoutId": "deimos-development-df2283f",
+          "Qualification": "source-layout-only",
+          "MetadataQualified": false,
+          "Status": "matched",
+          "Reason": null,
+          "DuelId": "2466283745943483172",
+          "Phase": "planning",
+          "PhaseCode": 2,
+          "Round": 6,
+          "ParticipantOwnerIds": [
+            "1688849862594384",
+            "2466283745943483305",
+            "2466283745943483311"
+          ],
+          "Outcome": null,
+          "WinnerTeamId": null,
+          "BytesRead": 769,
+          "ReadCalls": 41
+        },
+        "DuelContinuityCandidate": null
+      },
+      "PoseCandidate": {
+        "LayoutId": "archived-wizwalker-actor-body",
+        "Status": "candidate",
+        "LiveQualified": false,
+        "MovementAuthorized": false,
+        "Position": {
+          "X": 473.4665832519531,
+          "Y": 2397.5849609375,
+          "Z": 0.0491943396627903
+        },
+        "YawRadians": 2.1991147994995117,
+        "ObservedUtcTicks": 639310654433715966,
+        "ReadCalls": 6,
+        "ReadBytes": 72,
+        "ZoneCandidate": {
+          "zoneName": "Khrysalis/Interiors/KR_Z00_TwoFaced",
+          "ownerBinding": "registry-owner-endpoints-matched",
+          "wizardOwnership": {
+            "status": "observed",
+            "source": "client-object-registry-v1",
+            "characterKey": "b16fcb8638392b6ff1c69d140c9ba56c9c651cb578bf5e970daf63bd3e393560",
+            "profileId": "b16fcb8638392b6ff1c69d140c9ba56c",
+            "statsMatched": true,
+            "nodesVisited": 1,
+            "ownerMatched": true,
+            "readCalls": 58,
+            "readBytes": 606
+          }
+        }
+      }
+    }
+  }
+}

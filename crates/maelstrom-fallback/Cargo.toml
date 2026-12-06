@@ -1,0 +1,19 @@
+[package]
+name = "maelstrom-fallback"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.maelstrom]
+profile = "control"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+maelstrom-core = { path = "../maelstrom-core" }
+maelstrom-w101 = { path = "../maelstrom-w101" }
+flate2 = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.10", features = ["v4"] }
+serde = { version = "1.0", features = ["derive"] }
+# float_roundtrip: recorded clock values must parse exactly, or a bound equal to one is refused.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

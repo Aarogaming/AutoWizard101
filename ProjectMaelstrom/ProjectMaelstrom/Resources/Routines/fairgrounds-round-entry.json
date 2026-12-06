@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "fairgrounds-round-entry",
+  "game_id": "wizard101",
+  "start_node": "enter",
+  "timeout_ms": 120000,
+  "max_actions": 12,
+  "pause_scenes": [
+    "Loading",
+    "Unknown"
+  ],
+  "nodes": [
+    {
+      "id": "enter",
+      "edges": [
+        {
+          "id": "entry-open-sigil",
+          "scene": "Sigil",
+          "action_id": "fairgrounds.open",
+          "expected_scenes": [
+            "Selector"
+          ],
+          "next_node": "enter",
+          "timeout_ms": 20000,
+          "requires_control": false
+        },
+        {
+          "id": "entry-select-tile",
+          "scene": "Selector",
+          "action_id": "fairgrounds.select-tile",
+          "expected_scenes": [
+            "PlayPage"
+          ],
+          "next_node": "enter",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "entry-press-play",
+          "scene": "PlayPage",
+          "action_id": "fairgrounds.play",
+          "expected_scenes": [
+            "Board"
+          ],
+          "next_node": "enter",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "entry-claim-rewards",
+          "scene": "Rewards",
+          "action_id": "fairgrounds.continue",
+          "expected_scenes": [
+            "PlayPage",
+            "Sigil"
+          ],
+          "next_node": "enter",
+          "timeout_ms": 30000,
+          "requires_control": true
+        }
+      ],
+      "complete_scene": "Board"
+    }
+  ]
+}

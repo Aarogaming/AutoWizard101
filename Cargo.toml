@@ -1,0 +1,13 @@
+[workspace]
+members = [
+    "MaelstromNavigation",
+    "crates/maelstrom-core",
+    "crates/maelstrom-w101",
+    "crates/maelstrom-platform",
+    "crates/maelstrom-fallback",
+    "crates/maelstrom-reflex",
+    "crates/maelstrom-ide",
+    "crates/maelstrom-ffi",
+    "crates/xtask",
+]
+resolver = "2"

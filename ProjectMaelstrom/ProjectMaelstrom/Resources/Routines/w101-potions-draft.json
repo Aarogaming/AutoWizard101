@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "w101-potions-draft",
+  "game_id": "wizard101",
+  "start_node": "wait-for-vitals",
+  "timeout_ms": 30000,
+  "max_actions": 1,
+  "pause_scenes": ["Loading", "Dialogue", "Combat", "Unknown"],
+  "nodes": [
+    {
+      "id": "wait-for-vitals",
+      "edges": [
+        {
+          "id": "use-confirmed-flask",
+          "scene": "PotionNeeded",
+          "action_id": "game.click-potion-flask",
+          "expected_scenes": ["PotionUseVerified"],
+          "next_node": "verified",
+          "timeout_ms": 12000,
+          "requires_control": true,
+          "requires_outcome_binding": true
+        }
+      ]
+    },
+    {
+      "id": "verified",
+      "edges": [],
+      "complete_scene": "PotionUseVerified"
+    }
+  ]
+}

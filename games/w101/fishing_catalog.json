@@ -1,0 +1,334 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "spells": [
+    {
+      "slot_index": 0,
+      "name": "Minor Fire Lure",
+      "kind": {
+        "Lure": {
+          "school": "Fire",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 1,
+      "name": "Fire Lure",
+      "kind": {
+        "Lure": {
+          "school": "Fire",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 2,
+      "name": "Mega Fire Lure",
+      "kind": {
+        "Lure": {
+          "school": "Fire",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 3,
+      "name": "Winnow Fire",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Fire"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 4,
+      "name": "Minor Ice Lure",
+      "kind": {
+        "Lure": {
+          "school": "Ice",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 5,
+      "name": "Ice Lure",
+      "kind": {
+        "Lure": {
+          "school": "Ice",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 6,
+      "name": "Mega Ice Lure",
+      "kind": {
+        "Lure": {
+          "school": "Ice",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 7,
+      "name": "Winnow Ice",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Ice"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 8,
+      "name": "Minor Storm Lure",
+      "kind": {
+        "Lure": {
+          "school": "Storm",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 9,
+      "name": "Storm Lure",
+      "kind": {
+        "Lure": {
+          "school": "Storm",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 10,
+      "name": "Mega Storm Lure",
+      "kind": {
+        "Lure": {
+          "school": "Storm",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 11,
+      "name": "Winnow Storm",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Storm"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 12,
+      "name": "Minor Myth Lure",
+      "kind": {
+        "Lure": {
+          "school": "Myth",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 13,
+      "name": "Myth Lure",
+      "kind": {
+        "Lure": {
+          "school": "Myth",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 14,
+      "name": "Mega Myth Lure",
+      "kind": {
+        "Lure": {
+          "school": "Myth",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 15,
+      "name": "Winnow Myth",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Myth"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 16,
+      "name": "Minor Life Lure",
+      "kind": {
+        "Lure": {
+          "school": "Life",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 17,
+      "name": "Life Lure",
+      "kind": {
+        "Lure": {
+          "school": "Life",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 18,
+      "name": "Mega Life Lure",
+      "kind": {
+        "Lure": {
+          "school": "Life",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 19,
+      "name": "Winnow Life",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Life"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 20,
+      "name": "Minor Death Lure",
+      "kind": {
+        "Lure": {
+          "school": "Death",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 21,
+      "name": "Death Lure",
+      "kind": {
+        "Lure": {
+          "school": "Death",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 22,
+      "name": "Mega Death Lure",
+      "kind": {
+        "Lure": {
+          "school": "Death",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 23,
+      "name": "Winnow Death",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Death"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 24,
+      "name": "Minor Balance Lure",
+      "kind": {
+        "Lure": {
+          "school": "Balance",
+          "rank": "Rank1"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 25,
+      "name": "Balance Lure",
+      "kind": {
+        "Lure": {
+          "school": "Balance",
+          "rank": "Rank2"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 26,
+      "name": "Mega Balance Lure",
+      "kind": {
+        "Lure": {
+          "school": "Balance",
+          "rank": "Rank3"
+        }
+      },
+      "energy_cost": 3
+    },
+    {
+      "slot_index": 27,
+      "name": "Winnow Balance",
+      "kind": {
+        "WinnowSchool": {
+          "school": "Balance"
+        }
+      },
+      "energy_cost": 10
+    },
+    {
+      "slot_index": 28,
+      "name": "Reveal Fish School",
+      "kind": "RevealSchool",
+      "energy_cost": 5
+    },
+    {
+      "slot_index": 29,
+      "name": "Summon Fish",
+      "kind": "SummonFish",
+      "energy_cost": 5
+    },
+    {
+      "slot_index": 30,
+      "name": "Banish Sentinels",
+      "kind": "BanishSentinels",
+      "energy_cost": 8
+    }
+  ],
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game"
+    },
+    "fields": {
+      "spells": "unsourced"
+    }
+  }
+}

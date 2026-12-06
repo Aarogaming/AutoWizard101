@@ -1,0 +1,546 @@
+{
+  "source": {
+    "treeLog": "live-184539/operations/8cb037c9c2364237bfc51851385b533f/02-battle/turn-001/live-combat-read-001/ui-observations.jsonl",
+    "line": 3,
+    "sha256": "cfb9448b1ead22689327b3b21ef683e2534662045cf9184f724246b6c830044d",
+    "stateTicks": 639310743478948256,
+    "treeTicks": 639310743479013367
+  },
+  "hand": {
+    "schemaVersion": 1,
+    "qualification": "structural-unqualified",
+    "geometrySpace": "raw-layout-unqualified",
+    "metadataQualified": false,
+    "castabilityKnown": false,
+    "planningVisible": true,
+    "handVisible": true,
+    "controls": [
+      {
+        "index": 8,
+        "parent": 1,
+        "name": "PlanningPhase",
+        "kind": "planning-container",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          0,
+          0,
+          1969,
+          1032
+        ]
+      },
+      {
+        "index": 62,
+        "parent": 58,
+        "name": "CombatantControl",
+        "kind": "combatant-container",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          66,
+          0,
+          233,
+          115
+        ]
+      },
+      {
+        "index": 63,
+        "parent": 59,
+        "name": "CombatantControl",
+        "kind": "combatant-container",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          1491,
+          907,
+          1653,
+          1022
+        ]
+      },
+      {
+        "index": 97,
+        "parent": 65,
+        "name": "Hand",
+        "kind": "hand-container",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          0,
+          92,
+          800,
+          220
+        ]
+      },
+      {
+        "index": 101,
+        "parent": 72,
+        "name": "Health",
+        "kind": "combatant-label",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          17,
+          38,
+          133,
+          54
+        ],
+        "combatantIndex": 62,
+        "displayedHealth": "15,831/18,880"
+      },
+      {
+        "index": 116,
+        "parent": 82,
+        "name": "Health",
+        "kind": "combatant-label",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          19,
+          39,
+          135,
+          55
+        ],
+        "combatantIndex": 63,
+        "displayedHealth": "3,550/5,034"
+      },
+      {
+        "index": 136,
+        "parent": 96,
+        "name": "Focus",
+        "kind": "button-candidate",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          0,
+          1,
+          100,
+          33
+        ]
+      },
+      {
+        "index": 137,
+        "parent": 96,
+        "name": "Flee",
+        "kind": "button-candidate",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          373,
+          1,
+          473,
+          33
+        ]
+      },
+      {
+        "index": 138,
+        "parent": 96,
+        "name": "Draw",
+        "kind": "button-candidate",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          186,
+          1,
+          286,
+          33
+        ]
+      },
+      {
+        "index": 139,
+        "parent": 97,
+        "name": "Card1",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          602,
+          16,
+          666,
+          112
+        ]
+      },
+      {
+        "index": 140,
+        "parent": 97,
+        "name": "Card2",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          535,
+          16,
+          599,
+          112
+        ]
+      },
+      {
+        "index": 141,
+        "parent": 97,
+        "name": "Card3",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          468,
+          16,
+          532,
+          112
+        ]
+      },
+      {
+        "index": 142,
+        "parent": 97,
+        "name": "Card4",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          401,
+          16,
+          465,
+          112
+        ]
+      },
+      {
+        "index": 143,
+        "parent": 97,
+        "name": "Card5",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          334,
+          16,
+          398,
+          112
+        ]
+      },
+      {
+        "index": 144,
+        "parent": 97,
+        "name": "Card6",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          267,
+          16,
+          331,
+          112
+        ]
+      },
+      {
+        "index": 145,
+        "parent": 97,
+        "name": "Card7",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          200,
+          16,
+          264,
+          112
+        ]
+      },
+      {
+        "index": 146,
+        "parent": 97,
+        "name": "DeckCounter",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          133,
+          16,
+          197,
+          112
+        ]
+      },
+      {
+        "index": 171,
+        "parent": 146,
+        "name": "CountText",
+        "kind": "hand-descendant",
+        "visible": true,
+        "enabled": true,
+        "rawRectangle": [
+          2,
+          30,
+          62,
+          66
+        ]
+      }
+    ],
+    "fieldCandidates": {
+      "schemaVersion": 1,
+      "layoutId": "deimos-development-df2283f",
+      "qualification": "source-layout-only",
+      "metadataQualified": false,
+      "phase": null,
+      "round": null,
+      "selectedCard": null,
+      "cards": [
+        {
+          "controlIndex": 139,
+          "templateId": 1596035799,
+          "spellId": 4207540,
+          "templateName": "Primordial",
+          "runtimeType": "SpellTemplate",
+          "spellType": "Enchantment",
+          "schoolId": 78483,
+          "accuracy": 100,
+          "enchantmentId": 0,
+          "treasure": false,
+          "grayedCandidate": false,
+          "castableCandidate": true,
+          "checkedCandidate": false,
+          "selected": null,
+          "effects": [
+            {
+              "effectType": 53,
+              "parameter": 100,
+              "disposition": 0,
+              "schoolId": 80289,
+              "target": 1,
+              "rounds": 0,
+              "parameterPerRound": 0,
+              "cloaked": false
+            }
+          ]
+        },
+        {
+          "controlIndex": 140,
+          "templateId": 158663651,
+          "spellId": 4207569,
+          "templateName": "Reshuffle",
+          "runtimeType": "SpellTemplate",
+          "spellType": "Manipulation",
+          "schoolId": 1027491821,
+          "accuracy": 100,
+          "enchantmentId": 0,
+          "treasure": false,
+          "grayedCandidate": false,
+          "castableCandidate": true,
+          "checkedCandidate": false,
+          "selected": null,
+          "effects": [
+            {
+              "effectType": 70,
+              "parameter": 0,
+              "disposition": 0,
+              "schoolId": 1027491821,
+              "target": 9,
+              "rounds": 0,
+              "parameterPerRound": 0,
+              "cloaked": false
+            }
+          ]
+        },
+        {
+          "controlIndex": 142,
+          "templateId": 235884281,
+          "spellId": 4207546,
+          "templateName": "Empowerment",
+          "runtimeType": "SpellTemplate",
+          "spellType": "Aura",
+          "schoolId": 2625203,
+          "accuracy": 100,
+          "enchantmentId": 0,
+          "treasure": false,
+          "grayedCandidate": false,
+          "castableCandidate": true,
+          "checkedCandidate": false,
+          "selected": null,
+          "effects": [
+            {
+              "effectType": 46,
+              "parameter": 1,
+              "disposition": 0,
+              "schoolId": 80289,
+              "target": 11,
+              "rounds": 4,
+              "parameterPerRound": 0,
+              "cloaked": false
+            }
+          ]
+        },
+        {
+          "controlIndex": 143,
+          "templateId": 1596035799,
+          "spellId": 4207537,
+          "templateName": "Primordial",
+          "runtimeType": "SpellTemplate",
+          "spellType": "Enchantment",
+          "schoolId": 78483,
+          "accuracy": 100,
+          "enchantmentId": 0,
+          "treasure": false,
+          "grayedCandidate": false,
+          "castableCandidate": true,
+          "checkedCandidate": false,
+          "selected": null,
+          "effects": [
+            {
+              "effectType": 53,
+              "parameter": 100,
+              "disposition": 0,
+              "schoolId": 80289,
+              "target": 1,
+              "rounds": 0,
+              "parameterPerRound": 0,
+              "cloaked": false
+            }
+          ]
+        },
+        {
+          "controlIndex": 145,
+          "templateId": 235884281,
+          "spellId": 4207545,
+          "templateName": "Empowerment",
+          "runtimeType": "SpellTemplate",
+          "spellType": "Aura",
+          "schoolId": 2625203,
+          "accuracy": 100,
+          "enchantmentId": 0,
+          "treasure": false,
+          "grayedCandidate": false,
+          "castableCandidate": true,
+          "checkedCandidate": false,
+          "selected": null,
+          "effects": [
+            {
+              "effectType": 46,
+              "parameter": 1,
+              "disposition": 0,
+              "schoolId": 80289,
+              "target": 11,
+              "rounds": 4,
+              "parameterPerRound": 0,
+              "cloaked": false
+            }
+          ]
+        }
+      ],
+      "participants": [
+        {
+          "controlIndex": 62,
+          "ownerId": "2428566099064065734",
+          "runtimeType": "ClientCombatParticipant",
+          "templateId": "2199024478786",
+          "teamId": 1,
+          "isPlayer": false,
+          "schoolId": 2330892,
+          "health": 15831,
+          "maxHealth": 18880,
+          "healthHidden": false,
+          "pips": {
+            "generic": 3,
+            "power": 1,
+            "balance": 0,
+            "death": 0,
+            "fire": 0,
+            "ice": 0,
+            "life": 0,
+            "myth": 0,
+            "storm": 0,
+            "shadow": 0
+          },
+          "schoolPipsKnown": true,
+          "charms": [],
+          "wards": [],
+          "relation": null
+        },
+        {
+          "controlIndex": 63,
+          "ownerId": "1688849862594384",
+          "runtimeType": "ClientCombatParticipant",
+          "templateId": "2199023255553",
+          "teamId": 0,
+          "isPlayer": true,
+          "schoolId": 2343174,
+          "health": 3550,
+          "maxHealth": 5034,
+          "healthHidden": false,
+          "pips": {
+            "generic": 0,
+            "power": 0,
+            "balance": 0,
+            "death": 0,
+            "fire": 0,
+            "ice": 0,
+            "life": 5,
+            "myth": 0,
+            "storm": 0,
+            "shadow": 0
+          },
+          "schoolPipsKnown": true,
+          "charms": [],
+          "wards": [],
+          "relation": null
+        }
+      ],
+      "rejected": [
+        {
+          "controlIndex": 141,
+          "kind": "card",
+          "reason": "type-mismatch",
+          "expectedType": "SpellEffect"
+        },
+        {
+          "controlIndex": 144,
+          "kind": "card",
+          "reason": "type-mismatch",
+          "expectedType": "SpellEffect"
+        }
+      ],
+      "participantIdentities": [
+        {
+          "controlIndex": 62,
+          "ownerId": "2428566099064065734",
+          "runtimeType": "ClientCombatParticipant"
+        },
+        {
+          "controlIndex": 63,
+          "ownerId": "1688849862594384",
+          "runtimeType": "ClientCombatParticipant"
+        }
+      ],
+      "bytesRead": 6046,
+      "readCalls": 354
+    },
+    "duelCandidates": {
+      "schemaVersion": 1,
+      "layoutId": "deimos-development-df2283f",
+      "qualification": "source-layout-only",
+      "metadataQualified": false,
+      "status": "matched",
+      "reason": null,
+      "duelId": "2428566099064065624",
+      "phase": "planning",
+      "phaseCode": 2,
+      "round": 7,
+      "participantOwnerIds": [
+        "1688849862594384",
+        "2428566099064065734"
+      ],
+      "outcome": null,
+      "winnerTeamId": null,
+      "bytesRead": 633,
+      "readCalls": 34
+    },
+    "duelContinuityCandidate": null
+  },
+  "forecast": {
+    "dispatchAuthorized": false,
+    "basis": {
+      "duelId": "2428566099064065624",
+      "observedUtcTicks": "639310743479013367",
+      "round": 7,
+      "wizard": "1688849862594384"
+    },
+    "proposal": null,
+    "reason": "no-supported-observed-castable-play",
+    "support": "waiting"
+  }
+}

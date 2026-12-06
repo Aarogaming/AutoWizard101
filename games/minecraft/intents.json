@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "workspace_id": "minecraft",
+  "intents": [
+    {
+      "intent_id": "mc.approach_farm",
+      "verb": "Navigate",
+      "capability": "MoveForward",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.trigger_dispenser",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.eat_food",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.check_vitals",
+      "verb": "Observe",
+      "capability": "vital.health_ratio",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.harvest_crop",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.craft_recipe",
+      "verb": "Manipulate",
+      "capability": "OpenInventory",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.inspect_world",
+      "verb": "Observe",
+      "capability": "hud.prompt_text",
+      "reversibility": "Reversible"
+    }
+  ]
+}
