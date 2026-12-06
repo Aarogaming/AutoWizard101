@@ -5647,18 +5647,128 @@ impl RustJobDeckHost {
                     .query_evidence_chains_sync(slug, decision_id, episode_id)
             }
             "multi-radix-canvas" => {
+                use maelstrom_core::frame_sensors::{self, SensorReading};
                 use maelstrom_core::multi_radix_frame::{
-                    should_wake_vlm_on_canvas_delta, MultiRadixCodec, VIT_PATCH_16,
+                    compute_haar_wavelet_energy_64x64, project_bgra_to_64x64_luma,
+                    should_wake_vlm_on_canvas_delta, MultiRadixCodec, GRID_CELLS, GRID_SIDE,
+                    VIT_PATCH_16,
                 };
                 self.step_counter += 1;
                 let tick = self.step_counter;
+
+                // 1. Collect live resident governance, fresh observed vitals, observed heading, and
+                //    any caller-supplied deterministic `sensor_readings` into the Ring-0 adapter.
+                let mut readings = vec![SensorReading::Lease {
+                    held: self.lease.is_some(),
+                    paused: self.paused,
+                    stopped: self.stopped,
+                }];
+                let current_host_ms = self.effective_host_ms(now_ms);
+                let explicit_obs_now_ms = parsed.get("now_ms").and_then(|v| v.as_u64());
+                let res_snap = self.data_server.categorized.resources();
+                let ctx_snap = self.data_server.categorized.context();
+                let vitals_fresh = matches!(
+                    (
+                        ctx_snap.observation_identity.as_ref(),
+                        res_snap.observation_identity.as_ref(),
+                    ),
+                    (Some(ctx_id), Some(res_id))
+                        if resident_vitals_recent(
+                            ctx_id.captured_ms,
+                            res_id.captured_ms,
+                            explicit_obs_now_ms,
+                            self.vitals_recorded_host_ms,
+                            current_host_ms,
+                            self.host_clock_ms.is_some(),
+                        )
+                );
+                if vitals_fresh {
+                    if let Some(hp) = res_snap
+                        .observed_vitals
+                        .health_ratio
+                        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                    {
+                        readings.push(SensorReading::Budget {
+                            level: (hp * 15.0).round() as u8,
+                        });
+                    }
+                }
+                if let Some(yaw_rad) = ctx_snap.observed_yaw_rad.filter(|v| v.is_finite()) {
+                    readings.push(SensorReading::Heading {
+                        degrees: yaw_rad.to_degrees(),
+                    });
+                }
+                if let Some(extra) = parsed.get("sensor_readings") {
+                    match serde_json::from_value::<Vec<SensorReading>>(extra.clone()) {
+                        Ok(more) => readings.extend(more),
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid sensor_readings: {e}"),
+                            })
+                            .to_string();
+                        }
+                    }
+                }
+                let sensor_report =
+                    frame_sensors::apply(&mut self.multi_radix_frame, tick, &readings);
+
+                // 2. Optionally project an inline BGRA frame (or cached WGC frame when
+                //    `use_cached_wgc: true`) onto the sensor luma rows (`33..48`, or full `0..64`
+                //    when `project_full_luma: true`).
+                let inline_bgra: Option<Vec<u8>> =
+                    parsed.get("bgra").and_then(|v| v.as_array()).map(|arr| {
+                        arr.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    });
+                let full_luma = parsed
+                    .get("project_full_luma")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mut frame_projected = false;
+                let mut luma_cells = [0u16; GRID_CELLS];
+                if let Some(ref bgra) = inline_bgra {
+                    let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if let Err(err) =
+                        project_bgra_to_64x64_luma(bgra, width, height, &mut luma_cells)
+                    {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
+                    frame_projected = true;
+                } else if parsed
+                    .get("use_cached_wgc")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    #[cfg(windows)]
+                    if let Some(ref cap) = self.wgc_capturer {
+                        if let Some(cached) = cap.latest_cached_frame() {
+                            if project_bgra_to_64x64_luma(
+                                &cached.bgra,
+                                cached.width,
+                                cached.height,
+                                &mut luma_cells,
+                            )
+                            .is_ok()
+                            {
+                                frame_projected = true;
+                            }
+                        }
+                    }
+                }
+
                 {
                     let mut truth = self.multi_radix_frame.truth_writer();
-                    truth.begin_tick(tick);
-                    // Row 0: lease/pause/stop hypervisor state
-                    truth.write_ro_cell(0, 0, u16::from(self.lease.is_some()));
-                    truth.write_ro_cell(1, 0, u16::from(self.paused));
-                    truth.write_ro_cell(2, 0, u16::from(self.stopped));
+                    if frame_projected {
+                        let y_range = if full_luma { 0..GRID_SIDE } else { 33..48 };
+                        for gy in y_range {
+                            for gx in 0..GRID_SIDE {
+                                truth.write_ro_cell(gx, gy, luma_cells[gy * GRID_SIDE + gx]);
+                            }
+                        }
+                    }
                     if let Some(ro_updates) = parsed.get("ro_updates").and_then(|v| v.as_array()) {
                         for item in ro_updates {
                             let gx = item.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -5677,6 +5787,14 @@ impl RustJobDeckHost {
                         let _ = util.propose_rw_slot(slot, word);
                     }
                 }
+                let haar_floor = parsed
+                    .get("haar_energy_floor")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(64) as u32;
+                let haar = compute_haar_wavelet_energy_64x64(
+                    self.multi_radix_frame.ro_cells(),
+                    haar_floor,
+                );
                 let dirty_ro = self.multi_radix_frame.popcnt_dirty_ro_cells();
                 let min_dirty = parsed
                     .get("vlm_wake_threshold")
@@ -5697,6 +5815,10 @@ impl RustJobDeckHost {
                     "rw_dirty_mask": self.multi_radix_frame.rw_dirty_mask(),
                     "canvas_side_px": 64usize.saturating_mul(patch_px),
                     "wake_vlm": wake_vlm,
+                    "sensor_report": sensor_report,
+                    "frame_projected": frame_projected,
+                    "haar_peak_tile": haar.peak_tile_index,
+                    "haar_active_tiles": haar.active_tiles_above_floor,
                 })
                 .to_string()
             }
@@ -14107,5 +14229,70 @@ mod tests {
             serde_json::from_str(&host.handle_command(r#"{"command":"lease-status"}"#, 306))
                 .expect("lease-status");
         assert_eq!(ls["held"], true, "{ls}");
+    }
+
+    #[test]
+    fn multi_radix_canvas_projects_resident_sensors_bgra_luma_and_haar_energy() {
+        let data = tempfile::tempdir().expect("data");
+        let mut host = RustJobDeckHost::open(data.path(), None, None, 400).expect("open host");
+
+        // Ingest a validated resident observation with 80% health and 90° (pi/2 rad) yaw.
+        let ingest_req = serde_json::json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "observation_id": "obs-mr-1",
+                    "game_id": "wizard101",
+                    "provider_id": "sensor-test",
+                    "target_pid": 4242,
+                    "target_hwnd": 0x1234,
+                    "sequence": 1,
+                    "captured_ms": 401,
+                    "provider_present": true
+                },
+                "zone": "COMMONS",
+                "yaw_rad": std::f64::consts::FRAC_PI_2,
+                "observed_vitals": {
+                    "health_ratio": 0.80,
+                    "mana_ratio": 0.50
+                }
+            }
+        });
+        let ing: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&ingest_req.to_string(), 401))
+                .expect("ingest");
+        assert_eq!(ing["ok"], true, "{ing}");
+
+        // Build an 8x8 BGRA frame with a bright checkerboard so Haar wavelet detail energy > 0.
+        let mut bgra = Vec::with_capacity(8 * 8 * 4);
+        for y in 0..8 {
+            for x in 0..8 {
+                let v = if (x + y) % 2 == 0 { 240u8 } else { 15u8 };
+                bgra.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let canvas_req = serde_json::json!({
+            "command": "multi-radix-canvas",
+            "bgra": bgra,
+            "width": 8,
+            "height": 8,
+            "haar_energy_floor": 10,
+            "vlm_wake_threshold": 8,
+            "sensor_readings": [
+                { "sensor": "zone-route", "hops": 4 }
+            ]
+        });
+        let out: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&canvas_req.to_string(), 402))
+                .expect("canvas");
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["frame_projected"], true, "{out}");
+        assert_eq!(out["wake_vlm"], true, "{out}");
+        // Lease + Budget (from 0.80 health) + Heading (from pi/2 yaw) + ZoneRoute = 4 readings!
+        assert_eq!(out["sensor_report"]["written"], 4, "{out}");
+        assert!(
+            out["haar_active_tiles"].as_u64().unwrap_or(0) > 0,
+            "checkerboard luma projection should raise Haar detail energy: {out}"
+        );
     }
 }

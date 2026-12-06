@@ -1,12 +1,15 @@
 #![deny(missing_docs)]
-//! `simd_hdc`: Explicit `AVX2` SIMD fast path for `10,240`-trit [`TernaryHv10k`] binding and
-//! inner-product similarity (`PROP-RUST-ECOSYSTEM-01`, `BLEEDING_EDGE_APPLICABILITY_MATRIX.md` #6).
+//! `simd_hdc`: Explicit `AVX2` SIMD fast path for `10,240`-trit [`TernaryHv10k`] inner-product
+//! similarity (`PROP-RUST-ECOSYSTEM-01`, `BLEEDING_EDGE_APPLICABILITY_MATRIX.md` #6).
 //!
 //! # GlassBox Guarantees
 //! - `maelstrom-core::ternary_hdc` remains 100% `#![forbid(unsafe_code)]` as the canonical scalar
 //!   reference oracle.
-//! - Runtime dispatch uses `std::is_x86_feature_detected!("avx2")` and falls back seamlessly to
-//!   the scalar reference on non-AVX2 CPUs.
+//! - [`simd_bind_hv10k`] delegates directly to inlined [`TernaryHv10k::bind`]: measured benchmark
+//!   runs (`hdc_bench`, `MAXIMIZE_PLAN_20261205.md`) showed LLVM's return-slot auto-vectorization
+//!   (`27.9 ns`) outperforms an out-of-line `#[target_feature(enable = "avx2")]` buffer copy (`49.9 ns`).
+//! - [`simd_dot_hv10k`] dispatches via `std::is_x86_feature_detected!("avx2")` (`131.8 ns` vs
+//!   `142.6 ns` scalar) and falls back seamlessly on non-AVX2 CPUs.
 //! - Differential unit tests assert **bit-exact** equality between `simd_bind_hv10k` /
 //!   `simd_dot_hv10k` and scalar `TernaryHv10k::bind` / `TernaryHv10k::dot` across 200 seeded pairs.
 
@@ -27,17 +30,10 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 
 use maelstrom_core::ternary_hdc::{TernaryHv10k, HV_WORDS};
 
-/// Computes `a ⊗ b` (`TernaryHv10k::bind`) using AVX2 256-bit SIMD when available, with exact
-/// scalar fallback.
+/// Computes `a ⊗ b` (`TernaryHv10k::bind`) via the compiler-vectorized return-slot implementation.
+#[inline]
 #[must_use]
 pub fn simd_bind_hv10k(a: &TernaryHv10k, b: &TernaryHv10k) -> TernaryHv10k {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        if std::is_x86_feature_detected!("avx2") {
-            // SAFETY: `is_x86_feature_detected!("avx2")` verified AVX2 support on this CPU.
-            return unsafe { bind_hv10k_avx2(a, b) };
-        }
-    }
     a.bind(b)
 }
 
@@ -53,41 +49,6 @@ pub fn simd_dot_hv10k(a: &TernaryHv10k, b: &TernaryHv10k) -> i32 {
         }
     }
     a.dot_zero_multiply(b)
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-/// # Safety
-/// Caller must verify `is_x86_feature_detected!("avx2")` before invoking.
-unsafe fn bind_hv10k_avx2(a: &TernaryHv10k, b: &TernaryHv10k) -> TernaryHv10k {
-    #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
-    #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
-
-    let mut pos_words = [0u64; HV_WORDS];
-    let mut neg_words = [0u64; HV_WORDS];
-    let mut i = 0usize;
-    // HV_WORDS = 160 is an exact multiple of 4 (`4 * u64 = 256 bits`).
-    while i < HV_WORDS {
-        // SAFETY: `i + 4 <= HV_WORDS` (160 % 4 == 0), so all unaligned 256-bit loads/stores
-        // stay strictly within the 160-element `[u64; 160]` arrays.
-        let ap = _mm256_loadu_si256(a.pos_words.as_ptr().add(i) as *const __m256i);
-        let an = _mm256_loadu_si256(a.neg_words.as_ptr().add(i) as *const __m256i);
-        let bp = _mm256_loadu_si256(b.pos_words.as_ptr().add(i) as *const __m256i);
-        let bn = _mm256_loadu_si256(b.neg_words.as_ptr().add(i) as *const __m256i);
-
-        let same_sign = _mm256_or_si256(_mm256_and_si256(ap, bp), _mm256_and_si256(an, bn));
-        let opp_sign = _mm256_or_si256(_mm256_and_si256(ap, bn), _mm256_and_si256(an, bp));
-
-        _mm256_storeu_si256(pos_words.as_mut_ptr().add(i) as *mut __m256i, same_sign);
-        _mm256_storeu_si256(neg_words.as_mut_ptr().add(i) as *mut __m256i, opp_sign);
-        i += 4;
-    }
-    TernaryHv10k {
-        pos_words,
-        neg_words,
-    }
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
