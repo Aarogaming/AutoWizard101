@@ -386,4 +386,89 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn upgraded_sidecars_evaluate_typed_json_objects_and_reject_malformed_json() {
+        let host = WasmAdapterHost::new(50_000).expect("host");
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+
+        let json_cases: &[(&str, &[u8], &str)] = &[
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                br#"{"health_ratio":0.25,"pips":8}"#,
+                r#"{"action":"CastHeal"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                br#"{"health_ratio":0.95,"pips":10}"#,
+                r#"{"action":"CastAoe"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                br#"{"health_ratio":0.95,"pips":2}"#,
+                r#"{"action":"CastBlade"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                br#"{"broken""#,
+                r#"{"error":"InvalidJsonPayload"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_gardening_adapter.wat",
+                br#"{"energy":100}"#,
+                r#"{"action":"CastGardenAoE"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_gardening_adapter.wat",
+                br#"{"energy":30}"#,
+                r#"{"action":"HoldInsufficientEnergy"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_gardening_adapter.wat",
+                br#"{"energy":}"#,
+                r#"{"error":"InvalidJsonPayload"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_minigame_adapter.wat",
+                br#"{"rounds_won":4}"#,
+                r#"{"decision":"ExitAfterMaxXp"}"#,
+            ),
+            (
+                "games/w101/sidecars/w101_minigame_adapter.wat",
+                br#"{"rounds_won":3}"#,
+                r#"{"decision":"ContinueWinning"}"#,
+            ),
+            (
+                "games/minecraft/sidecars/mc_redstone_adapter.wat",
+                br#"{"growth_stage":7,"ready":false}"#,
+                r#"{"phase":"FlushWater"}"#,
+            ),
+            (
+                "games/minecraft/sidecars/mc_redstone_adapter.wat",
+                br#"{"growth_stage":3,"ready":false}"#,
+                r#"{"phase":"WaitGrowth"}"#,
+            ),
+            (
+                "games/minecraft/sidecars/mc_redstone_adapter.wat",
+                br#"{"ready":true}"#,
+                r#"{"phase":"FlushWater"}"#,
+            ),
+        ];
+
+        for (rel_path, req, expected) in json_cases {
+            let wat = std::fs::read(repo_root.join(rel_path)).expect("read sidecar wat");
+            let out = host
+                .invoke_capability_bytes(&wat, req)
+                .expect("invoke json");
+            assert_eq!(
+                std::str::from_utf8(&out).expect("utf8"),
+                *expected,
+                "JSON invoke mismatch for {rel_path}"
+            );
+        }
+    }
 }

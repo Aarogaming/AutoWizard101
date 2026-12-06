@@ -1,9 +1,13 @@
 (module
   ;; Sandboxed W101 Stacked-Garden Energy Reserve Adapter (maelstrom-wasm-abi-v1)
   ;; Zero host imports; bounded 1-page (64 KiB) linear memory.
+  ;; Supports both typed JSON objects (e.g. {"energy":100}) and legacy integer strings (e.g. "50").
   (memory (export "memory") 1)
   (data (i32.const 0) "{\"action\":\"CastGardenAoE\"}")
   (data (i32.const 64) "{\"action\":\"HoldInsufficientEnergy\"}")
+  (data (i32.const 128) "{\"error\":\"InvalidJsonPayload\"}")
+
+  (data (i32.const 192) "energy") ;; len 6
 
   (func (export "alloc") (param $len i32) (result i32)
     (if (result i32)
@@ -18,23 +22,277 @@
     (i32.ge_s (local.get $energy) (i32.const 45))
   )
 
-  ;; Linear-memory capability invoke: leading '4'..'9' (>= 40 energy tier) casts Garden AoE,
-  ;; otherwise holds without wasting energy or buying Crowns elixirs.
-  (func (export "invoke") (param $req_ptr i32) (param $req_len i32) (result i64)
-    (local $first i32)
-    (if (i32.le_s (local.get $req_len) (i32.const 0))
-      (then
-        (return (i64.or (i64.shl (i64.const 64) (i64.const 32)) (i64.const 35)))
+  (func $pack (param $ptr i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32)) (i64.extend_i32_u (local.get $len)))
+  )
+
+  (func $skip_ws (param $p i32) (param $end i32) (result i32)
+    (local $ch i32)
+    (block $done
+      (loop $loop
+        (br_if $done (i32.ge_s (local.get $p) (local.get $end)))
+        (local.set $ch (i32.load8_u (local.get $p)))
+        (if (i32.or
+              (i32.or (i32.eq (local.get $ch) (i32.const 32)) (i32.eq (local.get $ch) (i32.const 9)))
+              (i32.or (i32.eq (local.get $ch) (i32.const 10)) (i32.eq (local.get $ch) (i32.const 13))))
+          (then
+            (local.set $p (i32.add (local.get $p) (i32.const 1)))
+            (br $loop)
+          )
+        )
+        (br $done)
       )
     )
-    (local.set $first (i32.load8_u (local.get $req_ptr)))
-    (if (result i64) (i32.ge_u (local.get $first) (i32.const 52)) ;; >= '4'
+    (local.get $p)
+  )
+
+  (func $slice_eq (param $a i32) (param $a_len i32) (param $b i32) (param $b_len i32) (result i32)
+    (local $i i32)
+    (if (i32.ne (local.get $a_len) (local.get $b_len))
+      (then (return (i32.const 0)))
+    )
+    (local.set $i (i32.const 0))
+    (block $done
+      (loop $cmp
+        (br_if $done (i32.ge_s (local.get $i) (local.get $a_len)))
+        (if (i32.ne
+              (i32.load8_u (i32.add (local.get $a) (local.get $i)))
+              (i32.load8_u (i32.add (local.get $b) (local.get $i))))
+          (then (return (i32.const 0)))
+        )
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $cmp)
+      )
+    )
+    (i32.const 1)
+  )
+
+  (func $scan_string_end (param $p i32) (param $end i32) (result i32)
+    (local $ch i32)
+    (if (i32.or (i32.ge_s (local.get $p) (local.get $end)) (i32.ne (i32.load8_u (local.get $p)) (i32.const 34)))
+      (then (return (i32.const -1)))
+    )
+    (local.set $p (i32.add (local.get $p) (i32.const 1)))
+    (block $done
+      (loop $loop
+        (if (i32.ge_s (local.get $p) (local.get $end))
+          (then (return (i32.const -1)))
+        )
+        (local.set $ch (i32.load8_u (local.get $p)))
+        (if (i32.eq (local.get $ch) (i32.const 34))
+          (then (return (i32.add (local.get $p) (i32.const 1))))
+        )
+        (if (i32.eq (local.get $ch) (i32.const 92))
+          (then
+            (local.set $p (i32.add (local.get $p) (i32.const 2)))
+            (br $loop)
+          )
+        )
+        (local.set $p (i32.add (local.get $p) (i32.const 1)))
+        (br $loop)
+      )
+    )
+    (i32.const -1)
+  )
+
+  (func $scan_value_end (param $p i32) (param $end i32) (result i32)
+    (local $ch i32)
+    (local $depth i32)
+    (if (i32.ge_s (local.get $p) (local.get $end))
+      (then (return (i32.const -1)))
+    )
+    (local.set $ch (i32.load8_u (local.get $p)))
+    (if (i32.eq (local.get $ch) (i32.const 34))
+      (then (return (call $scan_string_end (local.get $p) (local.get $end))))
+    )
+    (if (i32.or (i32.eq (local.get $ch) (i32.const 123)) (i32.eq (local.get $ch) (i32.const 91)))
       (then
-        (i64.const 26) ;; (0 << 32) | 26
+        (local.set $depth (i32.const 1))
+        (local.set $p (i32.add (local.get $p) (i32.const 1)))
+        (block $nest_done
+          (loop $nest
+            (if (i32.ge_s (local.get $p) (local.get $end))
+              (then (return (i32.const -1)))
+            )
+            (local.set $ch (i32.load8_u (local.get $p)))
+            (if (i32.eq (local.get $ch) (i32.const 34))
+              (then
+                (local.set $p (call $scan_string_end (local.get $p) (local.get $end)))
+                (if (i32.lt_s (local.get $p) (i32.const 0))
+                  (then (return (i32.const -1)))
+                )
+                (br $nest)
+              )
+            )
+            (if (i32.or (i32.eq (local.get $ch) (i32.const 123)) (i32.eq (local.get $ch) (i32.const 91)))
+              (then (local.set $depth (i32.add (local.get $depth) (i32.const 1))))
+            )
+            (if (i32.or (i32.eq (local.get $ch) (i32.const 125)) (i32.eq (local.get $ch) (i32.const 93)))
+              (then
+                (local.set $depth (i32.sub (local.get $depth) (i32.const 1)))
+                (local.set $p (i32.add (local.get $p) (i32.const 1)))
+                (if (i32.eq (local.get $depth) (i32.const 0))
+                  (then (return (local.get $p)))
+                )
+                (br $nest)
+              )
+            )
+            (local.set $p (i32.add (local.get $p) (i32.const 1)))
+            (br $nest)
+          )
+        )
+        (return (i32.const -1))
+      )
+    )
+    (block $prim_done
+      (loop $prim
+        (br_if $prim_done (i32.ge_s (local.get $p) (local.get $end)))
+        (local.set $ch (i32.load8_u (local.get $p)))
+        (br_if $prim_done
+          (i32.or
+            (i32.or (i32.eq (local.get $ch) (i32.const 44)) (i32.eq (local.get $ch) (i32.const 125)))
+            (i32.or
+              (i32.or (i32.eq (local.get $ch) (i32.const 32)) (i32.eq (local.get $ch) (i32.const 9)))
+              (i32.or (i32.eq (local.get $ch) (i32.const 10)) (i32.eq (local.get $ch) (i32.const 13)))
+            )
+          )
+        )
+        (local.set $p (i32.add (local.get $p) (i32.const 1)))
+        (br $prim)
+      )
+    )
+    (local.get $p)
+  )
+
+  (func $parse_uint (param $p i32) (param $len i32) (result i32)
+    (local $i i32)
+    (local $acc i32)
+    (local $ch i32)
+    (if (i32.le_s (local.get $len) (i32.const 0))
+      (then (return (i32.const -1)))
+    )
+    (local.set $i (i32.const 0))
+    (local.set $acc (i32.const 0))
+    (block $done
+      (loop $loop
+        (br_if $done (i32.ge_s (local.get $i) (local.get $len)))
+        (local.set $ch (i32.load8_u (i32.add (local.get $p) (local.get $i))))
+        (if (i32.or (i32.lt_u (local.get $ch) (i32.const 48)) (i32.gt_u (local.get $ch) (i32.const 57)))
+          (then (return (i32.const -1)))
+        )
+        (local.set $acc (i32.add (i32.mul (local.get $acc) (i32.const 10)) (i32.sub (local.get $ch) (i32.const 48))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $loop)
+      )
+    )
+    (local.get $acc)
+  )
+
+  ;; Linear-memory capability invoke:
+  ;;   JSON object {"energy": <uint>} or integer string -> >= 45 casts Garden AoE,
+  ;;   otherwise holds without wasting energy or buying Crowns elixirs.
+  (func (export "invoke") (param $req_ptr i32) (param $req_len i32) (result i64)
+    (local $p i32)
+    (local $end i32)
+    (local $k_ptr i32)
+    (local $k_end i32)
+    (local $k_len i32)
+    (local $v_ptr i32)
+    (local $v_end i32)
+    (local $v_len i32)
+    (local $ch i32)
+    (local $energy i32)
+
+    (if (i32.le_s (local.get $req_len) (i32.const 0))
+      (then (return (call $pack (i32.const 64) (i32.const 35))))
+    )
+    (local.set $end (i32.add (local.get $req_ptr) (local.get $req_len)))
+    (local.set $p (call $skip_ws (local.get $req_ptr) (local.get $end)))
+    (if (i32.ge_s (local.get $p) (local.get $end))
+      (then (return (call $pack (i32.const 64) (i32.const 35))))
+    )
+
+    ;; Legacy non-JSON path: 1-byte tier digit ('4'..'9' >= 40 tier) OR multi-digit integer >= 45
+    (if (i32.ne (i32.load8_u (local.get $p)) (i32.const 123))
+      (then
+        (if (i32.eq (i32.sub (local.get $end) (local.get $p)) (i32.const 1))
+          (then
+            (if (i32.ge_u (i32.load8_u (local.get $p)) (i32.const 52)) ;; >= '4'
+              (then (return (call $pack (i32.const 0) (i32.const 26))))
+            )
+            (return (call $pack (i32.const 64) (i32.const 35)))
+          )
+        )
+        (local.set $energy (call $parse_uint (local.get $p) (i32.sub (local.get $end) (local.get $p))))
+        (if (i32.ge_s (local.get $energy) (i32.const 45))
+          (then (return (call $pack (i32.const 0) (i32.const 26))))
+        )
+        (return (call $pack (i32.const 64) (i32.const 35)))
+      )
+    )
+
+    (local.set $energy (i32.const -1))
+    (local.set $p (call $skip_ws (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+    (if (i32.and (i32.lt_s (local.get $p) (local.get $end)) (i32.eq (i32.load8_u (local.get $p)) (i32.const 125)))
+      (then
+        (local.set $p (call $skip_ws (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+        (if (i32.ne (local.get $p) (local.get $end))
+          (then (return (call $pack (i32.const 128) (i32.const 30))))
+        )
       )
       (else
-        (i64.or (i64.shl (i64.const 64) (i64.const 32)) (i64.const 35))
+        (block $obj_done
+          (loop $member
+            (local.set $k_end (call $scan_string_end (local.get $p) (local.get $end)))
+            (if (i32.lt_s (local.get $k_end) (i32.const 0))
+              (then (return (call $pack (i32.const 128) (i32.const 30))))
+            )
+            (local.set $k_ptr (i32.add (local.get $p) (i32.const 1)))
+            (local.set $k_len (i32.sub (i32.sub (local.get $k_end) (local.get $p)) (i32.const 2)))
+            (local.set $p (call $skip_ws (local.get $k_end) (local.get $end)))
+            (if (i32.or (i32.ge_s (local.get $p) (local.get $end)) (i32.ne (i32.load8_u (local.get $p)) (i32.const 58)))
+              (then (return (call $pack (i32.const 128) (i32.const 30))))
+            )
+            (local.set $v_ptr (call $skip_ws (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+            (local.set $v_end (call $scan_value_end (local.get $v_ptr) (local.get $end)))
+            (if (i32.or (i32.lt_s (local.get $v_end) (i32.const 0)) (i32.le_s (local.get $v_end) (local.get $v_ptr)))
+              (then (return (call $pack (i32.const 128) (i32.const 30))))
+            )
+            (local.set $v_len (i32.sub (local.get $v_end) (local.get $v_ptr)))
+
+            (if (call $slice_eq (local.get $k_ptr) (local.get $k_len) (i32.const 192) (i32.const 6))
+              (then (local.set $energy (call $parse_uint (local.get $v_ptr) (local.get $v_len))))
+            )
+
+            (local.set $p (call $skip_ws (local.get $v_end) (local.get $end)))
+            (if (i32.ge_s (local.get $p) (local.get $end))
+              (then (return (call $pack (i32.const 128) (i32.const 30))))
+            )
+            (local.set $ch (i32.load8_u (local.get $p)))
+            (if (i32.eq (local.get $ch) (i32.const 44))
+              (then
+                (local.set $p (call $skip_ws (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+                (br $member)
+              )
+            )
+            (if (i32.eq (local.get $ch) (i32.const 125))
+              (then
+                (local.set $p (call $skip_ws (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+                (if (i32.ne (local.get $p) (local.get $end))
+                  (then (return (call $pack (i32.const 128) (i32.const 30))))
+                )
+                (br $obj_done)
+              )
+            )
+            (return (call $pack (i32.const 128) (i32.const 30)))
+          )
+        )
       )
     )
+
+    (if (i32.ge_s (local.get $energy) (i32.const 45))
+      (then (return (call $pack (i32.const 0) (i32.const 26))))
+    )
+    (call $pack (i32.const 64) (i32.const 35))
   )
 )
