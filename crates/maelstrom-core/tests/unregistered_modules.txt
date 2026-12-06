@@ -14,7 +14,6 @@ maelstrom-fallback/bin/maelstrom-replay/enchantment
 maelstrom-fallback/bin/maelstrom-turn-calibration
 maelstrom-fallback/lib
 maelstrom-fallback/player_controller
-maelstrom-ffi/lib
 maelstrom-ide/bin/maelstrom-rust-preview
 maelstrom-ide/combat_queue_sequencer
 maelstrom-ide/duel_circle_painter

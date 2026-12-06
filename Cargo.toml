@@ -7,7 +7,6 @@ members = [
     "crates/maelstrom-fallback",
     "crates/maelstrom-reflex",
     "crates/maelstrom-ide",
-    "crates/maelstrom-ffi",
     "crates/xtask",
 ]
 resolver = "2"

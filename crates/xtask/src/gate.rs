@@ -935,7 +935,7 @@ mod tests {
         for (changed, expected) in [
             (&["README.md"][..], &["encoding"][..]),
             (&["crates/maelstrom-core/src/a.rs"], &["rust", "encoding"]),
-            (&["crates/maelstrom-ffi/src/lib.rs"], &["rust", "encoding"]),
+            (&["crates/maelstrom-w101/src/lib.rs"], &["rust", "encoding"]),
             (&["games/w101/manifest.json"], &["packs", "encoding"]),
             (
                 &[pack_reference_checks::REGISTER],

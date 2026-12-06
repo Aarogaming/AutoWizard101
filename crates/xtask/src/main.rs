@@ -361,7 +361,7 @@ mod tests {
         assert!(run_board(&root, true, false).expect("board") >= 20);
         assert!(verify_scorecard(&root).expect("scorecard") >= 20);
         let gb = verify_glassbox_baseline(&root).expect("glassbox");
-        assert_eq!(gb.crate_count, 9);
+        assert_eq!(gb.crate_count, 8);
         assert_eq!(gb.total_unwrap_expect, 0);
         assert_eq!(gb.total_undocumented_unsafe, 0);
         assert!(gb.total_ambient_authority <= 10);

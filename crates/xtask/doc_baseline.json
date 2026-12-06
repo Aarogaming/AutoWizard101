@@ -8,10 +8,6 @@
       "missing_module_header": 2,
       "undocumented_pub_types": 17
     },
-    "maelstrom-ffi": {
-      "missing_module_header": 0,
-      "undocumented_pub_types": 3
-    },
     "maelstrom-ide": {
       "missing_module_header": 0,
       "undocumented_pub_types": 11

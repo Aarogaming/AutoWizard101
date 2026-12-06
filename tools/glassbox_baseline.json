@@ -15,12 +15,6 @@
       "undocumented_unsafe": 0,
       "ambient_authority": 6
     },
-    "maelstrom-ffi": {
-      "profile": "control",
-      "unwrap_expect": 0,
-      "undocumented_unsafe": 0,
-      "ambient_authority": 0
-    },
     "maelstrom-ide": {
       "profile": "presentation",
       "unwrap_expect": 0,
