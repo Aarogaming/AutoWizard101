@@ -1758,7 +1758,7 @@ mod tests {
     }
 
     #[test]
-    fn diego_check_report_enforces_all_v1_fixture_cases_and_byte_budget() {
+    fn test_diego_coordination() {
         let fixtures = repo_root()
             .join("tools")
             .join("fixtures")

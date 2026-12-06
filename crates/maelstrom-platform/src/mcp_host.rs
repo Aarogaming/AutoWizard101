@@ -4798,4 +4798,40 @@ mod tests {
             assert_eq!(auto["ok"], false);
         }
     }
+
+    #[test]
+    fn test_mcp_server_integration() {
+        let server = MaelstromMcpServer::new(vec!["w101".into()]);
+        let reply = server
+            .dispatch_tool_json(
+                "evaluate_combat_turn",
+                serde_json::json!({
+                    "school": "Fire",
+                    "pips": 3,
+                    "card_name": "Fire Cat",
+                    "card_pip_cost": 1,
+                    "card_base_damage": 120,
+                    "player_hp": 850,
+                    "player_max_hp": 1000,
+                    "enemy_hp": 100
+                }),
+            )
+            .expect("dispatch evaluate_combat_turn");
+        let parsed: serde_json::Value = serde_json::from_str(&reply).expect("json");
+        #[cfg(feature = "w101-builtin")]
+        {
+            assert_eq!(parsed["ok"], true, "{parsed}");
+            assert!(
+                parsed["decision"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("Fire Cat"),
+                "{parsed}"
+            );
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            assert_eq!(parsed["ok"], false, "{parsed}");
+        }
+    }
 }
