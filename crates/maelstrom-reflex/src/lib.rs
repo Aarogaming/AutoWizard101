@@ -126,3 +126,4 @@ mod tests {
         assert_eq!(buffer.len(), 1);
     }
 }
+pub mod menu_controls;

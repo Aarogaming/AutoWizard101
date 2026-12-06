@@ -7,58 +7,98 @@ use std::io::{self, Read, Write};
 struct Tile {
     x: usize,
     y: usize,
-    active: bool,
+    fill: [u8; 3],
     glyph: Vec<u8>,
     area: usize,
     ink: usize,
 }
 
 fn observe(frame: &[u8], width: usize, height: usize) -> Option<Vec<Tile>> {
+    let background = &frame[..3];
     let mut boxes = connected_pixel_regions(
         frame,
         width,
         height,
-        |b, g, r, _| {
-            (b == 82 && g == 64 && r == 38)
-                || ((59..=67).contains(&b) && (45..=52).contains(&g) && (25..=31).contains(&r))
-        },
-        |w, h, count| w >= 60 && h >= 35 && w < 3 * h && w > h && count > w * h / 2,
+        |b, g, r, _| [b, g, r] != background,
+        |w, h, count| w >= 60 && h >= 35 && w < 2 * h && w > h && count > w * h * 3 / 4,
     );
-    if boxes.len() != 12 {
-        return None;
-    }
     boxes.sort_by_key(|r| (r.top, r.left));
+    // Other controls may also have a rectangular border. Require three aligned rows of four.
+    let grids: Vec<_> = boxes
+        .windows(12)
+        .filter(|grid| {
+            let first = grid[0];
+            grid.iter().enumerate().all(|(i, r)| {
+                r.width().abs_diff(first.width()) <= 2
+                    && r.height().abs_diff(first.height()) <= 2
+                    && r.left.abs_diff(grid[i % 4].left) <= 2
+                    && r.top.abs_diff(grid[i / 4 * 4].top) <= 2
+                    && (i % 4 == 0 || r.left > grid[i - 1].right)
+                    && (i < 4 || r.top > grid[i - 4].bottom)
+            })
+        })
+        .collect();
+    let [grid] = grids.as_slice() else {
+        return None;
+    };
     let mut tiles = Vec::new();
     for PixelRect {
         left,
         top,
         right,
         bottom,
-    } in boxes
+    } in grid.iter().copied()
     {
         let (x, y) = ((left + right) / 2, (top + bottom) / 2);
-        let active = frame[4 * ((top + 8) * width + left + 8)] == 82;
-        let mut pts = Vec::new();
-        for yy in y.saturating_sub(20)..height.min(y + 20) {
-            for xx in x.saturating_sub(20)..width.min(x + 20) {
-                if frame[4 * (yy * width + xx) + 2] > if active { 170 } else { 100 } {
-                    pts.push((xx, yy));
-                }
+        let offset = 4 * (y * width + left + (right - left) / 4);
+        let fill: [u8; 3] = frame[offset..offset + 3].try_into().ok()?;
+        let mut contrast = Vec::new();
+        let radius = (bottom - top) / 3;
+        let mut peak = 0;
+        for yy in y.saturating_sub(radius)..height.min(y + radius) {
+            for xx in x.saturating_sub(radius)..width.min(x + radius) {
+                let i = 4 * (yy * width + xx);
+                let d = (0..3).map(|c| frame[i + c].abs_diff(fill[c])).max()?;
+                peak = peak.max(d);
+                contrast.push((xx, yy, d));
             }
         }
+        if peak < 10 {
+            return None;
+        }
+        let pts: Vec<_> = contrast
+            .into_iter()
+            .filter(|p| p.2 > peak / 2)
+            .map(|(x, y, _)| (x, y))
+            .collect();
         let xmin = pts.iter().map(|p| p.0).min()?;
         let xmax = pts.iter().map(|p| p.0).max()?;
         let ymin = pts.iter().map(|p| p.1).min()?;
         let ymax = pts.iter().map(|p| p.1).max()?;
         let (w, h) = (xmax - xmin + 1, ymax - ymin + 1);
-        let mut glyph = vec![0; w * h];
+        // Compare occupancy in a common glyph space across antialiasing and fractional placements.
+        let mut ink = vec![0u8; w * h];
         for &(xx, yy) in &pts {
-            glyph[(yy - ymin) * w + xx - xmin] = 1;
+            ink[(yy - ymin) * w + xx - xmin] = 1;
+        }
+        let mut glyph = Vec::with_capacity(16 * 24);
+        for row in 0..24 {
+            for col in 0..16 {
+                let mut occupied = 0;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let sx = (4 * col + 2 * dx + 1) * w / 64;
+                        let sy = (4 * row + 2 * dy + 1) * h / 96;
+                        occupied += ink[sy * w + sx];
+                    }
+                }
+                glyph.push(occupied);
+            }
         }
         tiles.push(Tile {
             x,
             y,
-            active,
+            fill,
             glyph,
             area: w * h,
             ink: pts.len(),
@@ -67,17 +107,35 @@ fn observe(frame: &[u8], width: usize, height: usize) -> Option<Vec<Tile>> {
     Some(tiles)
 }
 
+fn glyph_matches(a: &[u8], b: &[u8]) -> bool {
+    // A short distinctive stroke (such as the foot of E) can disappear in a whole-face average.
+    // Require comparable ink coverage within each horizontal quarter as well.
+    a.len() == b.len()
+        && a.chunks(96).zip(b.chunks(96)).all(|(left, right)| {
+            let coverage = |band: &[u8]| band.iter().map(|&v| usize::from(v)).sum::<usize>();
+            coverage(left).abs_diff(coverage(right)) <= left.len() / 3
+        })
+        && a.iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y) as usize)
+            .sum::<usize>()
+            <= a.len() / 4
+}
+
 #[derive(Default)]
 struct Player {
-    hidden: Option<Vec<u8>>,
+    active_fill: Option<[u8; 3]>,
+    hidden: Option<[Vec<u8>; 12]>,
     memory: [Option<Vec<u8>>; 12],
+    distinct: [[bool; 12]; 12],
     last: Vec<Tile>,
     repeats: u8,
 }
 
 impl Player {
     fn decide(&mut self, t: Vec<Tile>, relay: bool) -> String {
-        let active: Vec<_> = (0..12).filter(|&i| t[i].active).collect();
+        let fill = *self.active_fill.get_or_insert(t[0].fill);
+        let active: Vec<_> = (0..12).filter(|&i| t[i].fill == fill).collect();
         if active.is_empty() {
             return "done".into();
         }
@@ -96,23 +154,54 @@ impl Player {
             let (a, b) = (&t[marks[1]], &t[marks[0]]);
             return format!("swipe {} {} {} {}", a.x, a.y, b.x, b.y);
         }
-        let hidden = self.hidden.get_or_insert_with(|| t[0].glyph.clone());
+        let hidden = self
+            .hidden
+            .get_or_insert_with(|| std::array::from_fn(|i| t[i].glyph.clone()));
         let shown: Vec<_> = active
             .iter()
             .copied()
-            .filter(|&i| t[i].glyph != *hidden)
+            .filter(|&i| t[i].glyph != hidden[i])
             .collect();
         for &i in &shown {
             self.memory[i] = Some(t[i].glyph.clone());
         }
-        let same =
-            |i: usize, j: usize| self.memory[i].is_some() && self.memory[i] == self.memory[j];
+        if let [i, j] = shown.as_slice() {
+            // Both faces stayed active after the reveal, so the game rejected this pair.
+            self.distinct[*i][*j] = true;
+            self.distinct[*j][*i] = true;
+        }
+        let same = |i: usize, j: usize| {
+            if self.distinct[i][j] {
+                return false;
+            }
+            self.memory[i]
+                .as_ref()
+                .zip(self.memory[j].as_ref())
+                .is_some_and(|(a, b)| glyph_matches(a, b))
+        };
         let (chosen, reason) = if let [i] = shown.as_slice() {
             if let Some(j) = active.iter().copied().find(|&j| j != *i && same(*i, j)) {
                 (Some(j), "remembered-mate")
             } else {
                 (
-                    active.iter().copied().find(|&j| self.memory[j].is_none()),
+                    active
+                        .iter()
+                        .copied()
+                        .find(|&j| self.memory[j].is_none())
+                        .or_else(|| {
+                            active
+                                .iter()
+                                .copied()
+                                .filter(|&j| j != *i && !self.distinct[*i][j])
+                                .min_by_key(|&j| {
+                                    self.memory[j].as_ref().map(|g| {
+                                        g.iter()
+                                            .zip(&t[*i].glyph)
+                                            .map(|(a, b)| a.abs_diff(*b) as usize)
+                                            .sum::<usize>()
+                                    })
+                                })
+                        }),
                     "explore-second",
                 )
             }
@@ -124,7 +213,16 @@ impl Player {
             (Some(i), "remembered-first")
         } else {
             (
-                active.iter().copied().find(|&i| self.memory[i].is_none()),
+                active
+                    .iter()
+                    .copied()
+                    .find(|&i| self.memory[i].is_none())
+                    .or_else(|| {
+                        active
+                            .iter()
+                            .copied()
+                            .find(|&i| active.iter().any(|&j| j != i && !self.distinct[i][j]))
+                    }),
                 "explore-first",
             )
         };
@@ -176,4 +274,23 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::glyph_matches;
+
+    #[test]
+    fn a_short_distinguishing_stroke_survives_whole_face_averaging() {
+        let mut shared = vec![0; 16 * 24];
+        for row in 0..24 {
+            shared[row * 16 + 2] = 4;
+        }
+        let mut extra_foot = shared.clone();
+        extra_foot[22 * 16 + 3..22 * 16 + 14].fill(4);
+        assert!(!glyph_matches(&shared, &extra_foot));
+        let mut antialiased = shared.clone();
+        antialiased[22 * 16 + 2] = 3;
+        assert!(glyph_matches(&shared, &antialiased));
+    }
 }
