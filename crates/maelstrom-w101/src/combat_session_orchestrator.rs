@@ -19,7 +19,9 @@ use maelstrom_core::normalized_interaction::NormalizedInteractionScaler;
 use maelstrom_core::trajectory_streamer::{StreamStep, TrajectoryStreamer};
 use maelstrom_core::InputEvent;
 
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallError, CallSpec, DataTopic, MasterRegistry, ModuleRegistry,
+};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -47,6 +49,7 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 
 use crate::combat_turn_evaluator::{
     CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
+    TurnEvaluate, TurnRequest,
 };
 use crate::normalized_combat_layout::CombatActuator;
 
@@ -120,6 +123,9 @@ pub struct CombatSessionOrchestrator {
     active_streamer: Option<TrajectoryStreamer>,
     rng: FastPrng,
     receipts: Vec<RoundActionReceipt>,
+    /// Registry that must name `evaluator`'s module as the turn provider before it is asked.
+    capabilities: MasterRegistry,
+    refused_call: Option<CallError>,
 }
 
 impl CombatSessionOrchestrator {
@@ -130,7 +136,12 @@ impl CombatSessionOrchestrator {
         scaler: NormalizedInteractionScaler,
         seed: u64,
     ) -> Self {
+        let mut capabilities = MasterRegistry::default();
+        // A refused registration leaves the registry empty, so no turn would be decided.
+        let _ = capabilities.register(&[&crate::combat_turn_evaluator::REGISTRY]);
         Self {
+            capabilities,
+            refused_call: None,
             config,
             evaluator,
             scaler,
@@ -142,6 +153,17 @@ impl CombatSessionOrchestrator {
             rng: FastPrng::new(seed),
             receipts: Vec::new(),
         }
+    }
+
+    /// Replaces the registry the turn decision is called through.
+    pub fn with_capabilities(mut self, capabilities: MasterRegistry) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Why the latest turn decision was not made, if the registry refused the call.
+    pub fn refused_call(&self) -> Option<CallError> {
+        self.refused_call
     }
 
     /// Advances the combat session state machine by clock time `now_ms`.
@@ -230,12 +252,26 @@ impl CombatSessionOrchestrator {
                     (pips, hand, player, enemies)
                 {
                     if !cur_hand.is_empty() && !cur_enemies.is_empty() {
-                        let decision = self.evaluator.evaluate_turn(
-                            cur_pips,
-                            cur_hand,
-                            cur_player,
-                            cur_enemies,
+                        let called = self.capabilities.call::<TurnEvaluate, _>(
+                            &self.evaluator,
+                            TurnRequest {
+                                pips: cur_pips,
+                                hand: cur_hand,
+                                player: cur_player,
+                                enemies: cur_enemies,
+                            },
                         );
+                        self.refused_call = called.as_ref().err().copied();
+                        let Ok(decision) = called else {
+                            // Nothing is cast or passed without a registered provider.
+                            return CombatOrchestratorStep {
+                                phase: self.phase,
+                                round: self.current_round,
+                                events,
+                                active_decision: None,
+                                action_submitted,
+                            };
+                        };
 
                         let streamer_res = match &decision {
                             CombatDecision::PlayCard {
@@ -695,5 +731,51 @@ mod tests {
         let res = orchestrator.trigger_manual_flee(100.0, None);
         assert!(res.is_ok());
         assert_eq!(orchestrator.phase(), CombatSessionPhase::ExecutingActuation);
+    }
+
+    #[test]
+    fn turn_is_decided_only_while_the_evaluator_is_the_registered_provider() {
+        let player = CombatantState::new(4, "Wizard", MagicSchool::Fire, 500.0);
+        let enemy = CombatantState::new(0, "Mob", MagicSchool::Ice, 100.0);
+        let card =
+            CombatCardCandidate::new(0, "Pixie", MagicSchool::Life, 2, SpellCardType::HealSelf);
+        let pips = CombatPips::new(2, 0, 0);
+        let mut withdrawn = MasterRegistry::default();
+        withdrawn
+            .register(&[&crate::combat_turn_evaluator::REGISTRY])
+            .expect("register");
+        assert!(withdrawn.unregister(crate::combat_turn_evaluator::REGISTRY.module));
+        for (registry, expected) in [
+            (None, None),
+            (
+                Some(withdrawn),
+                Some(CallError::Unprovided("w101.combat.turn-evaluate")),
+            ),
+        ] {
+            let (mut session, supervisor) = setup_test_orchestrator();
+            if let Some(registry) = registry {
+                session = session.with_capabilities(registry);
+            }
+            for now_ms in [0.0, 500.0, 600.0] {
+                session.step(
+                    now_ms,
+                    true,
+                    Some(1.0),
+                    Some(&pips),
+                    Some(core::slice::from_ref(&card)),
+                    Some(&player),
+                    Some(core::slice::from_ref(&enemy)),
+                    &supervisor,
+                    true,
+                );
+            }
+            assert_eq!(session.refused_call(), expected);
+            if expected.is_some() {
+                assert_eq!(session.phase(), CombatSessionPhase::TurnReady);
+                assert!(session.receipts().is_empty());
+            } else {
+                assert_ne!(session.phase(), CombatSessionPhase::TurnReady);
+            }
+        }
     }
 }

@@ -14,7 +14,10 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod registry;
-pub use registry::{CallSpec, MasterRegistry, ModuleRegistry, RegistryError, Resolution};
+pub use registry::{
+    CallError, CallSpec, Capability, CapabilityProvider, MasterRegistry, ModuleRegistry,
+    RegistryError, Resolution,
+};
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where

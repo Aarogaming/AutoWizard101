@@ -38,6 +38,13 @@ under 800x600 or unreadable, leaving 32 listed modules. The 800x600 floor is the
 carried over from the C# calibrator. Clean detached worktree: `maelstrom-platform` lib with
 `w101-builtin` 253 passed, 1 ignored. No live run.
 
+## First call path
+
+`w101.combat.turn-evaluate` is called through `MasterRegistry::call` from the combat session
+orchestrator; see `docs/MODULE_REGISTRY.md`. Clean detached worktree: `maelstrom-core` lib 259,
+`maelstrom-w101` lib 257, accountability 2, `maelstrom-platform` lib with `w101-builtin` 255 passed
+and 1 ignored; `cargo xtask check` passed. No live run.
+
 ## For Codex
 
 The isolated navigation provider binding (`mc-registry-7bbf6a84`, `data_server.rs`) is not in this

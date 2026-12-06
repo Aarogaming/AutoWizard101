@@ -182,6 +182,49 @@ impl MasterRegistry {
     }
 }
 
+/// The typed contract of one capability: what a caller passes and gets back.
+pub trait Capability {
+    const ID: &'static str;
+    type Request<'a>;
+    type Response;
+}
+
+/// A value that answers a capability on behalf of the module whose registry declares it.
+pub trait CapabilityProvider<C: Capability> {
+    const REGISTRY: &'static ModuleRegistry;
+    fn invoke(&self, request: C::Request<'_>) -> C::Response;
+}
+
+/// Why a capability call was not made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallError {
+    /// No registered module provides the capability.
+    Unprovided(&'static str),
+    /// The registered provider is a different module from the one offered.
+    OtherProvider {
+        capability: &'static str,
+        registered: &'static str,
+    },
+}
+
+impl MasterRegistry {
+    /// Calls `provider` only while its module is the registered provider of `C`.
+    pub fn call<C: Capability, P: CapabilityProvider<C>>(
+        &self,
+        provider: &P,
+        request: C::Request<'_>,
+    ) -> Result<C::Response, CallError> {
+        let found = self.resolve(C::ID).ok_or(CallError::Unprovided(C::ID))?;
+        if found.module != P::REGISTRY.module {
+            return Err(CallError::OtherProvider {
+                capability: C::ID,
+                registered: found.module,
+            });
+        }
+        Ok(provider.invoke(request))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +286,40 @@ mod tests {
         assert!(master.resolve("test.see").is_none());
         master.register(&[&RIVAL]).unwrap();
         assert_eq!(master.resolve("test.see").unwrap().module, "test::rival");
+    }
+
+    struct Echo;
+    struct See;
+    impl Capability for See {
+        const ID: &'static str = "test.see";
+        type Request<'a> = &'a str;
+        type Response = usize;
+    }
+    impl CapabilityProvider<See> for Echo {
+        const REGISTRY: &'static ModuleRegistry = &EYES;
+        fn invoke(&self, request: &str) -> usize {
+            request.len()
+        }
+    }
+
+    #[test]
+    fn calls_reach_only_the_registered_provider() {
+        let mut master = MasterRegistry::default();
+        assert_eq!(
+            master.call::<See, _>(&Echo, "abc"),
+            Err(CallError::Unprovided("test.see"))
+        );
+        master.register(&[&EYES]).unwrap();
+        assert_eq!(master.call::<See, _>(&Echo, "abc"), Ok(3));
+        assert!(master.unregister("test::eyes"));
+        master.register(&[&RIVAL]).unwrap();
+        assert_eq!(
+            master.call::<See, _>(&Echo, "abc"),
+            Err(CallError::OtherProvider {
+                capability: "test.see",
+                registered: "test::rival"
+            })
+        );
     }
 
     #[test]

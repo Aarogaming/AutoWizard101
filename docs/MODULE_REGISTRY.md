@@ -43,6 +43,15 @@ are not published as capabilities.
 
 An entry grants no authority and proves no behaviour.
 
+## Calling a capability
+
+A capability becomes callable with a type implementing `Capability` (its id, request and response)
+and a `CapabilityProvider` on the value that answers it. `MasterRegistry::call` invokes that value
+only while its module is the registered provider, and otherwise returns `CallError`. The first
+path is `w101.combat.turn-evaluate`: `CombatSessionOrchestrator` decides no turn when refused.
+The registry gates a provider the caller already holds; it does not construct or choose one. The
+orchestrator composes its own registry unless one is passed to `with_capabilities`.
+
 ## Ratchets
 
 | Check | List that may only shrink |
@@ -57,7 +66,8 @@ through exported C symbols, a crate's public re-export or tests is listed too.
 ## Not done
 
 - Most modules have only a discovered entry.
-- Resolution finds a provider and its data feed. It does not invoke the module.
+- Only `w101.combat.turn-evaluate` has a typed call. No running host passes the data service's
+  registry to a caller yet.
 - The data server loads the W101 stack only in `new_w101_default` (`w101-builtin` feature).
 - Input and output names are free text.
 - Nothing checks that a declared module reads only the topics it lists.

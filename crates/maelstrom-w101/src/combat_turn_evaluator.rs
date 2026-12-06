@@ -26,7 +26,9 @@
 use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
 use alloc::{collections::BTreeMap, string::String};
-use maelstrom_core::data_service::{CallSpec, DataTopic, ModuleRegistry};
+use maelstrom_core::data_service::{
+    CallSpec, Capability, CapabilityProvider, DataTopic, ModuleRegistry,
+};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -40,6 +42,30 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     }],
     calls: &[],
 };
+
+/// Contract of `w101.combat.turn-evaluate`: choose this turn's action.
+pub struct TurnEvaluate;
+
+/// What one turn decision is made from.
+pub struct TurnRequest<'a> {
+    pub pips: &'a CombatPips,
+    pub hand: &'a [CombatCardCandidate],
+    pub player: &'a CombatantState,
+    pub enemies: &'a [CombatantState],
+}
+
+impl Capability for TurnEvaluate {
+    const ID: &'static str = "w101.combat.turn-evaluate";
+    type Request<'a> = TurnRequest<'a>;
+    type Response = CombatDecision;
+}
+
+impl CapabilityProvider<TurnEvaluate> for CombatTurnEvaluator {
+    const REGISTRY: &'static ModuleRegistry = &REGISTRY;
+    fn invoke(&self, turn: TurnRequest<'_>) -> CombatDecision {
+        self.evaluate_turn(turn.pips, turn.hand, turn.player, turn.enemies)
+    }
+}
 
 use maelstrom_core::recording_env::{
     MitigationExpiry, MultiWindowDispatchReceipt, MultiWindowDispatchRequest,
