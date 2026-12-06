@@ -356,7 +356,7 @@ impl AdapterManifest {
         Ok(())
     }
 
-    /// Pins `game_build_fingerprint` to `<edition_tag>-sha256:<16hex>` from a verified read-only
+    /// Pins `game_build_fingerprint` to `<edition_tag>-sha256:<64hex>` from a verified read-only
     /// executable SHA-256 digest (`PROP-ATTACH-01`), without promoting any `Candidate` slots.
     pub fn pin_build_fingerprint(
         &mut self,
@@ -371,7 +371,7 @@ impl AdapterManifest {
         if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("exe_sha256_hex must be a 64-character hex SHA-256 digest".into());
         }
-        let pinned = alloc::format!("{edition}-sha256:{}", &sha.to_ascii_lowercase()[..16]);
+        let pinned = alloc::format!("{edition}-sha256:{}", sha.to_ascii_lowercase());
         self.game_build_fingerprint = Some(pinned.clone());
         self.validate_live_qualification_ready()?;
         Ok(pinned)
@@ -572,7 +572,10 @@ mod tests {
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             )
             .unwrap();
-        assert_eq!(pinned, "mc-java-1.21.4-sha256:ba7816bf8f01cfea");
+        assert_eq!(
+            pinned,
+            "mc-java-1.21.4-sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert!(mc.validate_live_qualification_ready().is_ok());
 
         assert_eq!(

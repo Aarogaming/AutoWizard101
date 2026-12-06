@@ -871,6 +871,8 @@ pub struct RustJobDeckHost {
     audio_pump: Option<crate::wasapi_loopback::WasapiLoopbackPump>,
     ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
     lease: Option<HostInputLease>,
+    /// Monotonically increasing lease generation for exact-generation revocation (`P-38` / `P-39`).
+    lease_generation: u64,
     /// Persistent fail-safe live actuator (`SendInputScanCodeBackend` tagged with
     /// `MAELSTROM_LL_EXEMPT_TAG` on Windows) so held-key tracking, relative mouse look, and
     /// emergency cleanup persist across commands instead of throwing away state per call.
@@ -1043,6 +1045,7 @@ impl RustJobDeckHost {
                 crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG,
             ),
             lease: None,
+            lease_generation: 0,
             live_actuator,
             dispatch_supervisor,
             last_action_hash: 0,
@@ -1151,6 +1154,95 @@ impl RustJobDeckHost {
     /// OS key states for `vks`.
     pub fn verify_os_cleanup(&self, vks: &[u32]) -> Result<(), crate::PlatformError> {
         self.live_actuator.verify_os_cleanup(vks)
+    }
+
+    /// Evaluates a `"preflight-window"` JSON request against an injected [`crate::client_probe::ClientProcessProbe`]
+    /// so offline host regression tests can verify full-SHA-256 manifest build pins (`P-13`) without
+    /// spawning or touching live desktop game windows.
+    pub fn evaluate_preflight_window_with_probe(
+        &mut self,
+        parsed: &serde_json::Value,
+        probe: &dyn crate::client_probe::ClientProcessProbe,
+    ) -> String {
+        let hwnd = parsed
+            .get("hwnd")
+            .and_then(|v| v.as_u64())
+            .or(self.connected_hwnd)
+            .unwrap_or(0);
+        if hwnd == 0 {
+            return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+        }
+        let slug = parsed
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .or(self.selected_workspace.as_deref())
+            .unwrap_or("");
+        let manifest_res = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+            maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
+                .map_err(|e| format!("{e:?}"))
+        } else {
+            self.mcp.read_workspace_manifest(slug)
+        };
+        let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
+        let edge_guards = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
+        match manifest_res {
+            Ok(m) => {
+                let expected_fp = parsed
+                    .get("expected_build_fingerprint")
+                    .and_then(|v| v.as_str())
+                    .or(m.game_build_fingerprint.as_deref())
+                    .unwrap_or("");
+                let rule = crate::client_probe::TargetIdentityRule {
+                    expected_build_fingerprint: expected_fp.to_owned(),
+                    expected_image_sha256: parsed
+                        .get("expected_image_sha256")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned),
+                };
+                let expected_pid = parsed.get("expected_pid").map(|v| v.as_u64().unwrap_or(0));
+                let result = crate::client_probe::verify_target_identity(probe, hwnd, &m, &rule)
+                    .and_then(|sample| {
+                        crate::client_probe::check_window_owner(
+                            hwnd,
+                            sample.process_id,
+                            self.preflight_owner,
+                            expected_pid,
+                        )?;
+                        Ok(sample)
+                    });
+                match result {
+                    Ok(sample) => {
+                        if !edge_guards.uipi_blocked {
+                            self.preflight_owner = Some((hwnd, sample.process_id));
+                        }
+                        serde_json::json!({
+                            "ok": !edge_guards.uipi_blocked,
+                            "hwnd": hwnd,
+                            "pid": sample.process_id,
+                            "image_hash": sample.image_hash,
+                            "ui_control_count": ui_count,
+                            "edge_guards": edge_guards
+                        })
+                        .to_string()
+                    }
+                    Err(err) => serde_json::json!({
+                        "ok": false,
+                        "hwnd": hwnd,
+                        "error": err,
+                        "ui_control_count": ui_count,
+                        "edge_guards": edge_guards
+                    })
+                    .to_string(),
+                }
+            }
+            Err(err) => serde_json::json!({
+                "ok": false,
+                "hwnd": hwnd,
+                "ui_control_count": ui_count,
+                "error": err,
+            })
+            .to_string(),
+        }
     }
 
     /// Resolves workspace `hud-calib.json` ROIs for `(width, height)` when the selected workspace
@@ -2280,6 +2372,7 @@ impl RustJobDeckHost {
                     "lease-status",
                     "lease-acquire",
                     "lease-release",
+                    "lease-revoke-generation",
                     "ll-hook-status",
                     "ll-hook-reset",
                     "capture-open",
@@ -3114,6 +3207,7 @@ impl RustJobDeckHost {
                     return serde_json::json!({
                         "ok": true,
                         "already_held": true,
+                        "generation": self.lease_generation,
                         "owner": self.lease.as_ref().map(|l| l.owner()),
                         "shared_user_lease": self.lease.as_ref().is_some_and(|l| l.shares_user_lease()),
                     })
@@ -3137,6 +3231,10 @@ impl RustJobDeckHost {
                     Ok(lease) => {
                         let owner_str = lease.owner().to_string();
                         let shared = lease.shares_user_lease();
+                        self.lease_generation = self.lease_generation.saturating_add(1);
+                        let _ = self
+                            .live_actuator
+                            .activate_lease_generation(self.lease_generation);
                         self.lease = Some(lease);
                         self.publish_host_governance("LeaseAcquired");
                         self.publish_host_action_receipt(
@@ -3148,6 +3246,7 @@ impl RustJobDeckHost {
                         );
                         serde_json::json!({
                             "ok": true,
+                            "generation": self.lease_generation,
                             "owner": owner_str,
                             "shared_user_lease": shared,
                         })
@@ -3157,7 +3256,22 @@ impl RustJobDeckHost {
                 }
             }
             "lease-release" => {
-                self.emergency_release_live_inputs();
+                if self.lease.is_some() && self.lease_generation > 0 {
+                    if let Err(err) = self.live_actuator.revoke_lease_generation(
+                        self.connected_hwnd.unwrap_or(0),
+                        self.lease_generation,
+                    ) {
+                        return serde_json::json!({
+                            "ok": false,
+                            "held": true,
+                            "generation": self.lease_generation,
+                            "error": format!("held-input-release-failed: {err}"),
+                        })
+                        .to_string();
+                    }
+                } else {
+                    self.emergency_release_live_inputs();
+                }
                 self.lease = None;
                 self.publish_host_governance("LeaseReleased");
                 self.publish_host_action_receipt(
@@ -3167,7 +3281,66 @@ impl RustJobDeckHost {
                     true,
                     "lease-released",
                 );
-                serde_json::json!({ "ok": true, "held": false }).to_string()
+                serde_json::json!({
+                    "ok": true,
+                    "held": false,
+                    "generation": self.lease_generation,
+                })
+                .to_string()
+            }
+            "lease-revoke-generation" => {
+                use std::sync::atomic::Ordering;
+                let Some(gen) = parsed.get("generation").and_then(|v| v.as_u64()) else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "missing-or-invalid-generation",
+                    })
+                    .to_string();
+                };
+                let trip_takeover = parsed
+                    .get("trip_takeover")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
+                match self.live_actuator.revoke_lease_generation(hwnd, gen) {
+                    Ok(released) => {
+                        if trip_takeover {
+                            self.ll_hook_state
+                                .human_takeover
+                                .store(true, Ordering::Release);
+                            self.dispatch_supervisor.explicit_pause(now_ms as f64);
+                        }
+                        self.lease = None;
+                        self.publish_host_governance("LeaseRevoked");
+                        self.publish_host_action_receipt(
+                            None,
+                            "lease.revoke_generation",
+                            true,
+                            true,
+                            "exact-generation-revoked",
+                        );
+                        serde_json::json!({
+                            "ok": true,
+                            "generation": gen,
+                            "released_inputs": released,
+                            "held": false,
+                            "human_takeover": self.ll_hook_state.human_takeover.load(Ordering::Acquire),
+                        })
+                        .to_string()
+                    }
+                    Err(err) => serde_json::json!({
+                        "ok": false,
+                        "generation": gen,
+                        "active_generation": self.lease_generation,
+                        "held": self.lease.is_some(),
+                        "error": err.to_string(),
+                    })
+                    .to_string(),
+                }
             }
             "ll-hook-status" => {
                 use std::sync::atomic::Ordering;
@@ -3579,7 +3752,7 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
                 let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
-                    1,
+                    self.lease_generation.max(1),
                     "rust-job-deck-host",
                     now_ms,
                     5_000,
@@ -3644,7 +3817,7 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
                 let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
-                    1,
+                    self.lease_generation.max(1),
                     "rust-job-deck-host",
                     now_ms,
                     5_000,
@@ -3740,84 +3913,10 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
-            "preflight-window" => {
-                let hwnd = parsed
-                    .get("hwnd")
-                    .and_then(|v| v.as_u64())
-                    .or(self.connected_hwnd)
-                    .unwrap_or(0);
-                if hwnd == 0 {
-                    return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
-                }
-                let slug = parsed
-                    .get("slug")
-                    .and_then(|v| v.as_str())
-                    .or(self.selected_workspace.as_deref())
-                    .unwrap_or("");
-                let manifest_res =
-                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
-                        maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
-                            .map_err(|e| format!("{e:?}"))
-                    } else {
-                        self.mcp.read_workspace_manifest(slug)
-                    };
-                let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
-                let edge_guards = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
-                match manifest_res {
-                    Ok(m) => {
-                        let expected_fp = parsed
-                            .get("expected_build_fingerprint")
-                            .and_then(|v| v.as_str())
-                            .or(m.game_build_fingerprint.as_deref())
-                            .unwrap_or("");
-                        // Shared `verify_target_identity` enforces any digest embedded in
-                        // `m.game_build_fingerprint` (full 64-hex or legacy 16-hex) by default,
-                        // plus any explicit caller `expected_image_sha256` override.
-                        let rule = crate::client_probe::TargetIdentityRule {
-                            expected_build_fingerprint: expected_fp.to_owned(),
-                            expected_image_sha256: parsed
-                                .get("expected_image_sha256")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_owned),
-                        };
-                        let probe = crate::client_probe::WindowsClientProcessProbe;
-                        let expected_pid =
-                            parsed.get("expected_pid").map(|v| v.as_u64().unwrap_or(0));
-                        let result =
-                            crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule)
-                                .and_then(|sample| {
-                                    crate::client_probe::check_window_owner(
-                                        hwnd,
-                                        sample.process_id,
-                                        self.preflight_owner,
-                                        expected_pid,
-                                    )?;
-                                    Ok(sample)
-                                });
-                        match result {
-                            Ok(sample) => {
-                                if !edge_guards.uipi_blocked {
-                                    self.preflight_owner = Some((hwnd, sample.process_id));
-                                }
-                                serde_json::json!({"ok": !edge_guards.uipi_blocked, "hwnd": hwnd,
-                                    "pid": sample.process_id, "image_hash": sample.image_hash,
-                                    "ui_control_count": ui_count, "edge_guards": edge_guards})
-                                .to_string()
-                            }
-                            Err(err) => serde_json::json!({"ok": false, "hwnd": hwnd, "error": err,
-                                "ui_control_count": ui_count, "edge_guards": edge_guards})
-                            .to_string(),
-                        }
-                    }
-                    Err(err) => serde_json::json!({
-                        "ok": false,
-                        "hwnd": hwnd,
-                        "ui_control_count": ui_count,
-                        "error": err,
-                    })
-                    .to_string(),
-                }
-            }
+            "preflight-window" => self.evaluate_preflight_window_with_probe(
+                &parsed,
+                &crate::client_probe::WindowsClientProcessProbe,
+            ),
             "host-tick" => {
                 let inline_bgra: Option<Vec<u8>> =
                     parsed.get("bgra").and_then(|v| v.as_array()).map(|arr| {
@@ -4633,7 +4732,7 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
                 let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
-                    1,
+                    self.lease_generation.max(1),
                     "rust-job-deck-host",
                     now_ms,
                     5_000,
@@ -13805,5 +13904,208 @@ mod tests {
             f2 > f1,
             "repeated idle ticks should increase CMS scene count (f1={f1}, f2={f2})"
         );
+    }
+
+    #[test]
+    fn p13_preflight_and_onboard_attach_enforce_full_sha256_pins() {
+        let data = tempfile::tempdir().expect("data");
+        let games_tmp = tempfile::tempdir().expect("games");
+        let mc_dir = games_tmp.path().join("minecraft");
+        std::fs::create_dir_all(&mc_dir).expect("mkdir minecraft");
+
+        let make_pe = |code: &[u8]| -> Vec<u8> {
+            let mut pe = vec![0u8; 0x58 + 40 + code.len()];
+            pe[..2].copy_from_slice(b"MZ");
+            pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+            pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+            pe[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+            let table = 0x58;
+            pe[table..table + 5].copy_from_slice(b".text");
+            pe[table + 8..table + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
+            pe[table + 12..table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+            pe[table + 16..table + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
+            pe[table + 20..table + 24].copy_from_slice(&((table + 40) as u32).to_le_bytes());
+            pe[table + 36..table + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+            pe[table + 40..].copy_from_slice(code);
+            pe
+        };
+
+        let exe_a = games_tmp.path().join("client_a.exe");
+        let exe_b = games_tmp.path().join("client_b.exe");
+        std::fs::write(&exe_a, make_pe(&[0x90, 0xC3])).expect("write a");
+        std::fs::write(&exe_b, make_pe(&[0x31, 0xC0, 0xC3])).expect("write b");
+
+        let seed_manifest = r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"auto"}"#;
+        let (pinned_a, sha_a, manifest_a) = crate::client_preflight::pin_manifest_from_executable(
+            seed_manifest,
+            &exe_a,
+            "mc-1.21.4",
+        )
+        .expect("pin a");
+        assert_eq!(pinned_a, format!("mc-1.21.4-sha256:{sha_a}"));
+        assert_eq!(sha_a.len(), 64);
+
+        let (_pinned_b, _sha_b, manifest_b) =
+            crate::client_preflight::pin_manifest_from_executable(
+                seed_manifest,
+                &exe_b,
+                "mc-1.21.4",
+            )
+            .expect("pin b");
+
+        std::fs::write(mc_dir.join("manifest.json"), &manifest_a).expect("write manifest a");
+        let mut host =
+            RustJobDeckHost::open(data.path(), Some(games_tmp.path().to_path_buf()), None, 200)
+                .expect("open host");
+
+        #[cfg(windows)]
+        let (real_hwnd, self_pid) = {
+            use windows::core::w;
+            use windows::Win32::System::Threading::GetCurrentProcessId;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+            };
+            // SAFETY: Creates a lightweight message-only `STATIC` window in this test process.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("p13-fixture"),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("create message window");
+            let pid = unsafe { GetCurrentProcessId() };
+            (hwnd.0 as usize as u64, u64::from(pid))
+        };
+        #[cfg(not(windows))]
+        let (real_hwnd, self_pid) = (0x4242u64, 9001u64);
+
+        let probe_a = crate::client_probe::MockClientProcessProbe {
+            sample: maelstrom_core::maelstrom_vm::ClientMemorySample {
+                process_id: self_pid as u32,
+                image_hash: sha_a.clone(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+
+        // (a) Pin from matching image, `preflight-window` with the manifest alone -> ok: true.
+        let req_a = serde_json::json!({
+            "command": "preflight-window",
+            "hwnd": real_hwnd,
+            "slug": "minecraft",
+        });
+        let res_a: serde_json::Value =
+            serde_json::from_str(&host.evaluate_preflight_window_with_probe(&req_a, &probe_a))
+                .expect("parse a");
+        assert_eq!(res_a["ok"], true, "{res_a}");
+
+        // (b) Pin from a different binary, same call -> ok: false naming manifest pinned mismatch.
+        std::fs::write(mc_dir.join("manifest.json"), &manifest_b).expect("write manifest b");
+        let res_b: serde_json::Value =
+            serde_json::from_str(&host.evaluate_preflight_window_with_probe(&req_a, &probe_a))
+                .expect("parse b");
+        assert_eq!(res_b["ok"], false, "{res_b}");
+        assert!(
+            res_b["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("manifest pinned"),
+            "expected manifest pinned mismatch: {res_b}"
+        );
+
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+            let _ = DestroyWindow(HWND(real_hwnd as isize as *mut std::ffi::c_void));
+        }
+
+        // (c) `onboard-start` in Play mode with a lease held and no hwnd or process_name -> HardBlock.
+        let sel = host.handle_command(r#"{"command":"adapter-select","slug":"minecraft"}"#, 201);
+        assert!(sel.contains(r#""ok":true"#), "{sel}");
+        let acq = host.handle_command(r#"{"command":"lease-acquire","owner":"p13-test"}"#, 202);
+        assert!(acq.contains(r#""ok":true"#), "{acq}");
+        let res_c: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"onboard-start","slug":"minecraft","mode":"Play","profile":"dry_run"}"#,
+            203,
+        ))
+        .expect("parse c");
+        assert_eq!(res_c["report"]["disposition"], "hard_block", "{res_c}");
+        assert!(
+            res_c["report"]["block_reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Play mode requires a resolved target HWND"),
+            "{res_c}"
+        );
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 204);
+
+        // (d) `onboard-start` Observe with `expected_image_sha256` and no window -> HardBlock.
+        let req_d = serde_json::json!({
+            "command": "onboard-start",
+            "slug": "minecraft",
+            "mode": "Observe",
+            "profile": "dry_run",
+            "expected_image_sha256": sha_a,
+        });
+        let res_d: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&req_d.to_string(), 205)).expect("parse d");
+        assert_eq!(res_d["report"]["disposition"], "hard_block", "{res_d}");
+    }
+
+    #[test]
+    fn p38_host_exact_generation_revocation_releases_before_handoff_and_rejects_stale_gen() {
+        let data = tempfile::tempdir().expect("data");
+        let mut host = RustJobDeckHost::open(data.path(), None, None, 300).expect("open host");
+
+        let acq1: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"lease-acquire","owner":"p38"}"#, 301),
+        )
+        .expect("acq1");
+        assert_eq!(acq1["ok"], true, "{acq1}");
+        assert_eq!(acq1["generation"], 1, "{acq1}");
+
+        // Revoke exact generation 1 -> releases lease and latches takeover.
+        let rev1: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"lease-revoke-generation","generation":1,"trip_takeover":true}"#,
+            302,
+        ))
+        .expect("rev1");
+        assert_eq!(rev1["ok"], true, "{rev1}");
+        assert_eq!(rev1["held"], false, "{rev1}");
+        assert_eq!(rev1["human_takeover"], true, "{rev1}");
+
+        // Clear takeover latch, acquire generation 2, and verify delayed generation 1 revoke fails
+        // closed without dropping generation 2's lease.
+        let _ = host.handle_command(r#"{"command":"ll-hook-reset"}"#, 303);
+        let acq2: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"lease-acquire","owner":"p38-next"}"#, 304),
+        )
+        .expect("acq2");
+        assert_eq!(acq2["ok"], true, "{acq2}");
+        assert_eq!(acq2["generation"], 2, "{acq2}");
+
+        let stale_rev: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"lease-revoke-generation","generation":1,"trip_takeover":true}"#,
+            305,
+        ))
+        .expect("stale rev");
+        assert_eq!(stale_rev["ok"], false, "{stale_rev}");
+        assert_eq!(stale_rev["held"], true, "{stale_rev}");
+
+        let ls: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"lease-status"}"#, 306))
+                .expect("lease-status");
+        assert_eq!(ls["held"], true, "{ls}");
     }
 }

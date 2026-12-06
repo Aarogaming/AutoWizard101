@@ -216,16 +216,9 @@ pub fn pin_manifest_from_executable(
     let full_sha = sha256_hex(&bytes);
     let mut manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(manifest_json)
         .map_err(|e| format!("invalid manifest: {e:?}"))?;
-    // Validate edition_tag, digest shape, and manifest readiness via core, then persist the full
-    // 64-hex SHA-256 digest so shared identity verification enforces full-digest matching by default.
-    let _ = manifest.pin_build_fingerprint(edition_tag, &full_sha)?;
-    let pinned = format!(
-        "{}-sha256:{}",
-        edition_tag.trim(),
-        full_sha.to_ascii_lowercase()
-    );
-    manifest.game_build_fingerprint = Some(pinned.clone());
-    manifest.validate_live_qualification_ready()?;
+    // Core `pin_build_fingerprint` validates edition_tag, 64-hex SHA-256 digest shape, and
+    // manifest readiness, storing the full 64-hex digest directly (P-13).
+    let pinned = manifest.pin_build_fingerprint(edition_tag, &full_sha)?;
     let updated_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
     Ok((pinned, full_sha, updated_json))

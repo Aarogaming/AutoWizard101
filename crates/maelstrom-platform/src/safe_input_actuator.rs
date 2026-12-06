@@ -539,6 +539,8 @@ struct InputTrackerState {
     total_dispatched: u64,
     emergency_releases_count: u64,
     last_target_hwnd: Option<u64>,
+    active_lease_generation: u64,
+    revoked_lease_generation: u64,
 }
 
 /// Fail-safe, state-tracking input actuator enforcing ownership leases and zero stuck inputs.
@@ -645,6 +647,111 @@ impl FailSafeInputActuator {
             .emergency_releases_count
     }
 
+    /// Activates a monotonically increasing lease generation (`P-38` / `P-39`) on the same
+    /// synchronization boundary used by key-down/up dispatch and exact-generation revocation.
+    pub fn activate_lease_generation(&self, generation: u64) -> Result<(), PlatformError> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if generation == 0
+            || generation <= state.active_lease_generation
+            || generation <= state.revoked_lease_generation
+        {
+            return Err(PlatformError::AccessDenied(format!(
+                "lease generation {generation} must strictly advance past active={} revoked={}",
+                state.active_lease_generation, state.revoked_lease_generation
+            )));
+        }
+        state.active_lease_generation = generation;
+        Ok(())
+    }
+
+    /// Returns the currently active lease generation (`0` when unversioned).
+    pub fn active_lease_generation(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active_lease_generation
+    }
+
+    /// Returns the highest revoked lease generation (`0` when none).
+    pub fn revoked_lease_generation(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .revoked_lease_generation
+    }
+
+    /// Atomically revokes `generation` if and only if it matches `active_lease_generation`,
+    /// releasing and acknowledging all held keys and mouse buttons under the same mutex boundary
+    /// as `KeyDown`/`MouseDown` (`P-38` / `P-39`).
+    ///
+    /// - Delayed revokes for prior/inactive generations fail closed with `AccessDenied` without
+    ///   touching a newer generation's held inputs.
+    /// - Failed OS Up deliveries remain tracked in `held_keys` / `held_mouse_buttons` and return
+    ///   `ActuationFailed` so callers never hand off an OS lease while a key stays stuck down.
+    pub fn revoke_lease_generation(
+        &self,
+        hwnd: u64,
+        generation: u64,
+    ) -> Result<usize, PlatformError> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if generation == 0 || state.active_lease_generation != generation {
+            return Err(PlatformError::AccessDenied(format!(
+                "stale or inactive lease generation {generation} (active={})",
+                state.active_lease_generation
+            )));
+        }
+        state.revoked_lease_generation = generation;
+        let target_hwnd = if hwnd != 0 {
+            hwnd
+        } else {
+            state.last_target_hwnd.unwrap_or(0)
+        };
+        self.release_held_locked(&mut state, target_hwnd)
+    }
+
+    fn release_held_locked(
+        &self,
+        state: &mut InputTrackerState,
+        hwnd: u64,
+    ) -> Result<usize, PlatformError> {
+        let mut released_count = 0;
+        let cursor = state.cursor_pos;
+
+        // 1. Release all held keyboard keys
+        let keys: Vec<u32> = state.held_keys.drain().collect();
+        for key in keys {
+            if self.backend.post_key_up(hwnd, key).is_ok() {
+                released_count += 1;
+            } else {
+                state.held_keys.insert(key);
+            }
+        }
+
+        // 2. Release all held mouse buttons
+        let buttons: Vec<u8> = state.held_mouse_buttons.drain().collect();
+        for button in buttons {
+            if self
+                .backend
+                .post_mouse_up(hwnd, button, cursor.0, cursor.1)
+                .is_ok()
+            {
+                released_count += 1;
+            } else {
+                state.held_mouse_buttons.insert(button);
+            }
+        }
+
+        state.emergency_releases_count += 1;
+        if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
+            Ok(released_count)
+        } else {
+            Err(PlatformError::ActuationFailed(format!(
+                "release failed; still held: keys {:?}, buttons {:?}",
+                state.held_keys, state.held_mouse_buttons
+            )))
+        }
+    }
+
     /// Verifies that no keys or mouse buttons remain held; returns an error if unclean.
     pub fn verify_cleanup(&self) -> Result<(), PlatformError> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -692,42 +799,7 @@ impl FailSafeInputActuator {
     /// passed. Returns the number released on success.
     pub fn release_all_held(&self, hwnd: u64) -> Result<usize, PlatformError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut released_count = 0;
-        let cursor = state.cursor_pos;
-
-        // 1. Release all held keyboard keys
-        let keys: Vec<u32> = state.held_keys.drain().collect();
-        for key in keys {
-            if self.backend.post_key_up(hwnd, key).is_ok() {
-                released_count += 1;
-            } else {
-                state.held_keys.insert(key);
-            }
-        }
-
-        // 2. Release all held mouse buttons
-        let buttons: Vec<u8> = state.held_mouse_buttons.drain().collect();
-        for button in buttons {
-            if self
-                .backend
-                .post_mouse_up(hwnd, button, cursor.0, cursor.1)
-                .is_ok()
-            {
-                released_count += 1;
-            } else {
-                state.held_mouse_buttons.insert(button);
-            }
-        }
-
-        state.emergency_releases_count += 1;
-        if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
-            Ok(released_count)
-        } else {
-            Err(PlatformError::ActuationFailed(format!(
-                "release failed; still held: keys {:?}, buttons {:?}",
-                state.held_keys, state.held_mouse_buttons
-            )))
-        }
+        self.release_held_locked(&mut state, hwnd)
     }
 
     /// Dispatches an input event guarded by an active, unexpired `InputLeaseToken`.
@@ -890,18 +962,36 @@ impl InputActuator for FailSafeInputActuator {
             )));
         }
 
-        // 2. Dispatch event with latch tracking
+        // 2. Dispatch event with latch tracking ordered on the same mutex boundary as
+        //    `revoke_lease_generation` (`P-38` / `P-39`):
+        //    - When revoke wins the lock, `KeyDown`/`MouseDown` exits with `AccessDenied` and zero
+        //      OS down events.
+        //    - When `KeyDown` wins the lock, `post_key_down` + `held_keys.insert` both finish
+        //      before `revoke_lease_generation` acquires the lock, guaranteeing one acknowledged
+        //      `KeyUp` and refusing duplicate post-revocation `KeyUp` calls.
+        let generation_revoked = |s: &InputTrackerState| {
+            s.active_lease_generation != 0
+                && s.revoked_lease_generation >= s.active_lease_generation
+        };
         let result = match event {
             InputEvent::KeyDown { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation has been revoked".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.insert(*key_code);
-                drop(state);
-
                 self.backend.post_key_down(hwnd, *key_code)
             }
             InputEvent::KeyUp { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) && !state.held_keys.contains(key_code) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation revoked; key already released".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 self.backend.post_key_up(hwnd, *key_code)?;
                 state.held_keys.remove(key_code);
@@ -909,6 +999,11 @@ impl InputActuator for FailSafeInputActuator {
             }
             InputEvent::KeyPress { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation has been revoked".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.insert(*key_code);
                 let down = self.backend.post_key_down(hwnd, *key_code);
@@ -920,15 +1015,23 @@ impl InputActuator for FailSafeInputActuator {
             }
             InputEvent::MouseDown { button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation has been revoked".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 state.held_mouse_buttons.insert(*button);
                 let (cx, cy) = state.cursor_pos;
-                drop(state);
-
                 self.backend.post_mouse_down(hwnd, *button, cx, cy)
             }
             InputEvent::MouseUp { button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) && !state.held_mouse_buttons.contains(button) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation revoked; mouse button already released".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 let (cx, cy) = state.cursor_pos;
                 let res = self.backend.post_mouse_up(hwnd, *button, cx, cy);
@@ -939,6 +1042,11 @@ impl InputActuator for FailSafeInputActuator {
             }
             InputEvent::MouseClick { x, y, button } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation has been revoked".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 state.cursor_pos = (*x, *y);
                 state.held_mouse_buttons.insert(*button);
@@ -953,10 +1061,13 @@ impl InputActuator for FailSafeInputActuator {
             }
             InputEvent::MouseMove { x, y } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if generation_revoked(&state) {
+                    return Err(PlatformError::AccessDenied(
+                        "active lease generation has been revoked".into(),
+                    ));
+                }
                 state.last_target_hwnd = Some(hwnd);
                 state.cursor_pos = (*x, *y);
-                drop(state);
-
                 self.backend.post_mouse_move(hwnd, *x, *y)
             }
             InputEvent::Sleep { duration_ms } => {
@@ -1478,5 +1589,76 @@ mod tests {
             actuator.release_all_keys().is_err(),
             "release_all_keys must propagate failed release"
         );
+    }
+
+    #[test]
+    fn exact_generation_revoke_orders_zero_down_when_revoke_wins_and_one_up_when_down_wins() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig {
+            enforce_foreground: true,
+            auto_release_on_error: true,
+            min_sleep_clamp_ms: 0,
+        });
+        let hwnd = 0x7777;
+        mock.set_foreground(Some(hwnd));
+
+        // Case 1: Revoke wins before KeyDown -> deterministic zero KeyDown and zero KeyUp.
+        actuator.activate_lease_generation(1).expect("gen 1");
+        let released = actuator
+            .revoke_lease_generation(hwnd, 1)
+            .expect("revoke gen 1");
+        assert_eq!(released, 0);
+        let denied = actuator.dispatch_event(hwnd, &InputEvent::KeyDown { key_code: 0x57 });
+        assert!(matches!(denied, Err(PlatformError::AccessDenied(_))));
+        assert!(
+            mock.recorded_events().is_empty(),
+            "zero OS events when revoke wins: {:?}",
+            mock.recorded_events()
+        );
+        assert!(actuator.is_clean());
+
+        // Case 2: KeyDown wins before revoke -> one KeyDown + one acknowledged KeyUp, and delayed
+        // timed KeyUp from the interrupted step emits zero duplicate KeyUp events.
+        actuator.activate_lease_generation(2).expect("gen 2");
+        actuator
+            .dispatch_event(hwnd, &InputEvent::KeyDown { key_code: 0x57 })
+            .expect("W down under gen 2");
+        assert_eq!(actuator.held_key_count(), 1);
+        let released_gen2 = actuator
+            .revoke_lease_generation(hwnd, 2)
+            .expect("revoke gen 2 releases W");
+        assert_eq!(released_gen2, 1);
+        assert!(actuator.is_clean());
+        let dup_up = actuator.dispatch_event(hwnd, &InputEvent::KeyUp { key_code: 0x57 });
+        assert!(matches!(dup_up, Err(PlatformError::AccessDenied(_))));
+        assert_eq!(
+            mock.recorded_events(),
+            vec![
+                MockRawEvent::KeyDown {
+                    hwnd,
+                    key_code: 0x57
+                },
+                MockRawEvent::KeyUp {
+                    hwnd,
+                    key_code: 0x57
+                },
+            ]
+        );
+
+        // Case 3: Delayed revoke for prior generation (gen 2) while gen 3 holds W is refused
+        // without releasing gen 3's held key.
+        actuator.activate_lease_generation(3).expect("gen 3");
+        actuator
+            .dispatch_event(hwnd, &InputEvent::KeyDown { key_code: 0x57 })
+            .expect("W down under gen 3");
+        let stale = actuator.revoke_lease_generation(hwnd, 2);
+        assert!(matches!(stale, Err(PlatformError::AccessDenied(_))));
+        assert_eq!(actuator.held_key_count(), 1, "gen 3 key must remain held");
+        assert_eq!(
+            actuator
+                .revoke_lease_generation(hwnd, 3)
+                .expect("revoke gen 3"),
+            1
+        );
+        assert!(actuator.is_clean());
     }
 }
