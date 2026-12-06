@@ -126,6 +126,8 @@ OPTIONS:
                                (default DIR: %LOCALAPPDATA%/Maelstrom/operations).
     --pack-authoring-flow <new|check|guide> ...
                                Offline pack authoring flow: create a draft, run G1-G3 gates, or print the flow map (counterpart to pack_authoring_flow.py).
+    --measure-reaction-latency [--pack <DIR> --session <JSON>] [--runs <N>] [--receipt <JSONL>] [--target <TITLE>]
+                               Offline reaction-latency cycle timer over evaluate_game_pack or empty smoke stages (replaces measure_reaction_latency.py).
     --macro <compile|inspect> ...
                                Pure-Rust offline macro graph compiler & inspector (counterpart to tools/macro_pipeline.py; requires w101-builtin).
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
@@ -1415,6 +1417,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
                 return Ok(());
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--measure-reaction-latency") {
+        use maelstrom_platform::offline_game_pack::{
+            measure_reaction_latency, parse_reaction_latency_args,
+        };
+        // ALLOWED_AMBIENT: monotonic stopwatch and default filename timestamp chosen at CLI bootstrap.
+        let origin = std::time::Instant::now();
+        // ALLOWED_AMBIENT: default filename timestamp chosen at CLI bootstrap.
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let mut clock_s = || origin.elapsed().as_secs_f64();
+        match parse_reaction_latency_args(&args)
+            .and_then(|cfg| measure_reaction_latency(&cfg, &stamp, &mut clock_s))
+        {
+            Ok((summary, warning)) => {
+                if let Some(w) = warning {
+                    eprintln!("{w}");
+                }
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                std::process::exit(2);
             }
         }
     }

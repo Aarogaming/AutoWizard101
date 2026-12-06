@@ -2502,6 +2502,387 @@ fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
     fs::rename(src, dst).map_err(|err| format!("Atomic report replacement failed: {err}"))
 }
 
+/// Canonical offline mode label when both `--pack` and `--session` are supplied (`tools/measure_reaction_latency.py::OFF_MODE`).
+pub const REACTION_OFFLINE_MODE: &str = "offline";
+/// Canonical smoke mode label when empty stages run (`tools/measure_reaction_latency.py::SMOKE_MODE`).
+pub const REACTION_SMOKE_MODE: &str = "offline_smoke";
+/// Maximum cycles permitted in one offline `--measure-reaction-latency` run.
+pub const MAX_REACTION_RUNS: usize = 10_000;
+
+/// Parsed CLI options for `maelstrom-runner --measure-reaction-latency ...`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionLatencyArgs {
+    /// Optional live-injection window title label (recorded as metadata only; never touched offline).
+    pub target: Option<String>,
+    /// Number of measurement cycles (`1..=10_000`, default `5`).
+    pub runs: usize,
+    /// Optional explicit output JSONL receipt path.
+    pub receipt: Option<PathBuf>,
+    /// Optional pack directory or `pack.json` (must be paired with `session` for real offline replay).
+    pub pack: Option<PathBuf>,
+    /// Optional `session.json` path (must be paired with `pack` for real offline replay).
+    pub session: Option<PathBuf>,
+}
+
+/// Strictly parses `maelstrom-runner --measure-reaction-latency ...` (`tools/measure_reaction_latency.py` parity).
+pub fn parse_reaction_latency_args(args: &[String]) -> Result<ReactionLatencyArgs, String> {
+    if args.first().map(String::as_str) != Some("--measure-reaction-latency") {
+        return Err(String::from(
+            "--measure-reaction-latency must be the first argument",
+        ));
+    }
+    let mut target: Option<String> = None;
+    let mut runs: Option<usize> = None;
+    let mut receipt: Option<PathBuf> = None;
+    let mut pack: Option<PathBuf> = None;
+    let mut session: Option<PathBuf> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => {
+                if target.is_some() {
+                    return Err(String::from("duplicate --target argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--target requires a value"))?;
+                target = Some(val.clone());
+                i += 2;
+            }
+            "--runs" => {
+                if runs.is_some() {
+                    return Err(String::from("duplicate --runs argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--runs requires an integer"))?;
+                let parsed: usize = val.parse().map_err(|_| format!("invalid --runs '{val}'"))?;
+                if parsed == 0 || parsed > MAX_REACTION_RUNS {
+                    return Err(format!("--runs must be in 1..={MAX_REACTION_RUNS}"));
+                }
+                runs = Some(parsed);
+                i += 2;
+            }
+            "--receipt" => {
+                if receipt.is_some() {
+                    return Err(String::from("duplicate --receipt argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--receipt requires a path"))?;
+                if val.trim().is_empty() {
+                    return Err(String::from("--receipt path cannot be empty"));
+                }
+                receipt = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--pack" => {
+                if pack.is_some() {
+                    return Err(String::from("duplicate --pack argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--pack requires a path"))?;
+                pack = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--session" => {
+                if session.is_some() {
+                    return Err(String::from("duplicate --session argument"));
+                }
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| String::from("--session requires a path"))?;
+                session = Some(PathBuf::from(val));
+                i += 2;
+            }
+            other => {
+                return Err(format!(
+                    "unexpected argument '{other}' for --measure-reaction-latency"
+                ));
+            }
+        }
+    }
+    Ok(ReactionLatencyArgs {
+        target,
+        runs: runs.unwrap_or(5),
+        receipt,
+        pack,
+        session,
+    })
+}
+
+fn round_3(val: f64) -> f64 {
+    (val * 1_000.0).round() / 1_000.0
+}
+
+fn round_6(val: f64) -> f64 {
+    (val * 1_000_000.0).round() / 1_000_000.0
+}
+
+/// Executes one four-stage reaction-latency cycle (`perception -> decision -> dispatch -> observe`)
+/// over an injected monotonic seconds clock (`tools/measure_reaction_latency.py::run_cycle` parity).
+pub fn run_reaction_cycle(
+    clock_s: &mut dyn FnMut() -> f64,
+    perception_fn: &mut dyn FnMut() -> Value,
+    decision_fn: &mut dyn FnMut(&Value) -> Value,
+    dispatch_fn: &mut dyn FnMut(&Value) -> Value,
+    observe_fn: &mut dyn FnMut() -> Value,
+) -> Map<String, Value> {
+    let t_capture = clock_s();
+    let frame = perception_fn();
+    let t_perception = clock_s();
+    let proposal = decision_fn(&frame);
+    let t_decision = clock_s();
+    let _ = dispatch_fn(&proposal);
+    let t_dispatch = clock_s();
+    let observed = observe_fn();
+    let t_observed = clock_s();
+
+    let mut out = Map::new();
+    out.insert(
+        String::from("t_capture_s"),
+        serde_json::json!(round_6(t_capture)),
+    );
+    out.insert(
+        String::from("perception_ms"),
+        serde_json::json!(round_3((t_perception - t_capture).max(0.0) * 1_000.0)),
+    );
+    out.insert(
+        String::from("decision_ms"),
+        serde_json::json!(round_3((t_decision - t_perception).max(0.0) * 1_000.0)),
+    );
+    out.insert(
+        String::from("dispatch_ms"),
+        serde_json::json!(round_3((t_dispatch - t_decision).max(0.0) * 1_000.0)),
+    );
+    out.insert(
+        String::from("observed_ms"),
+        serde_json::json!(round_3((t_observed - t_dispatch).max(0.0) * 1_000.0)),
+    );
+    out.insert(
+        String::from("response_gap_ms"),
+        serde_json::json!(round_3((t_observed - t_perception).max(0.0) * 1_000.0)),
+    );
+    out.insert(
+        String::from("total_ms"),
+        serde_json::json!(round_3((t_observed - t_capture).max(0.0) * 1_000.0)),
+    );
+    out.insert(String::from("observed"), observed);
+    out
+}
+
+/// Computes `n`, `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, and `worst_ms` over non-empty latencies
+/// (`tools/measure_reaction_latency.py::p_stats` parity).
+pub fn reaction_p_stats(vals: &[f64]) -> Value {
+    if vals.is_empty() {
+        return serde_json::json!({
+            "n": 0,
+            "mean_ms": 0.0,
+            "p50_ms": 0.0,
+            "p95_ms": 0.0,
+            "p99_ms": 0.0,
+            "worst_ms": 0.0,
+        });
+    }
+    let mut sorted = vals.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = sorted.len();
+    let pct = |p: f64| -> f64 {
+        let idx = (((n - 1) as f64) * p) as usize;
+        round_3(sorted[idx.min(n - 1)])
+    };
+    let sum: f64 = sorted.iter().sum();
+    serde_json::json!({
+        "n": n,
+        "mean_ms": round_3(sum / (n as f64)),
+        "p50_ms": pct(0.50),
+        "p95_ms": pct(0.95),
+        "p99_ms": pct(0.99),
+        "worst_ms": round_3(sorted[n - 1]),
+    })
+}
+
+/// Runs `cfg.runs` reaction-latency cycles (real offline pack+session replay when both `--pack` and
+/// `--session` are supplied, else honest `offline_smoke`), writes JSONL receipts, and returns
+/// `(summary_json, optional_stderr_warning)`.
+pub fn measure_reaction_latency(
+    cfg: &ReactionLatencyArgs,
+    default_stamp: &str,
+    clock_s: &mut dyn FnMut() -> f64,
+) -> Result<(Value, Option<String>), String> {
+    let out_path = cfg.receipt.clone().unwrap_or_else(|| {
+        PathBuf::from(format!("receipts/reaction-latency-{default_stamp}.jsonl"))
+    });
+    if let (Some(ref pack), Some(ref out_can)) = (
+        cfg.pack.as_ref().and_then(|p| fs::canonicalize(p).ok()),
+        fs::canonicalize(&out_path).ok(),
+    ) {
+        if pack == out_can {
+            return Err(String::from("--receipt must not overwrite --pack"));
+        }
+    }
+    if let (Some(ref sess), Some(ref out_can)) = (
+        cfg.session.as_ref().and_then(|p| fs::canonicalize(p).ok()),
+        fs::canonicalize(&out_path).ok(),
+    ) {
+        if sess == out_can {
+            return Err(String::from("--receipt must not overwrite --session"));
+        }
+    }
+
+    let mut warning = None;
+    let eval_report = match (&cfg.pack, &cfg.session) {
+        (Some(pack_dir), Some(session_path)) => {
+            Some(evaluate_game_pack(pack_dir, session_path, None)?)
+        }
+        (None, None) => None,
+        _ => {
+            warning = Some(String::from(
+                "WARN: --pack and --session must be given together; running the smoke path.",
+            ));
+            None
+        }
+    };
+
+    let target_val = match cfg.target {
+        Some(ref t) => Value::String(t.clone()),
+        None => Value::Null,
+    };
+    let mut receipts: Vec<Map<String, Value>> = Vec::with_capacity(cfg.runs);
+    let mode = if let Some(ref rep) = eval_report {
+        let obs_count = rep.get("observations").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let mode_str = rep
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("offline_replay_read_only")
+            .to_string();
+        let unmatched = rep
+            .get("unmatched_observations")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let first_example: Vec<Value> = rep
+            .get("proposal_examples")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().take(1).cloned().collect())
+            .unwrap_or_default();
+
+        for _ in 0..cfg.runs {
+            let mut perception = || {
+                let mut facts = Map::new();
+                for idx in 0..obs_count {
+                    facts.insert(format!("obs_{idx:04}"), Value::String(mode_str.clone()));
+                }
+                serde_json::json!({ "source": mode_str, "facts": facts })
+            };
+            let mut decision = |_frame: &Value| {
+                serde_json::json!({
+                    "pipeline": "offline_game_pack::evaluate_game_pack",
+                    "proposals": first_example,
+                })
+            };
+            let mut dispatch = |_proposal: &Value| {
+                serde_json::json!({
+                    "sent": false,
+                    "reason": "offline: offline tools have no dispatch surface",
+                })
+            };
+            let mut observe = || {
+                serde_json::json!({
+                    "source": mode_str,
+                    "observations": obs_count,
+                    "unmatched_observations": unmatched,
+                })
+            };
+            let mut r = run_reaction_cycle(
+                clock_s,
+                &mut perception,
+                &mut decision,
+                &mut dispatch,
+                &mut observe,
+            );
+            r.insert(
+                String::from("mode"),
+                Value::String(String::from(REACTION_OFFLINE_MODE)),
+            );
+            r.insert(
+                String::from("pipeline"),
+                Value::String(String::from("offline_replay_read_only")),
+            );
+            r.insert(String::from("target_requested"), target_val.clone());
+            receipts.push(r);
+        }
+        REACTION_OFFLINE_MODE
+    } else {
+        for _ in 0..cfg.runs {
+            let mut perception = || serde_json::json!({});
+            let mut decision = |_frame: &Value| Value::Null;
+            let mut dispatch = |_proposal: &Value| Value::Null;
+            let mut observe = || serde_json::json!({ "status": "offline-smoke" });
+            let mut r = run_reaction_cycle(
+                clock_s,
+                &mut perception,
+                &mut decision,
+                &mut dispatch,
+                &mut observe,
+            );
+            r.insert(
+                String::from("mode"),
+                Value::String(String::from(REACTION_SMOKE_MODE)),
+            );
+            r.insert(String::from("target_requested"), target_val.clone());
+            receipts.push(r);
+        }
+        REACTION_SMOKE_MODE
+    };
+
+    let parent = parent_dir(&out_path);
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("create receipt directory '{}': {e}", parent.display()))?;
+    let mut jsonl = String::new();
+    for rec in &receipts {
+        let line = serde_json::to_string(&Value::Object(rec.clone()))
+            .map_err(|e| format!("serialize receipt: {e}"))?;
+        jsonl.push_str(&line);
+        jsonl.push('\n');
+    }
+    fs::write(&out_path, jsonl.as_bytes())
+        .map_err(|e| format!("write receipts '{}': {e}", out_path.display()))?;
+
+    let metric_keys = [
+        "perception_ms",
+        "decision_ms",
+        "dispatch_ms",
+        "observed_ms",
+        "response_gap_ms",
+        "total_ms",
+    ];
+    let mut stats = Map::new();
+    for key in metric_keys {
+        let vals: Vec<f64> = receipts
+            .iter()
+            .filter_map(|r| r.get(key).and_then(Value::as_f64))
+            .collect();
+        stats.insert(String::from(key), reaction_p_stats(&vals));
+    }
+
+    let mut summary = Map::new();
+    summary.insert(String::from("runs"), Value::from(cfg.runs));
+    summary.insert(String::from("mode"), Value::String(String::from(mode)));
+    summary.insert(
+        String::from("receipt"),
+        Value::String(operator_path(&out_path)),
+    );
+    summary.insert(String::from("stats"), Value::Object(stats));
+    if eval_report.is_some() {
+        summary.insert(
+            String::from("pipeline"),
+            Value::String(String::from("offline_replay_read_only")),
+        );
+    }
+    Ok((Value::Object(summary), warning))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2928,6 +3309,121 @@ mod tests {
         let summary = format_session_replay_summary(&session, Some(&pet_dance), true).unwrap();
         assert!(summary.contains("no desktop input was sent"));
         assert!(summary.contains("SIMULATED sequence="), "got: {summary}");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reaction_latency_follows_injected_clock_smoke_and_real_offline_pipeline() {
+        // 1. Exact injected-clock deltas matching test_measure_reaction_latency.py::test_deltas_follow_the_injected_clock.
+        let mut ticks = [10.0, 10.001, 10.003, 10.006, 10.010].into_iter();
+        let mut clock = || ticks.next().unwrap_or(10.010);
+        let rec = run_reaction_cycle(
+            &mut clock,
+            &mut || serde_json::json!({"frame": 1}),
+            &mut |_| serde_json::json!("go"),
+            &mut |_| Value::Null,
+            &mut || serde_json::json!({"status": "x"}),
+        );
+        assert_eq!(rec["perception_ms"], 1.0);
+        assert_eq!(rec["decision_ms"], 2.0);
+        assert_eq!(rec["dispatch_ms"], 3.0);
+        assert_eq!(rec["observed_ms"], 4.0);
+        assert_eq!(rec["response_gap_ms"], 9.0);
+        assert_eq!(rec["total_ms"], 10.0);
+        assert_eq!(rec["observed"], serde_json::json!({"status": "x"}));
+
+        // 2. Percentiles and single-value p_stats.
+        let p5 = reaction_p_stats(&[5.0, 1.0, 3.0, 2.0, 4.0]);
+        assert_eq!(
+            (
+                p5["n"].as_u64(),
+                p5["mean_ms"].as_f64(),
+                p5["p50_ms"].as_f64(),
+                p5["worst_ms"].as_f64()
+            ),
+            (Some(5), Some(3.0), Some(3.0), Some(5.0))
+        );
+        let p1 = reaction_p_stats(&[7.5]);
+        assert_eq!(
+            (
+                p1["n"].as_u64(),
+                p1["p50_ms"].as_f64(),
+                p1["p99_ms"].as_f64(),
+                p1["worst_ms"].as_f64()
+            ),
+            (Some(1), Some(7.5), Some(7.5), Some(7.5))
+        );
+
+        // 3. Smoke mode and lone --pack warning fallback.
+        let tmp = temp_dir("reaction_lat");
+        let smoke_out = tmp.join("smoke.jsonl");
+        let mut monotonic = 0.0f64;
+        let mut step_clock = || {
+            monotonic += 0.0005;
+            monotonic
+        };
+        let smoke_cfg = parse_reaction_latency_args(&[
+            String::from("--measure-reaction-latency"),
+            String::from("--target"),
+            String::from("Some Window"),
+            String::from("--runs"),
+            String::from("3"),
+            String::from("--pack"),
+            tmp.display().to_string(),
+            String::from("--receipt"),
+            smoke_out.display().to_string(),
+        ])
+        .expect("parse smoke");
+        let (smoke_sum, warn) =
+            measure_reaction_latency(&smoke_cfg, "20261206-000000", &mut step_clock)
+                .expect("smoke run");
+        assert!(warn
+            .as_deref()
+            .unwrap_or("")
+            .contains("must be given together"));
+        assert_eq!(smoke_sum["mode"], REACTION_SMOKE_MODE);
+        let smoke_lines: Vec<Value> = fs::read_to_string(&smoke_out)
+            .expect("read smoke")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json line"))
+            .collect();
+        assert_eq!(smoke_lines.len(), 3);
+        assert!(smoke_lines
+            .iter()
+            .all(|l| l["mode"] == REACTION_SMOKE_MODE && l["target_requested"] == "Some Window"));
+
+        // 4. Real offline pipeline against potion-motion + session.json.
+        let fixtures = repo_root().join("tools/fixtures/game_packs");
+        let real_out = tmp.join("nested/real.jsonl");
+        let real_cfg = parse_reaction_latency_args(&[
+            String::from("--measure-reaction-latency"),
+            String::from("--pack"),
+            fixtures.join("potion-motion").display().to_string(),
+            String::from("--session"),
+            fixtures.join("session.json").display().to_string(),
+            String::from("--runs"),
+            String::from("2"),
+            String::from("--receipt"),
+            real_out.display().to_string(),
+        ])
+        .expect("parse real");
+        let (real_sum, real_warn) =
+            measure_reaction_latency(&real_cfg, "20261206-000000", &mut step_clock)
+                .expect("real run");
+        assert!(real_warn.is_none());
+        assert_eq!(real_sum["mode"], REACTION_OFFLINE_MODE);
+        assert_eq!(real_sum["pipeline"], "offline_replay_read_only");
+        let real_lines: Vec<Value> = fs::read_to_string(&real_out)
+            .expect("read real")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json line"))
+            .collect();
+        assert_eq!(real_lines.len(), 2);
+        assert!(real_lines.iter().all(|l| {
+            l["mode"] == REACTION_OFFLINE_MODE
+                && l["observed"]["observations"].as_u64().unwrap_or(0) > 0
+        }));
 
         let _ = fs::remove_dir_all(&tmp);
     }

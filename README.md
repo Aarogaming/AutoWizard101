@@ -35,12 +35,11 @@ Existing entry points:
 
 - **`maelstrom-runner`**: the Rust CLI and host (`cargo run -p maelstrom-platform --bin maelstrom-runner -- --help`); see [packaging](PACKAGING.md).
 - **`Launch Game Pack Workshop.cmd`**: create/edit draft rules, save/reload versions and evaluate offline sessions. [Quick guide](docs/WORKSHOP_USER_GUIDE.md).
-- `tools/replay_session.py`: validate and summarize an offline schema-v1 session.
-- `tools/create_game_pack.py`: create a data-only draft pack in `.local/game-packs/`.
-- `tools/fixtures/game_packs/`: two sample pack definitions and a synthetic session.
-- `tools/evaluate_game_pack.py`: hash-bound offline replay evidence, with no dispatch.
+- **`maelstrom-runner --game-pack <create|replay|evaluate|compare|compare-runs|check-gates>`**: create data-only draft packs in `.local/game-packs/`, validate and summarize offline schema-v1 sessions, and produce hash-bound offline replay evidence with zero dispatch.
+- **`maelstrom-runner --pack-authoring-flow <new|check|guide>`**: guided authoring CLI over draft creation and G1–G3 contract gates.
+- `tools/fixtures/game_packs/`: sample pack definitions and a synthetic session.
 - `maelstrom-replay --replay-routine` (`maelstrom-fallback`): [rehearse reusable transitions](docs/ROUTINE_GRAPHS.md) against saved session events, with zero desktop input.
-- `tools/check_project_board.py`: validate task dependencies, status and evidence links.
+- `cargo xtask verify-board`: validate task dependencies, status and evidence links.
 - `Launch Diego Observer.cmd`: offline observer; not an autonomous player.
 - [Setup and usage](docs/TOOLS_USER_GUIDE.md), [guided activities](docs/GUIDED_ACTIVITIES.md),
   [observer](docs/DIEGO_OBSERVER.md), [integration setup](docs/WIZARD101_INTEGRATION_GUIDE.md).
@@ -55,7 +54,7 @@ loop. A game pack supplies controls, detectors, skills, fixtures and outcome che
 
 - `ProjectMaelstrom/` — data assets the Rust crates still read (parity tables, goal cards, routines, icon). The C# source is gone.
 - `MaelstromNavigation/` — canonical navigation Rust crate (`src/`), pure core modules, saved-fixture tests, C ABI, and a thin Python compatibility bridge.
-- `crates/` — Rust workspace systems: core primitives, W101 domain logic, reflex/vision, platform host, fallback CLIs, IDE tooling, and the large `maelstrom-ffi` JSON ABI.
+- `crates/` — Rust workspace systems: core primitives, W101 domain logic, reflex/vision, platform host, fallback CLIs, IDE tooling, and `xtask` governance gates.
 - `tools/` — stdlib Python tools, offline replay/evaluation scripts, adapters, layout shims, and their tests.
 - `games/` and `tools/fixtures/game_packs/` — game packs, candidates, and saved evidence.
 - `docs/` — product direction, coordination records, dated evidence, and historical reports. Current navigation design lives in `MaelstromNavigation/docs/`.
@@ -64,7 +63,7 @@ Older navigation paths under `docs/` are redirects/history, not the canonical so
 
 ## Rust Native Engine & CLI (`crates/`)
 
-The native Rust workspace (`Cargo.toml`) includes `MaelstromNavigation` and the crates below. It provides perception, kinematics, safety veto, FFI (`maelstrom-ffi`), and CLI player-emulator runtime:
+The native Rust workspace (`Cargo.toml`) includes `MaelstromNavigation` and the crates below. It provides perception, kinematics, safety veto, native `rmcp` MCP host, resident pipe host, and CLI player-emulator runtime:
 
 - **Verify workspace**: `cargo check --workspace --all-targets && cargo test --workspace`
 - **Interactive CLI REPL (offline)**: `cargo run -p maelstrom-platform --bin maelstrom-runner -- --dry-run --repl`
