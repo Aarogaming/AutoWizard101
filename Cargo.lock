@@ -2561,17 +2561,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "maelstrom-ffi"
-version = "0.1.0"
-dependencies = [
- "maelstrom-core",
- "maelstrom-platform",
- "maelstrom-reflex",
- "maelstrom-w101",
- "serde_json",
-]
-
-[[package]]
 name = "maelstrom-ide"
 version = "0.1.0"
 dependencies = [
