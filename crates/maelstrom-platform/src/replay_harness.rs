@@ -1,20 +1,25 @@
 //! Offline replay harness: runs a recorded trace of sensor readings through the multi-radix
-//! shared frame and the failure diagnosis, and reports what a runtime reading that frame would
-//! have seen. It is the one place the sensor adapter, the frame's wake gate and ACH diagnosis run
-//! together over recorded data. It reads one bounded file, sends no input and opens no client.
+//! shared frame, the screen classifier, the menu-control resolver and the failure diagnosis, and
+//! reports what a runtime reading that frame would have seen. It is the one place these stages
+//! run together over recorded data. It reads one bounded file, sends no input and opens no client.
 //!
-//! The replay runs twice and the two frame fingerprints must match, so a nondeterministic stage
-//! fails the command instead of passing quietly. Stages not yet driven here (ternary screen
-//! classifier, supervisor scan, plan preview) are listed in `docs/MODULE_REGISTRY.md`.
+//! The replay runs twice and the two reports must match, so a nondeterministic stage fails the
+//! command instead of passing quietly. Stages not yet driven here (supervisor scan, plan preview)
+//! are listed in `docs/MAXIMIZE_PLAN_20261205.md`.
 
 use std::io::Read;
 
 use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence, FailureHypothesis};
 use maelstrom_core::data_service::{CallSpec, MasterRegistry, ModuleRegistry};
 use maelstrom_core::frame_sensors::{ApplySensors, FrameSensors, SensorBatch, SensorReading};
-use maelstrom_core::multi_radix_frame::{should_wake_vlm_on_canvas_delta, MultiRadixStateFrame};
+use maelstrom_core::multi_radix_frame::{
+    should_wake_vlm_on_canvas_delta, MultiRadixStateFrame, TernaryBitPlane64x64, Trit, GRID_SIDE,
+};
+use maelstrom_core::ternary_hdc::{encode_multimodal_frame, OnlineTernarySom, SomRouteVerdict};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+use crate::observed_control::{ControlQuery, ControlResolver, ResolveControl};
 
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -26,7 +31,11 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         subscribes: &[],
         publishes: &[],
     }],
-    calls: &["core.state.sensor-adapter", "core.diagnosis.competing-hypotheses"],
+    calls: &[
+        "core.state.sensor-adapter",
+        "core.diagnosis.competing-hypotheses",
+        "platform.vision.control-resolve",
+    ],
 };
 
 /// Largest trace file read; a few thousand ticks of readings, not a capture.
@@ -35,6 +44,28 @@ const MAX_TRACE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TICKS: usize = 4096;
 /// Dirty-cell count at which a vision model is worth waking (matches the pipe command default).
 const WAKE_THRESHOLD: u32 = 8;
+/// Cosine (permille) a frame must reach against a pinned screen to count as that screen. A starting
+/// value for replay, not a measured threshold: on the fixture, an identical frame scores 1000 and a
+/// paused one 644 (the bundle of four roles keeps most of the match even when one role changes), so
+/// 600 would call a paused screen the patrol screen. Needs real recorded frames to tune.
+const SCREEN_MIN_COSINE_PERMILLE: i32 = 800;
+/// Pinned screens the 4x4 classifier can hold.
+const MAX_PINNED_SCREENS: usize = 16;
+/// First costmap row (navigation band, row 16 holds scalar facts); see `frame_sensors`.
+const COSTMAP_FIRST_ROW: usize = 17;
+/// Rows the costmap region spans.
+const COSTMAP_ROWS: usize = 15;
+
+/// A recorded menu observation: what a transcription said and where the controls were.
+#[derive(Debug, Deserialize)]
+struct Menu {
+    /// Control labels with their client-pixel rectangles, as the recording saw them.
+    controls: Vec<(String, [u32; 4])>,
+    /// Client width and height.
+    size: [u32; 2],
+    /// Label the replay wants a click point for.
+    want: String,
+}
 
 /// One recorded tick.
 #[derive(Debug, Deserialize)]
@@ -47,6 +78,15 @@ struct Tick {
     /// Evidence for a failure diagnosis, present only on ticks where the recording saw a failure.
     #[serde(default)]
     evidence: Option<AchSensorEvidence>,
+    /// Name to pin the current frame under as a known screen (one-shot prototype).
+    #[serde(default)]
+    pin_screen: Option<String>,
+    /// Ask the screen classifier which known screen the current frame is.
+    #[serde(default)]
+    classify_screen: bool,
+    /// A recorded menu observation, resolved only if this tick wakes the vision model.
+    #[serde(default)]
+    menu: Option<Menu>,
 }
 
 /// A recorded trace.
@@ -77,10 +117,10 @@ fn read(path: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// FNV-1a over the frame's truth cells: a cheap, stable fingerprint for the determinism check.
-fn fingerprint(frame: &MultiRadixStateFrame) -> u64 {
+/// FNV-1a over a run of truth cells: a cheap, stable fingerprint.
+fn fingerprint(cells: &[u16]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for cell in frame.ro_cells() {
+    for cell in cells {
         for byte in cell.to_le_bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -89,11 +129,33 @@ fn fingerprint(frame: &MultiRadixStateFrame) -> u64 {
     hash
 }
 
+/// Encodes the frame as one hypervector: hypervisor rows as the window signature, the costmap
+/// region as the spatial plane, the audio cue cell as the audio role.
+fn screen_hv(frame: &MultiRadixStateFrame) -> maelstrom_core::ternary_hdc::TernaryHv10k {
+    let cells = frame.ro_cells();
+    let mut plane = TernaryBitPlane64x64::default();
+    for y in 0..COSTMAP_ROWS {
+        for x in 0..GRID_SIDE {
+            match cells[(COSTMAP_FIRST_ROW + y) * GRID_SIDE + x] {
+                1 => plane.set(x, y, Trit::Pos),
+                2 => plane.set(x, y, Trit::Neg),
+                _ => {}
+            }
+        }
+    }
+    let window = fingerprint(&cells[..16 * GRID_SIDE]);
+    let audio = u64::from(cells[32 * GRID_SIDE]);
+    encode_multimodal_frame(window, &plane, audio, 0)
+}
+
 fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
     let mut frame = MultiRadixStateFrame::new();
+    let mut som = OnlineTernarySom::default();
+    let mut pinned = 0usize;
     let (mut wakes, mut dirty_total, mut readings_total, mut clamped) = (0u32, 0u32, 0u32, 0u32);
     let mut hypotheses: Vec<(FailureHypothesis, u32)> = Vec::new();
     let mut first_wake = None;
+    let (mut screens, mut clicks) = (Vec::new(), Vec::new());
     for t in &trace.ticks {
         let r = registry
             .call::<ApplySensors, _>(
@@ -104,7 +166,8 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
         readings_total += r.written;
         clamped += r.clamped;
         dirty_total += r.dirty_cells;
-        if should_wake_vlm_on_canvas_delta(r.dirty_cells, WAKE_THRESHOLD, false) {
+        let woke = should_wake_vlm_on_canvas_delta(r.dirty_cells, WAKE_THRESHOLD, false);
+        if woke {
             wakes += 1;
             first_wake.get_or_insert(t.tick);
         }
@@ -115,6 +178,40 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
                 None => hypotheses.push((h, 1)),
             }
         }
+        if let Some(name) = &t.pin_screen {
+            if pinned >= MAX_PINNED_SCREENS {
+                return Err(format!("more than {MAX_PINNED_SCREENS} pinned screens"));
+            }
+            som.pin_one_shot_prototype(pinned, screen_hv(&frame), name.clone());
+            pinned += 1;
+        }
+        if t.classify_screen {
+            let verdict = match som.classify_screen(&screen_hv(&frame), SCREEN_MIN_COSINE_PERMILLE) {
+                SomRouteVerdict::MatchedDeck { deck_id, cosine_permille, .. } => {
+                    json!({ "tick": t.tick, "screen": deck_id, "cosine_permille": cosine_permille })
+                }
+                SomRouteVerdict::NovelScreenWakeVlm { best_cosine_permille, .. } => {
+                    json!({ "tick": t.tick, "screen": null, "novel": true, "best_cosine_permille": best_cosine_permille })
+                }
+            };
+            screens.push(verdict);
+        }
+        // A recorded menu is only resolved on a tick that woke the vision model, the same
+        // condition the live path would use to ask a model for it.
+        if let (true, Some(menu)) = (woke, &t.menu) {
+            let borrowed: Vec<(&str, [u32; 4])> =
+                menu.controls.iter().map(|(l, b)| (l.as_str(), *b)).collect();
+            let point = registry
+                .call::<ResolveControl, _>(
+                    &ControlResolver,
+                    ControlQuery { controls: &borrowed, size: menu.size, label: &menu.want },
+                )
+                .map_err(|e| format!("control resolution refused: {e:?}"))?;
+            clicks.push(match point {
+                Ok(p) => json!({ "tick": t.tick, "label": menu.want, "click_point": p }),
+                Err(why) => json!({ "tick": t.tick, "label": menu.want, "refused": why }),
+            });
+        }
     }
     Ok(json!({
         "ticks": trace.ticks.len(),
@@ -124,7 +221,9 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
         "vlm_wakes": wakes,
         "first_wake_tick": first_wake,
         "diagnoses": hypotheses.iter().map(|(h, n)| json!({ "cause": format!("{h:?}"), "count": n })).collect::<Vec<_>>(),
-        "frame_fingerprint": format!("{:016x}", fingerprint(&frame)),
+        "screens": screens,
+        "control_candidates": clicks,
+        "frame_fingerprint": format!("{:016x}", fingerprint(frame.ro_cells())),
         "proposal_slots_pending": frame.rw_dirty_mask().count_ones(),
     }))
 }
@@ -151,7 +250,12 @@ mod tests {
 
     fn registry() -> MasterRegistry {
         let mut r = MasterRegistry::default();
-        r.register(&[&REGISTRY, &maelstrom_core::frame_sensors::REGISTRY]).unwrap();
+        r.register(&[
+            &REGISTRY,
+            &maelstrom_core::frame_sensors::REGISTRY,
+            &crate::observed_control::REGISTRY,
+        ])
+        .unwrap();
         r
     }
 
@@ -164,8 +268,26 @@ mod tests {
         assert_eq!(out["diagnoses"][0]["cause"], "GeometrySnag");
         assert!(out["vlm_wakes"].as_u64().unwrap() >= 1);
         assert_eq!(out["proposal_slots_pending"], 0);
-        // Stable fingerprint: a changed cell map changes this on purpose.
-        assert_eq!(out, replay_text(&registry(), SNAG).unwrap());
+    }
+
+    #[test]
+    fn a_pinned_screen_is_recognized_again_and_a_different_one_is_novel() {
+        let out = replay_text(&registry(), SNAG).unwrap();
+        let screens = out["screens"].as_array().unwrap();
+        // Tick 2 repeats tick 1's facts except flow, so it still matches the pinned screen.
+        assert_eq!(screens[0]["screen"], "patrol");
+        // The pause tick changes the hypervisor rows: below the threshold it is a novel screen.
+        assert_eq!(screens[1]["tick"], 4);
+        assert_eq!(screens[1]["novel"], true);
+    }
+
+    #[test]
+    fn a_menu_resolves_only_on_a_tick_that_woke_the_vision_model() {
+        let out = replay_text(&registry(), SNAG).unwrap();
+        let clicks = out["control_candidates"].as_array().unwrap();
+        assert_eq!(clicks.len(), 1);
+        assert_eq!(clicks[0]["tick"], 1);
+        assert_eq!(clicks[0]["click_point"], json!([200, 220]));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "ticks": [
-    { "tick": 1, "readings": [
+    { "tick": 1, "pin_screen": "patrol", "readings": [
       { "sensor": "lease", "held": true, "paused": false, "stopped": false },
       { "sensor": "budget", "level": 12 },
       { "sensor": "heading", "degrees": 95 },
@@ -10,8 +10,11 @@
       { "sensor": "audio-cue", "level": 2 },
       { "sensor": "watchdog", "state": 0 },
       { "sensor": "costmap", "x": 2, "y": 0, "trit": 1 }
-    ] },
-    { "tick": 2, "readings": [
+    ], "menu": {
+      "controls": [["Resume Game", [100, 200, 300, 240]], ["Options", [100, 260, 300, 300]]],
+      "size": [800, 600], "want": "Resume Game"
+    } },
+    { "tick": 2, "classify_screen": true, "readings": [
       { "sensor": "heading", "degrees": 95 },
       { "sensor": "flow", "class": 0 }
     ] },
@@ -22,7 +25,7 @@
       "window_focused": true, "state_hash_surprise": false, "flow_stagnant": true,
       "audio_error_cue": false, "target_still_visible": true, "frame_latency_spike": false
     } },
-    { "tick": 4, "readings": [
+    { "tick": 4, "classify_screen": true, "readings": [
       { "sensor": "lease", "held": true, "paused": true, "stopped": false }
     ] }
   ]
