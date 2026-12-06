@@ -142,6 +142,7 @@ pub fn evaluate_attach_packet(
         candidate_bindings: 0,
         unbound_entities: Vec::new(),
         autofill_patch_set_digest: None,
+        repeated_sequences: Vec::new(),
         cleanup_verified: !lease_held,
         audit_tip_hash: None,
         block_reason: Some(reason),
@@ -280,6 +281,7 @@ pub fn evaluate_attach_packet(
     let mut candidate_bindings = 0usize;
     let mut unbound_entities = Vec::new();
     let mut autofill_patch_set_digest = None;
+    let mut repeated_sequences = Vec::new();
 
     let trace_source_owned = if demo_trace_json.is_none() {
         match packet.record_path.as_deref() {
@@ -317,6 +319,7 @@ pub fn evaluate_attach_packet(
                     .iter()
                     .map(|u| u.entity.clone())
                     .collect();
+                repeated_sequences = patch.repeated_sequences.clone();
                 if let Ok(vset) = stage_autofill_as_virtual_patch_set(&patch) {
                     autofill_patch_set_digest = Some(vset.patch_set_digest);
                 }
@@ -344,6 +347,7 @@ pub fn evaluate_attach_packet(
         candidate_bindings,
         unbound_entities,
         autofill_patch_set_digest,
+        repeated_sequences,
         cleanup_verified: !lease_held,
         audit_tip_hash: None,
         block_reason: None,
@@ -421,6 +425,30 @@ mod tests {
         assert_eq!(rep.candidate_bindings, 1);
         assert_eq!(rep.unbound_entities, vec!["Zombie"]);
         assert!(rep.autofill_patch_set_digest.is_some());
+        assert!(rep.repeated_sequences.is_empty());
+        let step = |t: u32, token: &str, intent: &str| {
+            format!(
+                r#"{{"tMs":{t},"event":{{"type":"keyDown","token":"{token}","intent":"{intent}"}},"observation":{{}}}}"#
+            )
+        };
+        let repeating = format!(
+            r#"{{"schemaVersion":1,"gameId":"minecraft","packRevision":"0.2.0","samples":[{},{},{},{}]}}"#,
+            step(1, "SPACE", "Jump"),
+            step(2, "E", "Mine"),
+            step(3, "SPACE", "Jump"),
+            step(4, "E", "Mine")
+        );
+        let mined = evaluate_attach_packet(
+            Some(&games),
+            &observe_pkt,
+            false,
+            &probe,
+            Some(&repeating),
+            None,
+            false,
+        );
+        assert_eq!(mined.repeated_sequences.len(), 1, "{mined:?}");
+        assert_eq!(mined.repeated_sequences[0].expansion, ["Jump", "Mine"]);
 
         // 2. Play mode without lease or with "auto" fingerprint fails closed into HardBlock.
         let mut play_pkt = observe_pkt.clone();

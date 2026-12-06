@@ -229,6 +229,9 @@ pub struct OnboardSessionReport {
     pub unbound_entities: Vec<String>,
     /// SHA-256 `patch_set_digest` of staged `CandidatePatchSet` if autofill ran.
     pub autofill_patch_set_digest: Option<String>,
+    /// Candidate action pairs the demonstration trace repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeated_sequences: Vec<crate::classic_ml::MinedSkillRule>,
     /// Whether `cleanup-verify` confirmed no leaked lease or recovery latch.
     pub cleanup_verified: bool,
     /// Latest hash-chained session audit tip (`<data_root>/onboard.audit.jsonl`).

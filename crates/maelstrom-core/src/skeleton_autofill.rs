@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::adapter_manifest::normalize_input_token;
+use crate::classic_ml::{mine_repeated_subdecks, MinedSkillRule};
 use crate::knowledge_index::{
     KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
 };
@@ -258,6 +259,10 @@ pub struct SkeletonAutofillPatch {
     pub candidates: AutofillCandidatesBundle,
     /// Knowledge lookup bindings and explicit `unbound` entries.
     pub knowledge: AutofillKnowledgeReport,
+    /// Candidate shared steps: action pairs repeated anywhere in the trace, across decks. Not
+    /// part of the serialized v1 patch; the onboard report carries it.
+    #[serde(skip)]
+    pub repeated_sequences: Vec<MinedSkillRule>,
     /// Immutable safety boundary reminders.
     pub limits: Vec<String>,
 }
@@ -534,6 +539,8 @@ fn build_patch_core(
 
     let sensors: Vec<AutofillSensorCandidate> = sensor_map.into_values().collect();
     let decks = discover_repeated_decks(&ordered_actions, min_occurrences);
+    let action_trace: Vec<&str> = ordered_actions.iter().map(|(a, _)| a.as_str()).collect();
+    let repeated_sequences = mine_repeated_subdecks(&action_trace, min_occurrences);
     let knowledge_report = match knowledge {
         Some(idx) => bind_entities_with_index(idx, &observed_entities),
         None => AutofillKnowledgeReport::default(),
@@ -553,6 +560,7 @@ fn build_patch_core(
             decks,
         },
         knowledge: knowledge_report,
+        repeated_sequences,
         limits: vec![
             "all entries are Candidate".to_string(),
             "source manifest and calibration files are never modified".to_string(),
@@ -1250,5 +1258,36 @@ mod tests {
         })
         .to_string();
         assert!(build_autofill_patch_from_json(&bad_trace, None, None, 2).is_err());
+    }
+
+    #[test]
+    fn trace_repeats_become_candidate_shared_steps() {
+        let step = |t: u32, key: &str, intent: &str| {
+            format!(
+                r#"{{"tMs":{t},"event":{{"type":"keyDown","token":"{key}","intent":"{intent}"}},"observation":{{}}}}"#
+            )
+        };
+        let trace = |intents: &[(&str, &str)]| {
+            let samples: Vec<String> = intents
+                .iter()
+                .enumerate()
+                .map(|(i, (k, a))| step(i as u32 + 1, k, a))
+                .collect();
+            format!(
+                r#"{{"schemaVersion":1,"gameId":"minecraft","packRevision":"0.2.0","samples":[{}]}}"#,
+                samples.join(",")
+            )
+        };
+        let (jump, mine) = (("SPACE", "Jump"), ("E", "Mine"));
+        let patch =
+            build_autofill_patch_from_json(&trace(&[jump, mine, jump, mine]), None, None, 2)
+                .expect("patch");
+        assert_eq!(patch.repeated_sequences.len(), 1);
+        assert_eq!(patch.repeated_sequences[0].expansion, ["Jump", "Mine"]);
+        assert_eq!(patch.repeated_sequences[0].frequency, 2);
+        // Three identical steps hold the pair only once.
+        let once = build_autofill_patch_from_json(&trace(&[jump, jump, jump]), None, None, 2)
+            .expect("patch");
+        assert!(once.repeated_sequences.is_empty());
     }
 }

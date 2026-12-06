@@ -107,6 +107,7 @@ impl RecoveryBandit {
     }
 }
 
+/// A repeated adjacent pair of steps, named so later rules can build on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MinedSkillRule {
     pub symbol: String,
@@ -126,10 +127,15 @@ pub fn mine_repeated_subdecks(trace: &[&str], min_frequency: usize) -> Vec<Mined
             break;
         }
         let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
-        for pair in seq.windows(2) {
-            *counts
-                .entry((pair[0].clone(), pair[1].clone()))
-                .or_insert(0) += 1;
+        // Count only occurrences that can be replaced: `a a a` holds one `(a, a)`, not two.
+        let mut free_from: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for (at, pair) in seq.windows(2).enumerate() {
+            let key = (pair[0].clone(), pair[1].clone());
+            let free = free_from.entry(key.clone()).or_insert(0);
+            if at >= *free {
+                *free = at + 2;
+                *counts.entry(key).or_insert(0) += 1;
+            }
         }
         let Some(((a, b), freq)) = counts.into_iter().max_by_key(|(_, c)| *c) else {
             break;

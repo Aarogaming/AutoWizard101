@@ -2068,6 +2068,7 @@ mod tests {
             candidate_bindings: 1,
             unbound_entities: Vec::new(),
             autofill_patch_set_digest: Some("abcd".into()),
+            repeated_sequences: Vec::new(),
             cleanup_verified: true,
             audit_tip_hash: Some("tip".into()),
             block_reason: None,

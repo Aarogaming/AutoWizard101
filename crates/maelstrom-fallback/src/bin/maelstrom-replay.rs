@@ -19,6 +19,7 @@ fn print_help() {
         r#"maelstrom-replay: Offline Autonomy Stack Session Trace Replayer
 
 USAGE:
+    maelstrom-replay --list-wad <archive.wad> [path-substring]
     maelstrom-replay <TRACE_JSON> [OPTIONS]
     maelstrom-replay --batch-dir <DIR> [OPTIONS]
     maelstrom-replay --combat-coach <TURN_JSON> [--bound-profile|--what-if-profile <PROFILE_JSON>]
@@ -83,6 +84,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if option == "--combat-coach" {
             return replay_combat_coach(Path::new(path), None);
+        }
+    }
+    if let [option, archive, filter @ ..] = args.as_slice() {
+        if option == "--list-wad" && filter.len() <= 1 {
+            let filter = filter.first().map_or("", String::as_str);
+            let listing = maelstrom_fallback::wad_reader::listing_json(archive, filter)?;
+            println!("{listing}");
+            return Ok(());
         }
     }
     if args.len() == 3 && args[0] == "--verify-routine" {

@@ -7,6 +7,8 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const KIWAD_MAGIC: &[u8; 5] = b"KIWAD";
+/// Fixed bytes of one directory entry: five `u32` fields and the compression flag.
+const ENTRY_HEADER_BYTES: u64 = 21;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WadEntryInfo {
@@ -26,6 +28,8 @@ pub enum WadError {
     InvalidMagic(Vec<u8>),
     #[error("Entry not found: {0}")]
     EntryNotFound(String),
+    #[error("declared length {0} exceeds the archive")]
+    Oversized(u64),
 }
 
 pub struct WadArchiveReader {
@@ -51,6 +55,11 @@ impl WadArchiveReader {
 
         file.read_exact(&mut buf4)?;
         let entry_count = u32::from_le_bytes(buf4);
+        // Counts and lengths come from the file, so none may promise more than it holds.
+        let archive_len = file.metadata()?.len();
+        if u64::from(entry_count) * ENTRY_HEADER_BYTES > archive_len {
+            return Err(WadError::Oversized(u64::from(entry_count)));
+        }
 
         if version >= 2 {
             let mut buf1 = [0u8; 1];
@@ -79,6 +88,9 @@ impl WadArchiveReader {
             file.read_exact(&mut buf4)?;
             let path_len = u32::from_le_bytes(buf4) as usize;
 
+            if path_len as u64 > archive_len {
+                return Err(WadError::Oversized(path_len as u64));
+            }
             let mut path_bytes = vec![0u8; path_len];
             file.read_exact(&mut path_bytes)?;
 
@@ -127,6 +139,10 @@ impl WadArchiveReader {
             entry.size as usize
         };
 
+        let archive_len = self.file.metadata()?.len();
+        if read_size as u64 > archive_len {
+            return Err(WadError::Oversized(read_size as u64));
+        }
         let mut data = vec![0u8; read_size];
         self.file.read_exact(&mut data)?;
 
@@ -139,5 +155,99 @@ impl WadArchiveReader {
         decoder.read_to_end(&mut decompressed)?;
 
         Ok(decompressed)
+    }
+}
+
+/// Lists an archive's entries whose path contains `filter`, as one JSON document. Opens the
+/// archive read-only and extracts nothing.
+pub fn listing_json<P: AsRef<Path>>(path: P, filter: &str) -> Result<String, WadError> {
+    let reader = WadArchiveReader::open(path)?;
+    let filter = filter.to_ascii_lowercase();
+    let mut entries: Vec<&WadEntryInfo> = reader
+        .entries
+        .iter()
+        .filter(|(key, _)| key.contains(&filter))
+        .map(|(_, entry)| entry)
+        .collect();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let listed: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| serde_json::json!({ "path": e.path, "size": e.size, "compressed": e.is_compressed }))
+        .collect();
+    Ok(serde_json::json!({
+        "version": reader.version,
+        "declared": reader.entry_count,
+        "entries": listed,
+    })
+    .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn archive(entry_count: u32, path_len: u32) -> tempfile_path::Scratch {
+        let mut bytes = b"KIWAD".to_vec();
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(entry_count.to_le_bytes());
+        // One stored entry "a" holding "hi" right after its directory record.
+        let data_at = 13 + 21 + 1;
+        for field in [data_at, 2, 0] {
+            bytes.extend(u32::to_le_bytes(field));
+        }
+        bytes.push(0);
+        bytes.extend(0u32.to_le_bytes());
+        bytes.extend(path_len.to_le_bytes());
+        bytes.extend(b"ahi");
+        tempfile_path::Scratch::with(&bytes)
+    }
+
+    mod tempfile_path {
+        use super::Write;
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        pub struct Scratch(pub PathBuf);
+
+        impl Scratch {
+            pub fn with(bytes: &[u8]) -> Self {
+                static NEXT: AtomicU32 = AtomicU32::new(0);
+                let name = format!(
+                    "maelstrom-wad-{}-{}.wad",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                );
+                let path = std::env::temp_dir().join(name);
+                let mut file = std::fs::File::create(&path).expect("create");
+                file.write_all(bytes).expect("write");
+                Self(path)
+            }
+        }
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn reads_a_stored_entry_and_refuses_lengths_beyond_the_file() {
+        let good = archive(1, 1);
+        let mut reader = WadArchiveReader::open(&good.0).expect("open");
+        assert_eq!(reader.extract("A").expect("extract"), b"hi");
+        assert!(listing_json(&good.0, "A")
+            .expect("list")
+            .contains(r#""path":"a""#));
+        assert!(listing_json(&good.0, "zz")
+            .expect("list")
+            .contains(r#""entries":[]"#));
+        for bad in [archive(u32::MAX, 1), archive(1, u32::MAX)] {
+            assert!(matches!(
+                WadArchiveReader::open(&bad.0),
+                Err(WadError::Oversized(_))
+            ));
+        }
     }
 }
