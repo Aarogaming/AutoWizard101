@@ -1054,3 +1054,30 @@ Snapshot append at HEAD `8774c959` (2026-12-06). Summarizes the pure-Rust capabi
 - **RGB image / visual atlas as canonical state source of truth:** **Rejected.** `ShadowEcsWorld` + `MultiRadixStateFrame` remain canonical; visual atlases and VLM Set-of-Mark overlays are strictly cold-path / optional subscribers.
 - **Windows Task Scheduler / cross-desktop automation sessions:** **Rejected.** `AGENTS.md` prohibits Task Scheduler desktop-boundary launches; all runs remain in `WinSta0\Default` under one `GameInputLease`.
 
+### 3-Way Reality Audit Matrix (Earlier `PROP-*` vs. Already Real in Rust vs. Missing Delta)
+
+Approximately ~70% of the underlying primitives from earlier proposals are already built and offline-gated in Rust. The table below isolates the exact remaining delta so implementation avoids duplicating existing crates or modules:
+
+| 2026-12-06 Proposal | Earlier `PROP-*` Overlap | Already Real in Rust *(Offline-Verified)* | Exact Missing Delta to Build |
+| --- | --- | --- | --- |
+| `PROP-NATIVE-LEXICON-01` | `PROP-ADAPTER-01`, `PROP-UI-STATE-01`, `PROP-M2M-BUS-01` | `native_lexicon.rs`, `games/{w101,minecraft,dodge}/lexicon.json`, `xtask` (`131` refs), MCP `inspect_shadow_ecs_skeleton` (`8774c959`) | None offline (live qualification remains separate). |
+| `PROP-WORLD-AFFORDANCE-BRAIN-01` | `PROP-UNIVERSAL-GOAL-01`, `PROP-AFFORDANCE-01`, `PROP-FNREQ-01` | 12 `CapabilityVerb`s, `UniversalGoal`, `BuildSpec`, `WorkspacePortfolioScheduler`, `OperationEnvelopeV1`, `ontology.rs::AffordanceKind` | Dynamic `MacroPhase` + `SpaceTimeTopology` ECS singletons, `ObjectiveEconomyResource`, per-tick `Vec<LegalAffordance>` synthesis, game-agnostic `EmulatorBrain`, and `SurfaceAdapter` lowering to `Command`. |
+| `PROP-ECS-MULTIRADIX-BRIDGE-01` | `PROP-UI-STATE-01`, `PROP-CLASSIC-ML-01` | `MultiRadixStateFrame`, `TernaryBitPlane64x64`, `rw_proposals[0..64]`, `16×16` ViT canvas (`multi_radix_frame.rs`), `TernaryHv10k`/`OnlineTernarySom` (`ternary_hdc.rs`) | Zero-pixel `ShadowEcsWorld -> MultiRadixStateFrame` projector mapping Domains 1–5 into the 4 `SpatialCanvasZone` bands & `rw_proposals[0..64]`. |
+| `PROP-VLM-SOM-COMPOSITOR-01` | `PROP-ORGANELLE-01`, `PROP-DISTILL-01` | 5-tier `intelligence_ladder.rs`, `HardFlow` (`multiview_agreement.rs`), `CandidatePatchSet` (`virtual_patch.rs`), `DiagnosticCycleBreaker` | `OverlayAnchor` on `ShadowEntityNode`, cold-path pure-Rust 3-layer BGRA SoM compositor (`5×7` embedded font), and structured `rule_candidate` compiler into `CandidatePatchSet`. |
+| `PROP-EXTERNAL-PRIOR-TRUST-01` | `PROP-KNOWLEDGE-INGEST-01`, `PROP-W101-BUILD-REALIGN-01` | W101 `catalog_provenance.rs`, `hypothesis_ledger.rs`, `knowledge_index.rs` | Game-neutral `ExternalPrior` store (`StaticFact` + `ProceduralStrategy`), 6-rung `TrustLevel`, SHA-256 `StaleVerified` demotion, and `source_id` cascade quarantine (`>= 3` contradictions). |
+| `PROP-AOB-SIGNATURE-SCAN-01` | `PROP-MEM-AUTO-01`, `PROP-ATTACH-01` | `Win32ReadOnlyMemoryReader`, static-RVA `memory_plane.rs`, PE64/Appx SHA-256 drift (`bedrock_build.rs`) | Read-only wildcard AOB (`"48 8B 05 ?? ?? ?? ??"`) + RIP-relative RVA pattern resolver in `memory_plane.rs` staging recovered offsets as `Candidate`. |
+| `PROP-ENGINE-AUTOPROFILER-01` | `PROP-ONBOARD-ATTACH-01`, `PROP-AUTOFILL-RUST-01`, `PROP-UI-TX-01` | `AttachPacket`, `BindingDiscoveryEngine` (`mimicry.rs`), `skeleton_autofill.rs`, `MenuGraphSpec`, `minecraft_save.rs` (`options.txt`) | 7-family `EngineFamilyProfiler` (folder/config -> starter `GameLexiconPack`), `PrimingTier` (`Tier1/2/3`) degradation ladder, and passive-first `MenuGraphSpec` transition plotter staging `CandidatePatchSet`. |
+| `PROP-STUDIO-ECS-INSPECTOR-01` | `PROP-RUST-UI-01`, `PROP-REPLAY-IDX-01` | Rust Studio (`studio_shell.rs` with Diego Observer, Draft Pack Workshop, `OnboardingWizardState`, `mpck.verify`), `repro_bundle.rs` | Read-only Studio tab for 5-Domain `ShadowEcsWorld`, `[A#]` affordances, `TrustLevel` priors, `PrimingTier`, optional `16×16` atlas, and `Frame_Before -> Affordance -> Causal Delta` span scrubber. |
+
+### Maximum-Efficiency 3-Wave Execution Plan (Zero New External Crates)
+
+To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass bounded and disjoint:
+
+1. **Wave E1 — Core 5-Domain Spine (`maelstrom-core` + `games/*/lexicon.json`):**
+   Build `PROP-WORLD-AFFORDANCE-BRAIN-01` + `PROP-ECS-MULTIRADIX-BRIDGE-01` + `PROP-EXTERNAL-PRIOR-TRUST-01` together in one coherent `kernel` pass (`native_lexicon.rs`, `external_prior.rs`, `multi_radix_frame.rs` bridge), proving cross-game `EmulatorBrain` parity across W101 (exploration + turn-based combat), Minecraft, and Dodge.
+2. **Wave E2 — Cold-Path VLM SoM, AOB Recovery, & Auto-Profiler (`maelstrom-core` + `maelstrom-platform`):**
+   Build `PROP-VLM-SOM-COMPOSITOR-01` + `PROP-AOB-SIGNATURE-SCAN-01` + `PROP-ENGINE-AUTOPROFILER-01` on top of Wave E1's `WorldFrame`/`LegalAffordance`/`ExternalPrior` types (`vlm_som_compositor.rs`, `memory_plane.rs`, `engine_profiler.rs`, wired into `mcp_host.rs` `Observe` tools so `unused_modules.txt` stays at `1`).
+3. **Wave E3 — Control Plane Observability (`maelstrom-ide`):**
+   Build `PROP-STUDIO-ECS-INSPECTOR-01` in `crates/maelstrom-ide/src/studio_shell.rs` (disjoint `presentation` ring) with headless `egui` unit tests covering `Confirmed`, `NeedsRecheck`, `ExternalPrior` quarantine, and multi-span scrubbing.
+
+
