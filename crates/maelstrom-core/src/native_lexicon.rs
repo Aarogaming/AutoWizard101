@@ -30,8 +30,14 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::adapter_manifest::{AdapterManifest, ReversibilityTier};
 use crate::data_service::{CallSpec, Capability, CapabilityProvider, DataTopic, ModuleRegistry};
-use crate::logical_contract::{AttachmentPlane, LogicalKey, LogicalValue, Observation};
+use crate::external_prior::{ExternalPriorStore, PriorKind, TrustLevel};
+use crate::logical_contract::{
+    AttachmentPlane, Command, CommandAction, LogicalKey, LogicalValue, Observation,
+};
 use crate::mimicry::BindingStatus;
+use crate::multi_radix_frame::{
+    MultiRadixStateFrame, TernaryBitPlane64x64, Trit, GRID_SIDE, RW_PROPOSAL_SLOTS,
+};
 use crate::ontology::ProvenanceOrigin;
 use crate::tag_db::CoreTelemetrySnapshot;
 use crate::ui_transaction::{NormalizedScreenState, UiWidgetDescriptor, UiWidgetKind};
@@ -922,6 +928,456 @@ pub enum NodeEpistemicState {
     },
 }
 
+/// Domain 1 singleton resource: where the target application is in its macro lifecycle.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum MacroPhase {
+    /// Title or login screen.
+    TitleMenu,
+    /// Character or world selection screen.
+    CharacterOrWorldSelect,
+    /// Loading transition; mutating affordances collapse to `HoldSafe`.
+    Loading,
+    /// Free-roam / hub / sandbox exploration.
+    ActiveExploration,
+    /// Blocking modal window (`modal_id`).
+    ActiveModal {
+        /// Identifier of the open modal (`"spellbook"`, `"inventory"`).
+        modal_id: String,
+    },
+    /// Active NPC dialogue or quest-offer prompt.
+    ActiveDialogue,
+    /// Turn-based tactical encounter (e.g. Wizard101 duel circle).
+    ActiveCombatTurnBased,
+    /// Real-time combat / hazard evasion.
+    ActiveCombatRealTime,
+    /// Discrete minigame (e.g. fishing, pet dance, 2D dodge arena).
+    ActiveMinigame,
+    /// Unrecognized or stale macro state; fails closed to `HoldSafe`.
+    #[default]
+    Unknown,
+}
+
+impl MacroPhase {
+    /// Stable integer code for zero-copy [`MultiRadixStateFrame`] projection.
+    #[must_use]
+    pub const fn to_code(&self) -> u16 {
+        match self {
+            Self::Unknown => 0,
+            Self::TitleMenu => 1,
+            Self::CharacterOrWorldSelect => 2,
+            Self::Loading => 3,
+            Self::ActiveExploration => 4,
+            Self::ActiveModal { .. } => 5,
+            Self::ActiveDialogue => 6,
+            Self::ActiveCombatTurnBased => 7,
+            Self::ActiveCombatRealTime => 8,
+            Self::ActiveMinigame => 9,
+        }
+    }
+
+    /// Short uppercase ribbon label for VLM / Studio headers.
+    #[must_use]
+    pub const fn ribbon_name(&self) -> &'static str {
+        match self {
+            Self::TitleMenu => "Menu.Title",
+            Self::CharacterOrWorldSelect => "Menu.Select",
+            Self::Loading => "Loading",
+            Self::ActiveExploration => "Active.Exploration",
+            Self::ActiveModal { .. } => "Active.Modal",
+            Self::ActiveDialogue => "Active.Dialogue",
+            Self::ActiveCombatTurnBased => "Active.Combat.TurnBased",
+            Self::ActiveCombatRealTime => "Active.Combat.RealTime",
+            Self::ActiveMinigame => "Active.Minigame",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+/// Domain 2 spatial model component of [`SpaceTimeTopology`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceModel {
+    /// Continuous 3D world traversal.
+    FreeRoam3D,
+    /// Discrete tactical slots/circles (e.g. W101 duel ring).
+    TacticalRing,
+    /// Discrete 2D grid (e.g. Potion Motion / crafting).
+    Grid2D,
+    /// Continuous 2D arena (e.g. Dodge).
+    Arena2D,
+    /// 2D UI menu/modal graph.
+    Menu2D,
+    /// Unknown spatial topology.
+    #[default]
+    Unknown,
+}
+
+/// Domain 2 time model component of [`SpaceTimeTopology`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeModel {
+    /// Continuous real-time ticks.
+    RealTime,
+    /// Turn-based planning window owned by the player.
+    TurnBasedPlayerWindow,
+    /// Turn-based animation / opponent resolution window; collapses to `HoldSafe`.
+    TurnBasedWaiting,
+    /// Paused state; collapses to `HoldSafe`.
+    Paused,
+    /// Unknown time regime; collapses to `HoldSafe`.
+    #[default]
+    Unknown,
+}
+
+/// Domain 2 singleton resource: current spatial and temporal regime (supports intra-game shifts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SpaceTimeTopology {
+    /// Current spatial representation.
+    pub space: SpaceModel,
+    /// Current temporal execution model.
+    pub time: TimeModel,
+}
+
+/// Domain 4 reservoir category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolKind {
+    /// Primary survival/vitality pool (HP / Hearts).
+    Health,
+    /// Secondary casting/power pool (Mana / Pips).
+    Secondary,
+    /// Energy / Hunger / Stamina pool.
+    Stamina,
+    /// In-game currency / gold / crowns (subject to `reserved_floor` keep-out).
+    Currency,
+}
+
+/// Normalized resource reservoir tracked in [`ObjectiveEconomyResource`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResourcePool {
+    /// Pool category.
+    pub kind: PoolKind,
+    /// Current measured amount.
+    pub current: f64,
+    /// Maximum pool capacity.
+    pub max: f64,
+    /// Normalized `0.0..=1.0` ratio.
+    pub ratio: f64,
+    /// Hard floor below which spending affordances are suppressed (`>= 0.0`).
+    pub reserved_floor: f64,
+}
+
+/// Domain 4 normalized goal category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NormalizedObjectiveKind {
+    /// Defeat or neutralize a hostile entity.
+    DefeatTarget,
+    /// Traverse to a target point or zone.
+    ReachPoint,
+    /// Acquire or harvest an item/resource.
+    AcquireItem,
+    /// Restore or protect survival vitals (`Health` / `Stamina`).
+    MaintainVitals,
+    /// Clear a blocking modal or dialogue.
+    ClearModal,
+    /// Complete a discrete minigame round.
+    CompleteMinigame,
+}
+
+/// Active goal tracked in [`ObjectiveEconomyResource`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedObjective {
+    /// Stable objective identifier.
+    pub objective_id: String,
+    /// Game-neutral goal kind.
+    pub kind: NormalizedObjectiveKind,
+    /// Optional target archetype or skeleton path hint.
+    pub target_label: Option<String>,
+    /// Priority weight (`0..=255`, higher is more urgent).
+    pub priority: u8,
+    /// Completion flag.
+    pub completed: bool,
+}
+
+/// Domain 4 singleton resource: normalized economy pools and active objectives.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ObjectiveEconomyResource {
+    /// Tracked normalized resource reservoirs.
+    pub pools: BTreeMap<PoolKind, ResourcePool>,
+    /// Ordered active objectives.
+    pub objectives: Vec<NormalizedObjective>,
+}
+
+/// Spatial overlay anchor binding Marionette truth & `[A#]` tags onto Maelstrom frame space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "anchor", rename_all = "snake_case")]
+pub enum OverlayAnchor {
+    /// Bound directly to a Maelstrom UI element or vision bounding box.
+    ScreenRect {
+        /// Left X pixel coordinate.
+        x: i32,
+        /// Top Y pixel coordinate.
+        y: i32,
+        /// Width in pixels.
+        w: i32,
+        /// Height in pixels.
+        h: i32,
+    },
+    /// Projected from Marionette's 3D world coords onto client 2D screen coordinates.
+    WorldProjected {
+        /// Projected X pixel coordinate.
+        screen_x: i32,
+        /// Projected Y pixel coordinate.
+        screen_y: i32,
+    },
+    /// No spatial location -> rendered in the 24px Top Header Ribbon.
+    #[default]
+    HeaderRibbon,
+}
+
+/// Domain 5 abstract legal action variant synthesized from current Phase + Entities + Economy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AffordanceAction {
+    /// Normalized 2D movement direction (`dx, dy` in `-1.0..=1.0`).
+    MoveVector {
+        /// Right/Left component.
+        dx: f32,
+        /// Forward/Backward component.
+        dy: f32,
+    },
+    /// Interact with an adjacent prompt, NPC, lever, or harvestable affordance.
+    InteractTarget,
+    /// Select a target entity (e.g. enemy or inventory slot).
+    SelectTarget,
+    /// Execute a named card, spell, or ability.
+    ExecuteAbility {
+        /// Ability or card identifier.
+        ability_id: String,
+    },
+    /// Advance an open dialogue prompt.
+    AdvanceDialogue,
+    /// Dismiss a blocking modal window.
+    DismissModal,
+    /// Open inventory / spellbook modal.
+    OpenInventory,
+    /// Pass the current turn cleanly.
+    PassTurn,
+    /// Zero-input safe hold (mandatory when `Loading`, `Unknown`, `TurnBasedWaiting`, or conflicted).
+    HoldSafe,
+}
+
+impl AffordanceAction {
+    /// Stable compact numeric tag (`0..=9`) for `MultiRadixStateFrame` encoding.
+    #[must_use]
+    pub const fn code(&self) -> u16 {
+        match self {
+            Self::HoldSafe => 0,
+            Self::MoveVector { .. } => 1,
+            Self::InteractTarget => 2,
+            Self::SelectTarget => 3,
+            Self::ExecuteAbility { .. } => 4,
+            Self::AdvanceDialogue => 5,
+            Self::DismissModal => 6,
+            Self::OpenInventory => 7,
+            Self::PassTurn => 8,
+        }
+    }
+}
+
+/// Domain 5 vetted legal move synthesized by the adapter and consumed by [`EmulatorBrain`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LegalAffordance {
+    /// Unique Set-of-Mark ID (`1..=64`) rendered as `[A<mark_id>]` on VLM overlays.
+    pub mark_id: u16,
+    /// Abstract game-neutral action.
+    pub action: AffordanceAction,
+    /// Target ECS entity handle, if any.
+    pub target_entity: Option<EntityId>,
+    /// Target ECS tree path.
+    pub target_path: String,
+    /// Optional pool debited by this action.
+    pub cost_pool: Option<PoolKind>,
+    /// Cost magnitude against `cost_pool`.
+    pub cost_amount: f64,
+    /// Concrete `manifest.json` / `action_mounts` binding ref used during Maelstrom lowering.
+    pub binding_ref: Option<String>,
+    /// Spatial anchor for VLM Set-of-Mark rendering.
+    pub overlay_anchor: OverlayAnchor,
+    /// Short semantic category tag (`"Ability.Offensive"`, `"Interact"`, `"Move"`, `"HoldSafe"`).
+    pub category_tag: String,
+}
+
+/// Abstract decision emitted by [`EmulatorBrain`] referencing a vetted [`LegalAffordance`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AbstractIntent {
+    /// Selected Set-of-Mark ID (`mark_id` inside the active `&[LegalAffordance]`).
+    pub mark_id: u16,
+    /// Chosen abstract action.
+    pub action: AffordanceAction,
+    /// Human-readable audit rationale explaining why the brain chose this affordance.
+    pub rationale: String,
+}
+
+/// Game-agnostic player emulator brain reading solely Domains 1–5 (`WorldFrame`).
+pub struct EmulatorBrain;
+
+impl EmulatorBrain {
+    /// Selects one [`AbstractIntent`] from vetted `affordances` using only normalized ECS domains.
+    #[must_use]
+    pub fn select_intent(
+        world: &ShadowEcsWorld,
+        affordances: &[LegalAffordance],
+    ) -> AbstractIntent {
+        let Some(hold) = affordances
+            .iter()
+            .find(|a| matches!(a.action, AffordanceAction::HoldSafe))
+            .or_else(|| affordances.first())
+        else {
+            return AbstractIntent {
+                mark_id: 0,
+                action: AffordanceAction::HoldSafe,
+                rationale: "empty-affordance-set-fail-closed".into(),
+            };
+        };
+
+        // Loading / Unknown / TurnBasedWaiting collapse strictly to HoldSafe.
+        if matches!(world.macro_phase, MacroPhase::Loading | MacroPhase::Unknown)
+            || matches!(
+                world.topology.time,
+                TimeModel::TurnBasedWaiting | TimeModel::Paused | TimeModel::Unknown
+            )
+        {
+            return AbstractIntent {
+                mark_id: hold.mark_id,
+                action: AffordanceAction::HoldSafe,
+                rationale: "phase-or-time-collapsed-to-hold-safe".into(),
+            };
+        }
+
+        // Low-health reflex: prioritize recovery ability if health < 0.30.
+        let low_hp = world
+            .economy
+            .pools
+            .get(&PoolKind::Health)
+            .is_some_and(|p| p.ratio < 0.30);
+        if low_hp {
+            if let Some(heal) = affordances
+                .iter()
+                .find(|a| a.category_tag.eq_ignore_ascii_case("Ability.Heal"))
+            {
+                return AbstractIntent {
+                    mark_id: heal.mark_id,
+                    action: heal.action.clone(),
+                    rationale: "vital-health-low-prioritize-heal".into(),
+                };
+            }
+        }
+
+        match &world.macro_phase {
+            MacroPhase::ActiveDialogue => {
+                if let Some(adv) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::AdvanceDialogue))
+                {
+                    return AbstractIntent {
+                        mark_id: adv.mark_id,
+                        action: adv.action.clone(),
+                        rationale: "advance-active-dialogue".into(),
+                    };
+                }
+            }
+            MacroPhase::ActiveModal { .. } => {
+                let want_clear = world
+                    .economy
+                    .objectives
+                    .iter()
+                    .any(|o| !o.completed && o.kind == NormalizedObjectiveKind::ClearModal);
+                if want_clear {
+                    if let Some(d) = affordances
+                        .iter()
+                        .find(|a| matches!(a.action, AffordanceAction::DismissModal))
+                    {
+                        return AbstractIntent {
+                            mark_id: d.mark_id,
+                            action: d.action.clone(),
+                            rationale: "dismiss-blocking-modal".into(),
+                        };
+                    }
+                }
+            }
+            MacroPhase::ActiveCombatTurnBased => {
+                if let Some(ab) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::ExecuteAbility { .. }))
+                {
+                    return AbstractIntent {
+                        mark_id: ab.mark_id,
+                        action: ab.action.clone(),
+                        rationale: "turn-based-execute-affordable-ability".into(),
+                    };
+                }
+                if let Some(sel) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::SelectTarget))
+                {
+                    return AbstractIntent {
+                        mark_id: sel.mark_id,
+                        action: sel.action.clone(),
+                        rationale: "turn-based-select-hostile-target".into(),
+                    };
+                }
+                if let Some(pass) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::PassTurn))
+                {
+                    return AbstractIntent {
+                        mark_id: pass.mark_id,
+                        action: pass.action.clone(),
+                        rationale: "turn-based-pass-turn".into(),
+                    };
+                }
+            }
+            MacroPhase::ActiveExploration
+            | MacroPhase::ActiveCombatRealTime
+            | MacroPhase::ActiveMinigame => {
+                if let Some(interact) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::InteractTarget))
+                {
+                    return AbstractIntent {
+                        mark_id: interact.mark_id,
+                        action: interact.action.clone(),
+                        rationale: "interact-with-ready-affordance".into(),
+                    };
+                }
+                if let Some(mv) = affordances
+                    .iter()
+                    .find(|a| matches!(a.action, AffordanceAction::MoveVector { .. }))
+                {
+                    return AbstractIntent {
+                        mark_id: mv.mark_id,
+                        action: mv.action.clone(),
+                        rationale: "advance-along-movement-affordance".into(),
+                    };
+                }
+            }
+            MacroPhase::TitleMenu
+            | MacroPhase::CharacterOrWorldSelect
+            | MacroPhase::Loading
+            | MacroPhase::Unknown => {}
+        }
+
+        AbstractIntent {
+            mark_id: hold.mark_id,
+            action: hold.action.clone(),
+            rationale: "default-safe-fallback".into(),
+        }
+    }
+}
+
 /// Single branching node inside [`ShadowEcsWorld`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShadowEntityNode {
@@ -943,6 +1399,9 @@ pub struct ShadowEntityNode {
     pub properties: BTreeMap<NativeLabel, LogicalValue>,
     /// Optional normalized UI widget taxonomy.
     pub widget_kind: Option<UiWidgetKind>,
+    /// Spatial overlay anchor binding Marionette / SoM labels onto Maelstrom frame space.
+    #[serde(default)]
+    pub overlay_anchor: OverlayAnchor,
     /// Hard actuation keep-out latch (`true` blocks mutating commands on this node and descendants).
     pub keep_out: bool,
     /// Mounted Maelstrom `Surface` UI binding, if any.
@@ -1020,6 +1479,12 @@ pub struct ShadowEcsWorld {
     pub pack_revision: String,
     /// Marionette backend operating mode.
     pub process_mode: ProcessAdapterMode,
+    /// Domain 1 macro lifecycle phase singleton resource.
+    pub macro_phase: MacroPhase,
+    /// Domain 2 spatial and temporal topology singleton resource.
+    pub topology: SpaceTimeTopology,
+    /// Domain 4 normalized resource pools and active objectives.
+    pub economy: ObjectiveEconomyResource,
     next_id: u32,
     entities: BTreeMap<EntityId, ShadowEntityNode>,
     path_index: BTreeMap<String, EntityId>,
@@ -1080,6 +1545,9 @@ impl ShadowEcsWorld {
             workspace_id: pack.workspace_id.clone(),
             pack_revision: pack.pack_revision.clone(),
             process_mode: pack.marionette_process.mode,
+            macro_phase: MacroPhase::Unknown,
+            topology: SpaceTimeTopology::default(),
+            economy: ObjectiveEconomyResource::default(),
             next_id: 1,
             entities: BTreeMap::new(),
             path_index: BTreeMap::new(),
@@ -1211,6 +1679,7 @@ impl ShadowEcsWorld {
             components,
             properties: BTreeMap::new(),
             widget_kind,
+            overlay_anchor: OverlayAnchor::HeaderRibbon,
             keep_out: false,
             surface_mount: None,
             surface_reading: None,
@@ -1828,6 +2297,528 @@ impl ShadowEcsWorld {
             widgets,
         }
     }
+
+    /// Sets an [`OverlayAnchor`] on an entity by path (used by Maelstrom ROI/UIA alignment or 3D projection).
+    pub fn set_overlay_anchor(&mut self, path: &str, anchor: OverlayAnchor) -> Result<(), String> {
+        let Some(&id) = self.path_index.get(path) else {
+            return Err(format!("unknown skeleton path '{path}'"));
+        };
+        if let Some(node) = self.entities.get_mut(&id) {
+            node.overlay_anchor = anchor;
+        }
+        Ok(())
+    }
+
+    /// Refreshes Domain 4 [`PoolKind::Health`], [`PoolKind::Secondary`], and [`PoolKind::Stamina`]
+    /// ratios from reconciled `/ui/hud/*` nodes without clobbering existing `reserved_floor`s.
+    pub fn sync_economy_from_hud(&mut self) {
+        let mappings = [
+            ("/ui/hud/health", PoolKind::Health),
+            ("/ui/hud/secondary", PoolKind::Secondary),
+            ("/ui/hud/stamina", PoolKind::Stamina),
+        ];
+        for (path, kind) in mappings {
+            if let Some(ratio) = self.authoritative_float(path) {
+                let clamped = ratio.clamp(0.0, 1.0);
+                let entry = self.economy.pools.entry(kind).or_insert(ResourcePool {
+                    kind,
+                    current: clamped * 100.0,
+                    max: 100.0,
+                    ratio: clamped,
+                    reserved_floor: 0.0,
+                });
+                entry.ratio = clamped;
+                entry.current = entry.max * clamped;
+            }
+        }
+    }
+
+    fn pool_can_afford(&self, pool: Option<PoolKind>, cost: f64) -> bool {
+        let Some(kind) = pool else {
+            return true;
+        };
+        let Some(entry) = self.economy.pools.get(&kind) else {
+            return false;
+        };
+        entry.current - cost >= entry.reserved_floor
+    }
+
+    /// Domain 5 adapter synthesis: evaluates Domains 1–4 + `Entities/UI` and emits only currently
+    /// legal, affordable, non-`keep_out`, epistemically healthy [`LegalAffordance`]s.
+    #[must_use]
+    pub fn synthesize_affordances(&self) -> Vec<LegalAffordance> {
+        let mut out = Vec::new();
+        let mut next_mark: u16 = 1;
+        let mut push_affordance = |mut aff: LegalAffordance| {
+            if out.len() < RW_PROPOSAL_SLOTS {
+                aff.mark_id = next_mark;
+                next_mark = next_mark.saturating_add(1);
+                out.push(aff);
+            }
+        };
+
+        // Always keep a zero-input HoldSafe affordance available; return ONLY HoldSafe when blocked.
+        let collapsed = matches!(self.macro_phase, MacroPhase::Loading | MacroPhase::Unknown)
+            || matches!(
+                self.topology.time,
+                TimeModel::TurnBasedWaiting | TimeModel::Paused | TimeModel::Unknown
+            );
+        if collapsed {
+            push_affordance(LegalAffordance {
+                mark_id: 1,
+                action: AffordanceAction::HoldSafe,
+                target_entity: None,
+                target_path: "/world".into(),
+                cost_pool: None,
+                cost_amount: 0.0,
+                binding_ref: None,
+                overlay_anchor: OverlayAnchor::HeaderRibbon,
+                category_tag: "HoldSafe".into(),
+            });
+            return out;
+        }
+
+        match &self.macro_phase {
+            MacroPhase::ActiveDialogue => {
+                if let Some(node) = self.entity_by_path("/ui/modals/confirm_dialog") {
+                    if !self.has_keep_out_ancestor(node.id) && !self.has_recheck_ancestor(node.id) {
+                        let bind = node
+                            .action_mounts
+                            .iter()
+                            .find(|m| m.act_label.as_str() == "act.communicate.advance_dialogue")
+                            .map(|m| m.binding_ref.clone());
+                        if let Some(binding_ref) = bind {
+                            push_affordance(LegalAffordance {
+                                mark_id: 0,
+                                action: AffordanceAction::AdvanceDialogue,
+                                target_entity: Some(node.id),
+                                target_path: node.path.clone(),
+                                cost_pool: None,
+                                cost_amount: 0.0,
+                                binding_ref: Some(binding_ref),
+                                overlay_anchor: node.overlay_anchor,
+                                category_tag: "Dialogue.Advance".into(),
+                            });
+                        }
+                    }
+                }
+            }
+            MacroPhase::ActiveModal { .. } => {
+                if let Some(node) = self.entity_by_path("/ui/modals/primary_window") {
+                    if !self.has_keep_out_ancestor(node.id) && !self.has_recheck_ancestor(node.id) {
+                        if let Some(m) = node
+                            .action_mounts
+                            .iter()
+                            .find(|m| m.act_label.as_str() == "act.communicate.dismiss_modal")
+                        {
+                            push_affordance(LegalAffordance {
+                                mark_id: 0,
+                                action: AffordanceAction::DismissModal,
+                                target_entity: Some(node.id),
+                                target_path: node.path.clone(),
+                                cost_pool: None,
+                                cost_amount: 0.0,
+                                binding_ref: Some(m.binding_ref.clone()),
+                                overlay_anchor: node.overlay_anchor,
+                                category_tag: "Modal.Dismiss".into(),
+                            });
+                        }
+                    }
+                }
+            }
+            MacroPhase::ActiveCombatTurnBased => {
+                // Expose SelectTarget / ExecuteAbility for each non-keep_out hostile in `/world/active_zone/duel_arena/hostiles`.
+                if let Ok(hostile_lbl) = const_label("reality.entity.hostile") {
+                    for node in self.query(
+                        &EcsQuery::new()
+                            .with(hostile_lbl)
+                            .under("/world/active_zone/duel_arena/hostiles")
+                            .admissible_only(),
+                    ) {
+                        if node.archetype_origin.is_some()
+                            && self.pool_can_afford(Some(PoolKind::Secondary), 1.0)
+                        {
+                            let bind = self
+                                .entity_by_path("/ui/prompts/interact")
+                                .and_then(|p| p.action_mounts.first())
+                                .map(|m| m.binding_ref.clone())
+                                .or_else(|| {
+                                    self.verb_bindings
+                                        .get(&CapabilityVerb::Manipulate)
+                                        .and_then(|v| v.first().cloned())
+                                });
+                            push_affordance(LegalAffordance {
+                                mark_id: 0,
+                                action: AffordanceAction::ExecuteAbility {
+                                    ability_id: "primary_card".into(),
+                                },
+                                target_entity: Some(node.id),
+                                target_path: node.path.clone(),
+                                cost_pool: Some(PoolKind::Secondary),
+                                cost_amount: 1.0,
+                                binding_ref: bind,
+                                overlay_anchor: node.overlay_anchor,
+                                category_tag: "Ability.Offensive".into(),
+                            });
+                        }
+                    }
+                }
+                push_affordance(LegalAffordance {
+                    mark_id: 0,
+                    action: AffordanceAction::PassTurn,
+                    target_entity: None,
+                    target_path: "/ui/arena/hand_tray".into(),
+                    cost_pool: None,
+                    cost_amount: 0.0,
+                    binding_ref: self
+                        .verb_bindings
+                        .get(&CapabilityVerb::Communicate)
+                        .and_then(|v| v.first().cloned()),
+                    overlay_anchor: OverlayAnchor::HeaderRibbon,
+                    category_tag: "Combat.Pass".into(),
+                });
+            }
+            MacroPhase::ActiveExploration
+            | MacroPhase::ActiveCombatRealTime
+            | MacroPhase::ActiveMinigame => {
+                // 1. Ready interaction prompt -> InteractTarget (if admissible).
+                if self.authoritative_flag("/ui/prompts/interact") {
+                    if let Some(pnode) = self.entity_by_path("/ui/prompts/interact") {
+                        if !self.has_keep_out_ancestor(pnode.id)
+                            && !self.has_recheck_ancestor(pnode.id)
+                        {
+                            let bind = pnode
+                                .action_mounts
+                                .iter()
+                                .find(|m| m.act_label.as_str() == "act.manipulate.interact")
+                                .map(|m| m.binding_ref.clone())
+                                .or_else(|| {
+                                    self.verb_bindings
+                                        .get(&CapabilityVerb::Manipulate)
+                                        .and_then(|v| v.first().cloned())
+                                });
+                            if let Some(binding_ref) = bind {
+                                push_affordance(LegalAffordance {
+                                    mark_id: 0,
+                                    action: AffordanceAction::InteractTarget,
+                                    target_entity: Some(pnode.id),
+                                    target_path: pnode.path.clone(),
+                                    cost_pool: None,
+                                    cost_amount: 0.0,
+                                    binding_ref: Some(binding_ref),
+                                    overlay_anchor: pnode.overlay_anchor,
+                                    category_tag: "Interact".into(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // 2. Movement affordances from `/world/active_zone/player` or `/world/arena_2d/avatar`.
+                for move_path in ["/world/active_zone/player", "/world/arena_2d/avatar"] {
+                    if let Some(mnode) = self.entity_by_path(move_path) {
+                        if self.has_keep_out_ancestor(mnode.id)
+                            || self.has_recheck_ancestor(mnode.id)
+                        {
+                            continue;
+                        }
+                        for act in &mnode.action_mounts {
+                            let vec_opt = match act.act_label.as_str() {
+                                "act.navigate.forward" | "act.navigate.move_up" => {
+                                    Some((0.0f32, 1.0f32))
+                                }
+                                "act.navigate.backward" | "act.navigate.move_down" => {
+                                    Some((0.0, -1.0))
+                                }
+                                "act.navigate.strafe_left" => Some((-1.0, 0.0)),
+                                "act.navigate.strafe_right" => Some((1.0, 0.0)),
+                                _ => None,
+                            };
+                            if let Some((dx, dy)) = vec_opt {
+                                push_affordance(LegalAffordance {
+                                    mark_id: 0,
+                                    action: AffordanceAction::MoveVector { dx, dy },
+                                    target_entity: Some(mnode.id),
+                                    target_path: mnode.path.clone(),
+                                    cost_pool: None,
+                                    cost_amount: 0.0,
+                                    binding_ref: Some(act.binding_ref.clone()),
+                                    overlay_anchor: mnode.overlay_anchor,
+                                    category_tag: "Move".into(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            MacroPhase::TitleMenu
+            | MacroPhase::CharacterOrWorldSelect
+            | MacroPhase::Loading
+            | MacroPhase::Unknown => {}
+        }
+
+        // Always append a final HoldSafe fallback if room remains.
+        push_affordance(LegalAffordance {
+            mark_id: 0,
+            action: AffordanceAction::HoldSafe,
+            target_entity: None,
+            target_path: "/world".into(),
+            cost_pool: None,
+            cost_amount: 0.0,
+            binding_ref: None,
+            overlay_anchor: OverlayAnchor::HeaderRibbon,
+            category_tag: "HoldSafe".into(),
+        });
+        out
+    }
+
+    /// Maelstrom Surface Adapter lowering: translates an [`AbstractIntent`] chosen by
+    /// [`EmulatorBrain`] into a bounded [`Command`] for `GameInputLease`.
+    pub fn lower_intent_to_command(
+        &self,
+        intent: &AbstractIntent,
+        affordances: &[LegalAffordance],
+    ) -> Result<Command, String> {
+        let Some(aff) = affordances.iter().find(|a| a.mark_id == intent.mark_id) else {
+            return Err(format!("unknown affordance mark_id A{}", intent.mark_id));
+        };
+        if matches!(aff.action, AffordanceAction::HoldSafe) {
+            return Ok(Command {
+                target: LogicalKey::new("act.hold_safe")?,
+                action: CommandAction::InspectOnly,
+                payload: None,
+            });
+        }
+        if let Some(eid) = aff.target_entity {
+            if self.has_keep_out_ancestor(eid) {
+                return Err(format!(
+                    "lowering vetoed: '{}' is keep_out",
+                    aff.target_path
+                ));
+            }
+            if self.has_recheck_ancestor(eid) {
+                return Err(format!(
+                    "lowering vetoed: '{}' is NeedsRecheck",
+                    aff.target_path
+                ));
+            }
+        }
+        let bind_ref = aff
+            .binding_ref
+            .as_deref()
+            .ok_or_else(|| format!("affordance A{} has no binding_ref", aff.mark_id))?;
+
+        let mut logical_act: Option<NativeLabel> = None;
+        for node in self.entities.values() {
+            if let Some(m) = node
+                .action_mounts
+                .iter()
+                .find(|m| m.binding_ref == bind_ref)
+            {
+                logical_act = Some(m.act_label);
+                break;
+            }
+        }
+        let target_key = match logical_act {
+            Some(lbl) => lbl.to_logical_key()?,
+            None => LogicalKey::new("act.manipulate.interact")?,
+        };
+        let action = match &aff.action {
+            AffordanceAction::MoveVector { .. } => CommandAction::HoldKey {
+                key_token: bind_ref.to_string(),
+                duration_ms: 150,
+            },
+            AffordanceAction::ExecuteAbility { .. } | AffordanceAction::SelectTarget => {
+                match aff.overlay_anchor {
+                    OverlayAnchor::ScreenRect { .. } | OverlayAnchor::WorldProjected { .. } => {
+                        CommandAction::Click
+                    }
+                    OverlayAnchor::HeaderRibbon => CommandAction::TapKey {
+                        key_token: bind_ref.to_string(),
+                    },
+                }
+            }
+            AffordanceAction::InteractTarget
+            | AffordanceAction::AdvanceDialogue
+            | AffordanceAction::DismissModal
+            | AffordanceAction::OpenInventory
+            | AffordanceAction::PassTurn => CommandAction::TapKey {
+                key_token: bind_ref.to_string(),
+            },
+            AffordanceAction::HoldSafe => CommandAction::InspectOnly,
+        };
+        let cmd = Command {
+            target: target_key,
+            action,
+            payload: None,
+        };
+        cmd.validate()?;
+        Ok(cmd)
+    }
+
+    /// hot_path
+    ///
+    /// Zero-pixel projection of Domains 1–5 directly into [`MultiRadixStateFrame`]'s 4
+    /// `SpatialCanvasZone` bands (`0` heap allocations).
+    pub fn project_to_multiradix(
+        &self,
+        tick_seq: u64,
+        affordances: &[LegalAffordance],
+        frame: &mut MultiRadixStateFrame,
+    ) {
+        let mut w = frame.truth_writer();
+        w.begin_tick(tick_seq);
+
+        // Band 0 (rows 0..16): Hypervisor / MacroPhase / SpaceTime / Economy vitals.
+        w.write_ro_cell(0, 0, self.macro_phase.to_code());
+        w.write_ro_cell(1, 0, self.topology.space as u16);
+        w.write_ro_cell(2, 0, self.topology.time as u16);
+        let hp_permille = self
+            .economy
+            .pools
+            .get(&PoolKind::Health)
+            .map_or(u16::MAX, |p| (p.ratio.clamp(0.0, 1.0) * 1000.0) as u16);
+        let sec_permille = self
+            .economy
+            .pools
+            .get(&PoolKind::Secondary)
+            .map_or(u16::MAX, |p| (p.ratio.clamp(0.0, 1.0) * 1000.0) as u16);
+        let stam_permille = self
+            .economy
+            .pools
+            .get(&PoolKind::Stamina)
+            .map_or(u16::MAX, |p| (p.ratio.clamp(0.0, 1.0) * 1000.0) as u16);
+        w.write_ro_cell(3, 0, hp_permille);
+        w.write_ro_cell(4, 0, sec_permille);
+        w.write_ro_cell(5, 0, stam_permille);
+        w.write_ro_cell(
+            6,
+            0,
+            self.economy.objectives.len().min(u16::MAX as usize) as u16,
+        );
+
+        // Band 1 (rows 16..32) & Band 2 (rows 32..48): World & UI epistemic health counts.
+        let mut world_entities = 0u16;
+        let mut ui_confirmed = 0u16;
+        let mut recheck_count = 0u16;
+        let mut keep_out_count = 0u16;
+        for node in self.entities.values() {
+            if node.path.starts_with("/world") {
+                world_entities = world_entities.saturating_add(1);
+            } else if node.path.starts_with("/ui")
+                && matches!(node.epistemic_state, NodeEpistemicState::Confirmed { .. })
+            {
+                ui_confirmed = ui_confirmed.saturating_add(1);
+            }
+            if matches!(
+                node.epistemic_state,
+                NodeEpistemicState::NeedsRecheck { .. }
+            ) {
+                recheck_count = recheck_count.saturating_add(1);
+            }
+            if node.keep_out {
+                keep_out_count = keep_out_count.saturating_add(1);
+            }
+        }
+        w.write_ro_cell(0, 16, world_entities);
+        w.write_ro_cell(1, 16, recheck_count);
+        w.write_ro_cell(0, 32, ui_confirmed);
+        w.write_ro_cell(1, 32, keep_out_count);
+
+        // Band 3 (rows 48..64): Vetted Domain 5 LegalAffordance table (up to 64 slots).
+        let aff_len = affordances.len().min(RW_PROPOSAL_SLOTS);
+        w.write_ro_cell(0, 48, aff_len as u16);
+        for (idx, aff) in affordances.iter().take(RW_PROPOSAL_SLOTS).enumerate() {
+            let packed = ((aff.mark_id & 0xFF) << 8) | (aff.action.code() & 0xFF);
+            w.write_ro_cell(idx % GRID_SIDE, 49 + (idx / GRID_SIDE), packed);
+        }
+    }
+
+    /// Builds a `64×64` [`TernaryBitPlane64x64`] (`+1` affordances, `-1` hostiles/hazards/`keep_out`).
+    #[must_use]
+    pub fn build_ternary_occupancy_plane(&self) -> TernaryBitPlane64x64 {
+        let mut plane = TernaryBitPlane64x64::new();
+        let hostile_lbl = NativeLabel::parse("reality.entity.hostile").ok();
+        let hazard_lbl = NativeLabel::parse("reality.hazard.aoe").ok();
+        let aff_lbl = NativeLabel::parse("reality.affordance.interactable").ok();
+
+        for (idx, node) in self.entities.values().enumerate() {
+            let gx = idx % GRID_SIDE;
+            let gy = (idx / GRID_SIDE) % GRID_SIDE;
+            let is_neg = node.keep_out
+                || matches!(
+                    node.epistemic_state,
+                    NodeEpistemicState::NeedsRecheck { .. }
+                )
+                || (node.archetype_origin.is_some()
+                    && (hostile_lbl.is_some_and(|l| node.components.contains(&l))
+                        || hazard_lbl.is_some_and(|l| node.components.contains(&l))));
+            let is_pos = !is_neg
+                && node.archetype_origin.is_some()
+                && aff_lbl.is_some_and(|l| node.components.contains(&l));
+            if is_neg {
+                plane.set(gx, gy, Trit::Neg);
+            } else if is_pos {
+                plane.set(gx, gy, Trit::Pos);
+            }
+        }
+        plane
+    }
+
+    /// Seeds missing/unobserved ECS slots on spawned archetype roots from non-quarantined
+    /// [`ExternalPriorStore`] entries while strictly enforcing `Live > ExternalPrior` non-clobber.
+    pub fn apply_external_priors(&mut self, store: &ExternalPriorStore) -> usize {
+        let mut seeded = 0usize;
+        for prior in store.active_priors() {
+            if prior.trust == TrustLevel::Quarantined {
+                continue;
+            }
+            if let PriorKind::StaticFact {
+                target_archetype,
+                component,
+                property_key,
+                property_value,
+            } = &prior.kind
+            {
+                let matching_ids: Vec<EntityId> = self
+                    .entities
+                    .values()
+                    .filter(|node| {
+                        if node.archetype_origin.as_deref() != Some(target_archetype.as_str()) {
+                            return false;
+                        }
+                        // Target only the archetype root node, not its nested child sub-entities.
+                        !node
+                            .parent
+                            .and_then(|pid| self.entities.get(&pid))
+                            .is_some_and(|p| {
+                                p.archetype_origin.as_deref() == Some(target_archetype.as_str())
+                            })
+                    })
+                    .map(|n| n.id)
+                    .collect();
+                for id in matching_ids {
+                    let Some(node) = self.entities.get_mut(&id) else {
+                        continue;
+                    };
+                    // Strict Precedence Rule: never clobber an observed live sensor value.
+                    let has_live = !matches!(node.epistemic_state, NodeEpistemicState::Unobserved);
+                    if let Some(comp) = component {
+                        if node.components.insert(*comp) {
+                            seeded += 1;
+                        }
+                    }
+                    if let (Some(k), Some(v)) = (property_key, property_value) {
+                        if !has_live && !node.properties.contains_key(k) {
+                            node.properties.insert(*k, v.clone());
+                            seeded += 1;
+                        }
+                    }
+                }
+            }
+        }
+        seeded
+    }
 }
 
 /// Typed `MasterRegistry` capability parsing a [`GameLexiconPack`] JSON document into [`ShadowWorldSummary`].
@@ -2239,5 +3230,196 @@ mod tests {
         assert!(world.check_mutation_admissible("/ui/hud/health").is_err());
         // Disagreement withholds health_ratio (`None`) instead of guessing!
         assert_eq!(world.project_telemetry(true).health_ratio, None);
+    }
+
+    #[test]
+    fn test_five_domain_brain_and_lowering_cross_game_parity() {
+        let w101_pack = GameLexiconPack::from_json(sample_w101_pack_json()).expect("w101");
+        let mc_pack = GameLexiconPack::from_json(sample_mc_pack_json()).expect("mc");
+
+        let mut w101_world = ShadowEcsWorld::from_pack(&w101_pack).expect("w101 world");
+        let mut mc_world = ShadowEcsWorld::from_pack(&mc_pack).expect("mc world");
+
+        // 1. Both start Unknown -> collapse strictly to [HoldSafe] -> CommandAction::InspectOnly.
+        for world in [&w101_world, &mc_world] {
+            let aff = world.synthesize_affordances();
+            assert_eq!(aff.len(), 1);
+            assert!(matches!(aff[0].action, AffordanceAction::HoldSafe));
+            let intent = EmulatorBrain::select_intent(world, &aff);
+            let cmd = world.lower_intent_to_command(&intent, &aff).expect("lower");
+            assert_eq!(cmd.action, CommandAction::InspectOnly);
+            assert!(!cmd.requires_input_lease());
+        }
+
+        // 2. Both enter ActiveExploration + FreeRoam3D/RealTime with an active interact prompt.
+        for world in [&mut w101_world, &mut mc_world] {
+            world.macro_phase = MacroPhase::ActiveExploration;
+            world.topology = SpaceTimeTopology {
+                space: SpaceModel::FreeRoam3D,
+                time: TimeModel::RealTime,
+            };
+            world
+                .ingest_observation(&Observation {
+                    key: LogicalKey::new("hud.prompt_text").expect("k"),
+                    value: LogicalValue::Text("Press X / Right Click".into()),
+                    plane: AttachmentPlane::Surface,
+                    epoch_generation: 1,
+                    timestamp_ns: 10_000,
+                    source: "surface.ocr".into(),
+                })
+                .expect("ingest prompt");
+            world.reconcile_planes(10_500, 500_000);
+
+            let aff = world.synthesize_affordances();
+            let intent = EmulatorBrain::select_intent(world, &aff);
+            assert!(matches!(intent.action, AffordanceAction::InteractTarget));
+            let cmd = world.lower_intent_to_command(&intent, &aff).expect("lower");
+            assert!(matches!(cmd.action, CommandAction::TapKey { .. }));
+            assert!(cmd.requires_input_lease());
+        }
+
+        // 3. Intra-game regime shift in W101: FreeRoam3D -> ActiveCombatTurnBased (TacticalRing).
+        w101_world.macro_phase = MacroPhase::ActiveCombatTurnBased;
+        w101_world.topology = SpaceTimeTopology {
+            space: SpaceModel::TacticalRing,
+            time: TimeModel::TurnBasedPlayerWindow,
+        };
+        w101_world.economy.pools.insert(
+            PoolKind::Secondary,
+            ResourcePool {
+                kind: PoolKind::Secondary,
+                current: 6.0,
+                max: 14.0,
+                ratio: 6.0 / 14.0,
+                reserved_floor: 0.0,
+            },
+        );
+        // Spawn a hostile inside duel_arena/hostiles by spawning enemy-variant-924 or adding node.
+        w101_world
+            .ensure_node(
+                "/world/active_zone/duel_arena/hostiles/w101:boss#1",
+                &["reality.entity.hostile", "reality.tier.boss"],
+                None,
+            )
+            .expect("spawn duel boss");
+        if let Some(boss_id) = w101_world
+            .path_index
+            .get("/world/active_zone/duel_arena/hostiles/w101:boss#1")
+            .copied()
+        {
+            if let Some(node) = w101_world.entities.get_mut(&boss_id) {
+                node.archetype_origin = Some("w101:boss".into());
+                node.overlay_anchor = OverlayAnchor::ScreenRect {
+                    x: 420,
+                    y: 120,
+                    w: 140,
+                    h: 180,
+                };
+            }
+        }
+        let combat_aff = w101_world.synthesize_affordances();
+        let combat_intent = EmulatorBrain::select_intent(&w101_world, &combat_aff);
+        assert!(matches!(
+            combat_intent.action,
+            AffordanceAction::ExecuteAbility { .. }
+        ));
+        let combat_cmd = w101_world
+            .lower_intent_to_command(&combat_intent, &combat_aff)
+            .expect("lower click");
+        assert_eq!(combat_cmd.action, CommandAction::Click);
+
+        // TurnBasedWaiting collapses back to HoldSafe immediately.
+        w101_world.topology.time = TimeModel::TurnBasedWaiting;
+        assert_eq!(w101_world.synthesize_affordances().len(), 1);
+    }
+
+    #[test]
+    fn test_multiradix_zero_pixel_projection_and_ternary_occupancy() {
+        let pack = GameLexiconPack::from_json(sample_w101_pack_json()).expect("w101");
+        let mut world = ShadowEcsWorld::from_pack(&pack).expect("world");
+        world.macro_phase = MacroPhase::ActiveExploration;
+        world.topology = SpaceTimeTopology {
+            space: SpaceModel::FreeRoam3D,
+            time: TimeModel::RealTime,
+        };
+        world
+            .ingest_observation(&Observation {
+                key: LogicalKey::new("vital.health_ratio").expect("k"),
+                value: LogicalValue::Float(0.75),
+                plane: AttachmentPlane::Surface,
+                epoch_generation: 1,
+                timestamp_ns: 1_000,
+                source: "surface.gauge".into(),
+            })
+            .expect("hp");
+        world.reconcile_planes(1_100, 500_000);
+        world.sync_economy_from_hud();
+        world
+            .spawn_archetype("w101:enemy-variant-924", "1")
+            .expect("spawn hostile");
+
+        let aff = world.synthesize_affordances();
+        let mut frame = MultiRadixStateFrame::new();
+        world.project_to_multiradix(42, &aff, &mut frame);
+
+        assert_eq!(frame.tick_seq(), 42);
+        assert_eq!(frame.ro_cells()[0], MacroPhase::ActiveExploration.to_code());
+        assert_eq!(frame.ro_cells()[3], 750); // 0.75 -> 750 permille
+        assert_eq!(frame.ro_cells()[48 * GRID_SIDE], aff.len() as u16);
+
+        let plane = world.build_ternary_occupancy_plane();
+        let neg_count: u32 = plane.neg_words.iter().map(|w| w.count_ones()).sum();
+        assert!(neg_count >= 1, "expected hostile/hazard negative trit");
+    }
+
+    #[test]
+    fn test_external_prior_seeding_respects_live_precedence() {
+        use crate::external_prior::{ExternalPrior, PriorProvenance, PriorSourceKind};
+
+        let pack = GameLexiconPack::from_json(sample_w101_pack_json()).expect("w101");
+        let mut world = ShadowEcsWorld::from_pack(&pack).expect("world");
+        world
+            .spawn_archetype("w101:enemy-variant-924", "1")
+            .expect("spawn");
+
+        let mut store = ExternalPriorStore::new();
+        store
+            .insert(ExternalPrior {
+                id: 1,
+                trust: TrustLevel::ExternalPrior,
+                provenance: PriorProvenance {
+                    source_id: 7,
+                    source_uri: "https://wiki.example/enemy924".into(),
+                    source_kind: PriorSourceKind::WikiCatalog,
+                    app_version_sha256:
+                        "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960".into(),
+                    confirmations: 0,
+                    contradictions: 0,
+                    ingested_at_ms: 100,
+                },
+                kind: PriorKind::StaticFact {
+                    target_archetype: "w101:enemy-variant-924".into(),
+                    component: Some(NativeLabel::parse("reality.role.quest_giver").unwrap()),
+                    property_key: Some(
+                        NativeLabel::parse("knowledge.prop.element_or_school").unwrap(),
+                    ),
+                    // Already populated as "Death" on the archetype — must NOT overwrite existing value!
+                    property_value: Some(LogicalValue::Text("Storm".into())),
+                },
+            })
+            .unwrap();
+
+        let seeded = world.apply_external_priors(&store);
+        assert_eq!(seeded, 1); // Only the missing marker component was seeded.
+        let path = "/world/active_zone/occupants/w101:enemy-variant-924#1";
+        let node = world.entity_by_path(path).expect("node");
+        assert_eq!(
+            node.properties
+                .get(&NativeLabel::parse("knowledge.prop.element_or_school").unwrap()),
+            Some(&LogicalValue::Text("Death".into()))
+        );
+        assert!(node
+            .components
+            .contains(&NativeLabel::parse("reality.role.quest_giver").unwrap()));
     }
 }

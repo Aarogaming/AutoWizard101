@@ -72,6 +72,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::belief_state::REGISTRY,
     &crate::dispatch_supervisor::REGISTRY,
     &crate::durable_scheduler::REGISTRY,
+    &crate::external_prior::REGISTRY,
     &crate::folio::REGISTRY,
     &crate::hardware_profile::REGISTRY,
     #[cfg(feature = "std")]

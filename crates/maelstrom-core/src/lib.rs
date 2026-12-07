@@ -38,6 +38,7 @@ pub mod delta_vision;
 pub mod differential_lineage;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
+pub mod external_prior;
 pub mod folio;
 pub mod frame_sensors;
 pub mod game_card;
