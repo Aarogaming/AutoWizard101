@@ -3,7 +3,7 @@
 //! opens no client handle and sends no input: the route is a candidate, never a live outcome.
 
 use maelstrom_core::data_service::{
-    Capability, CapabilityProvider, CallSpec, MasterRegistry, ModuleRegistry,
+    CallSpec, Capability, CapabilityProvider, MasterRegistry, ModuleRegistry,
 };
 use maelstrom_navigation::planner::{visited_zones, ZoneGraph};
 use serde_json::{json, Value};
@@ -80,7 +80,9 @@ fn plan(
     let edges = spec
         .split(',')
         .map(|pair| {
-            let (from, to) = pair.split_once('>').ok_or(format!("edge '{pair}' is not A>B"))?;
+            let (from, to) = pair
+                .split_once('>')
+                .ok_or(format!("edge '{pair}' is not A>B"))?;
             let (from, to) = (from.trim(), to.trim());
             if from.is_empty() || to.is_empty() {
                 return Err(format!("edge '{pair}' names an empty zone"));
@@ -91,7 +93,11 @@ fn plan(
     if edges.len() > MAX_EDGES {
         return Err(format!("more than {MAX_EDGES} edges"));
     }
-    let request = RouteRequest { edges: &edges, start, goal };
+    let request = RouteRequest {
+        edges: &edges,
+        start,
+        goal,
+    };
     let path = registry
         .call::<PlanZoneRoute, _>(&ZoneRoutePlanner, request)
         .map_err(|e| format!("zone routing refused: {e:?}"))?;

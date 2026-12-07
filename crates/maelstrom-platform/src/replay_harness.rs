@@ -17,9 +17,9 @@ use maelstrom_core::multi_radix_frame::{
 };
 use maelstrom_core::plc_watchdog_supervisor::{CardScanRequest, CardScanSupervisor};
 use maelstrom_core::ternary_hdc::{encode_multimodal_frame, OnlineTernarySom, SomRouteVerdict};
-use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 use crate::observed_control::{ControlQuery, ControlResolver, ResolveControl};
 
@@ -183,7 +183,11 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
         let r = registry
             .call::<ApplySensors, _>(
                 &FrameSensors,
-                SensorBatch { frame: &mut frame, tick: u64::from(t.tick), readings: &t.readings },
+                SensorBatch {
+                    frame: &mut frame,
+                    tick: u64::from(t.tick),
+                    readings: &t.readings,
+                },
             )
             .map_err(|e| format!("sensor adapter refused: {e:?}"))?;
         readings_total += r.written;
@@ -209,11 +213,19 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
             pinned += 1;
         }
         if t.classify_screen {
-            let verdict = match som.classify_screen(&screen_hv(&frame), SCREEN_MIN_COSINE_PERMILLE) {
-                SomRouteVerdict::MatchedDeck { deck_id, cosine_permille, .. } => {
+            let verdict = match som.classify_screen(&screen_hv(&frame), SCREEN_MIN_COSINE_PERMILLE)
+            {
+                SomRouteVerdict::MatchedDeck {
+                    deck_id,
+                    cosine_permille,
+                    ..
+                } => {
                     json!({ "tick": t.tick, "screen": deck_id, "cosine_permille": cosine_permille })
                 }
-                SomRouteVerdict::NovelScreenWakeVlm { best_cosine_permille, .. } => {
+                SomRouteVerdict::NovelScreenWakeVlm {
+                    best_cosine_permille,
+                    ..
+                } => {
                     json!({ "tick": t.tick, "screen": null, "novel": true, "best_cosine_permille": best_cosine_permille })
                 }
             };
@@ -245,12 +257,19 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
         // A recorded menu is only resolved on a tick that woke the vision model, the same
         // condition the live path would use to ask a model for it.
         if let (true, Some(menu)) = (woke, &t.menu) {
-            let borrowed: Vec<(&str, [u32; 4])> =
-                menu.controls.iter().map(|(l, b)| (l.as_str(), *b)).collect();
+            let borrowed: Vec<(&str, [u32; 4])> = menu
+                .controls
+                .iter()
+                .map(|(l, b)| (l.as_str(), *b))
+                .collect();
             let point = registry
                 .call::<ResolveControl, _>(
                     &ControlResolver,
-                    ControlQuery { controls: &borrowed, size: menu.size, label: &menu.want },
+                    ControlQuery {
+                        controls: &borrowed,
+                        size: menu.size,
+                        label: &menu.want,
+                    },
                 )
                 .map_err(|e| format!("control resolution refused: {e:?}"))?;
             clicks.push(match point {
@@ -276,7 +295,8 @@ fn once(registry: &MasterRegistry, trace: &Trace) -> Result<Value, String> {
 }
 
 pub(crate) fn replay_text(registry: &MasterRegistry, text: &str) -> Result<Value, String> {
-    let trace: Trace = serde_json::from_str(text).map_err(|e| format!("trace is not valid: {e}"))?;
+    let trace: Trace =
+        serde_json::from_str(text).map_err(|e| format!("trace is not valid: {e}"))?;
     if trace.ticks.is_empty() || trace.ticks.len() > MAX_TICKS {
         return Err(format!("trace must hold 1..={MAX_TICKS} ticks"));
     }

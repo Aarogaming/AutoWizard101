@@ -38,7 +38,12 @@ pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, S
             .map(String::as_str)
     };
     let readings = flag("--frame-from-sensors")?;
-    Some(report(registry, readings, flag("--tick"), flag("--wake-threshold")))
+    Some(report(
+        registry,
+        readings,
+        flag("--tick"),
+        flag("--wake-threshold"),
+    ))
 }
 
 fn report(
@@ -47,24 +52,34 @@ fn report(
     tick: Option<&str>,
     threshold: Option<&str>,
 ) -> Result<Value, String> {
-    let readings: Vec<SensorReading> =
-        serde_json::from_str(readings).map_err(|e| format!("readings must be a JSON array: {e}"))?;
+    let readings: Vec<SensorReading> = serde_json::from_str(readings)
+        .map_err(|e| format!("readings must be a JSON array: {e}"))?;
     if readings.len() > MAX_READINGS {
         return Err(format!("more than {MAX_READINGS} readings"));
     }
     let tick = tick
-        .map(|t| t.parse::<u32>().map_err(|_| "--tick must be a u32".to_string()))
+        .map(|t| {
+            t.parse::<u32>()
+                .map_err(|_| "--tick must be a u32".to_string())
+        })
         .transpose()?
         .unwrap_or(1);
     let threshold = threshold
-        .map(|t| t.parse::<u32>().map_err(|_| "--wake-threshold must be a u32".to_string()))
+        .map(|t| {
+            t.parse::<u32>()
+                .map_err(|_| "--wake-threshold must be a u32".to_string())
+        })
         .transpose()?
         .unwrap_or(DEFAULT_WAKE_THRESHOLD);
     let mut frame = MultiRadixStateFrame::new();
     let outcome = registry
         .call::<ApplySensors, _>(
             &FrameSensors,
-            SensorBatch { frame: &mut frame, tick: u64::from(tick), readings: &readings },
+            SensorBatch {
+                frame: &mut frame,
+                tick: u64::from(tick),
+                readings: &readings,
+            },
         )
         .map_err(|e| format!("sensor adapter refused: {e:?}"))?;
     let mut b36 = [0u8; 7];
@@ -87,7 +102,8 @@ mod tests {
 
     fn registry() -> MasterRegistry {
         let mut r = MasterRegistry::default();
-        r.register(&[&REGISTRY, &maelstrom_core::frame_sensors::REGISTRY]).unwrap();
+        r.register(&[&REGISTRY, &maelstrom_core::frame_sensors::REGISTRY])
+            .unwrap();
         r
     }
 

@@ -8,9 +8,7 @@ use std::io::Read;
 use maelstrom_core::data_service::{CallSpec, MasterRegistry, ModuleRegistry};
 use serde_json::{json, Value};
 
-use crate::menu_vlm::{
-    MenuRegion, TranscribeMenu, LoopbackTranscriber, LOCAL_MODEL_ENDPOINT,
-};
+use crate::menu_vlm::{LoopbackTranscriber, MenuRegion, TranscribeMenu, LOCAL_MODEL_ENDPOINT};
 use crate::observed_control::{ControlQuery, ControlResolver, ResolveControl};
 
 /// This module's registry, stacked into the data service.
@@ -83,10 +81,16 @@ fn resolve(
     let point = registry
         .call::<ResolveControl, _>(
             &ControlResolver,
-            ControlQuery { controls: &borrowed, size, label },
+            ControlQuery {
+                controls: &borrowed,
+                size,
+                label,
+            },
         )
         .map_err(|e| format!("control resolution refused: {e:?}"))??;
-    Ok(json!({ "label": label, "click_point": point, "note": "candidate only; nothing was clicked" }))
+    Ok(
+        json!({ "label": label, "click_point": point, "note": "candidate only; nothing was clicked" }),
+    )
 }
 
 fn transcribe(
@@ -109,7 +113,13 @@ fn transcribe(
         .take(MAX_REGION_BYTES + 1)
         .read_to_end(&mut pixels)
         .map_err(|e| format!("read '{path}': {e}"))?;
-    let region = MenuRegion { model, pixels: &pixels, width, height, count };
+    let region = MenuRegion {
+        model,
+        pixels: &pixels,
+        width,
+        height,
+        count,
+    };
     let labels = registry
         .call::<TranscribeMenu, _>(&LoopbackTranscriber, (LOCAL_MODEL_ENDPOINT, region))
         .map_err(|e| format!("transcription refused: {e:?}"))??;
@@ -146,6 +156,12 @@ mod tests {
         assert!(resolve(&r, "Quit", Some(dup), Some("800x600")).is_err());
         let wide = r#"[["Back",[0,0,900,10]]]"#;
         assert!(resolve(&r, "Back", Some(wide), Some("800x600")).is_err());
-        assert!(resolve(&MasterRegistry::default(), "Back", Some(dup), Some("800x600")).is_err());
+        assert!(resolve(
+            &MasterRegistry::default(),
+            "Back",
+            Some(dup),
+            Some("800x600")
+        )
+        .is_err());
     }
 }

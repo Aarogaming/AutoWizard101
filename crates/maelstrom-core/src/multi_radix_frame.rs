@@ -30,20 +30,22 @@ use crate::data_service::ModuleRegistry;
 /// This module's registry, stacked into the data service.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     module: module_path!(),
-    provides: &[crate::data_service::CallSpec {
-        capability: "core.state.shared-frame",
-        inputs: &["truth-writes"],
-        outputs: &["ternary-planes", "utility-view"],
-        subscribes: &[],
-        publishes: &[],
-    },
-    crate::data_service::CallSpec {
-        capability: "core.vision.grid-diff",
-        inputs: &["bgra-frame-pair", "roi"],
-        outputs: &["changed-cell-count"],
-        subscribes: &[],
-        publishes: &[],
-    }],
+    provides: &[
+        crate::data_service::CallSpec {
+            capability: "core.state.shared-frame",
+            inputs: &["truth-writes"],
+            outputs: &["ternary-planes", "utility-view"],
+            subscribes: &[],
+            publishes: &[],
+        },
+        crate::data_service::CallSpec {
+            capability: "core.vision.grid-diff",
+            inputs: &["bgra-frame-pair", "roi"],
+            outputs: &["changed-cell-count"],
+            subscribes: &[],
+            publishes: &[],
+        },
+    ],
     calls: &[],
 };
 

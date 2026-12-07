@@ -152,7 +152,11 @@ fn nibble(value: u8, clamped: &mut u32) -> u16 {
 
 /// Writes `readings` into `frame` as deterministic truth and reports what changed.
 #[must_use]
-pub fn apply(frame: &mut MultiRadixStateFrame, tick: u64, readings: &[SensorReading]) -> SensorReport {
+pub fn apply(
+    frame: &mut MultiRadixStateFrame,
+    tick: u64,
+    readings: &[SensorReading],
+) -> SensorReport {
     let mut report = SensorReport::default();
     let mut writer = frame.truth_writer();
     writer.begin_tick(tick);
@@ -160,7 +164,11 @@ pub fn apply(frame: &mut MultiRadixStateFrame, tick: u64, readings: &[SensorRead
         report.written += 1;
         let c = &mut report.clamped;
         match *reading {
-            SensorReading::Lease { held, paused, stopped } => {
+            SensorReading::Lease {
+                held,
+                paused,
+                stopped,
+            } => {
                 writer.write_ro_cell(0, 0, u16::from(held));
                 writer.write_ro_cell(1, 0, u16::from(paused));
                 writer.write_ro_cell(2, 0, u16::from(stopped));
@@ -193,14 +201,18 @@ pub fn apply(frame: &mut MultiRadixStateFrame, tick: u64, readings: &[SensorRead
                 };
                 writer.write_ro_cell(x, COSTMAP_FIRST_ROW + y, word);
             }
-            SensorReading::AudioCue { level } => writer.write_ro_cell(0, SENSOR_ROW, nibble(level, c)),
+            SensorReading::AudioCue { level } => {
+                writer.write_ro_cell(0, SENSOR_ROW, nibble(level, c))
+            }
             SensorReading::Flow { class } => {
                 if class > 2 {
                     *c += 1;
                 }
                 writer.write_ro_cell(1, SENSOR_ROW, u16::from(class.min(2)));
             }
-            SensorReading::HandSlots { count } => writer.write_ro_cell(2, SENSOR_ROW, nibble(count, c)),
+            SensorReading::HandSlots { count } => {
+                writer.write_ro_cell(2, SENSOR_ROW, nibble(count, c))
+            }
             SensorReading::Watchdog { state } => {
                 if state > 3 {
                     *c += 1;
@@ -230,7 +242,11 @@ mod tests {
     fn readings_land_at_their_fixed_cells_and_only_changes_are_dirty() {
         let mut frame = MultiRadixStateFrame::new();
         let batch = [
-            SensorReading::Lease { held: true, paused: false, stopped: false },
+            SensorReading::Lease {
+                held: true,
+                paused: false,
+                stopped: false,
+            },
             SensorReading::Heading { degrees: 95.0 },
             SensorReading::Flow { class: 1 },
         ];
@@ -253,8 +269,16 @@ mod tests {
             &[
                 SensorReading::Budget { level: 200 },
                 SensorReading::ZoneRoute { hops: Some(999) },
-                SensorReading::Costmap { x: 64, y: 0, trit: 1 },
-                SensorReading::Costmap { x: 0, y: 99, trit: 1 },
+                SensorReading::Costmap {
+                    x: 64,
+                    y: 0,
+                    trit: 1,
+                },
+                SensorReading::Costmap {
+                    x: 0,
+                    y: 99,
+                    trit: 1,
+                },
             ],
         );
         assert_eq!(r.clamped, 4);
@@ -269,9 +293,21 @@ mod tests {
             &mut frame,
             1,
             &[
-                SensorReading::Costmap { x: 2, y: 0, trit: 1 },
-                SensorReading::Costmap { x: 3, y: 0, trit: -1 },
-                SensorReading::Costmap { x: 4, y: 0, trit: 0 },
+                SensorReading::Costmap {
+                    x: 2,
+                    y: 0,
+                    trit: 1,
+                },
+                SensorReading::Costmap {
+                    x: 3,
+                    y: 0,
+                    trit: -1,
+                },
+                SensorReading::Costmap {
+                    x: 4,
+                    y: 0,
+                    trit: 0,
+                },
             ],
         );
         let row = COSTMAP_FIRST_ROW * GRID_SIDE;

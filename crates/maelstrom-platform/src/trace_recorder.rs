@@ -66,8 +66,12 @@ fn record(path: &str, out: Option<&str>) -> Result<Value, String> {
             .create_new(true)
             .open(out)
             .map_err(|e| format!("create '{out}': {e}"))?;
-        file.write_all(serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?.as_bytes())
-            .map_err(|e| format!("write '{out}': {e}"))?;
+        file.write_all(
+            serde_json::to_string_pretty(&trace)
+                .map_err(|e| e.to_string())?
+                .as_bytes(),
+        )
+        .map_err(|e| format!("write '{out}': {e}"))?;
     }
     Ok(json!({
         "session_id": session.session_id,
@@ -93,12 +97,16 @@ pub fn trace_from_session(session: &AutonomyReplaySession) -> Result<Value, Stri
             (Some(c), Some(m)) if m > 0 => Some((f64::from(c) / f64::from(m)).clamp(0.0, 1.0)),
             _ => None,
         };
-        let level = [fraction(s.health_current, s.health_max), fraction(s.mana_current, s.mana_max)]
-            .into_iter()
-            .flatten()
-            .reduce(f64::min);
+        let level = [
+            fraction(s.health_current, s.health_max),
+            fraction(s.mana_current, s.mana_max),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min);
         if let Some(level) = level {
-            readings.push(json!({ "sensor": "budget", "level": (level * BUDGET_MAX).round() as u8 }));
+            readings
+                .push(json!({ "sensor": "budget", "level": (level * BUDGET_MAX).round() as u8 }));
         }
         let class = match (s.position, previous) {
             (Some(now), Some(before)) => {
@@ -148,14 +156,29 @@ mod tests {
         let trace = trace_from_session(&session()).unwrap();
         let ticks = trace["ticks"].as_array().unwrap();
         assert_eq!(ticks.len(), 4);
-        assert_eq!(ticks[0]["readings"][0], json!({ "sensor": "budget", "level": 15 }));
+        assert_eq!(
+            ticks[0]["readings"][0],
+            json!({ "sensor": "budget", "level": 15 })
+        );
         // Moving +y is 90 degrees; health 50% is level 8 (7.5 rounds up).
-        assert_eq!(ticks[1]["readings"][0], json!({ "sensor": "budget", "level": 8 }));
+        assert_eq!(
+            ticks[1]["readings"][0],
+            json!({ "sensor": "budget", "level": 8 })
+        );
         assert_eq!(ticks[1]["readings"][1]["degrees"], 90.0);
-        assert_eq!(ticks[1]["readings"][2], json!({ "sensor": "flow", "class": 1 }));
+        assert_eq!(
+            ticks[1]["readings"][2],
+            json!({ "sensor": "flow", "class": 1 })
+        );
         // Same position, health unknown: still, and no budget reading (unknown is not zero).
-        assert_eq!(ticks[2]["readings"], json!([{ "sensor": "flow", "class": 0 }]));
-        assert_eq!(ticks[3]["readings"], json!([{ "sensor": "flow", "class": 2 }]));
+        assert_eq!(
+            ticks[2]["readings"],
+            json!([{ "sensor": "flow", "class": 0 }])
+        );
+        assert_eq!(
+            ticks[3]["readings"],
+            json!([{ "sensor": "flow", "class": 2 }])
+        );
     }
 
     #[test]
@@ -184,6 +207,9 @@ mod tests {
         let src = src.to_string_lossy().into_owned();
         let dst = dst.to_string_lossy().into_owned();
         assert!(record(&src, Some(&dst)).is_ok());
-        assert!(record(&src, Some(&dst)).is_err(), "must not overwrite an existing trace");
+        assert!(
+            record(&src, Some(&dst)).is_err(),
+            "must not overwrite an existing trace"
+        );
     }
 }

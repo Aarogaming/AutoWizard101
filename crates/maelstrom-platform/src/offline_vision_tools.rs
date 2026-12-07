@@ -87,11 +87,20 @@ fn grid_diff(
     threshold: Option<&str>,
 ) -> Result<Value, String> {
     let roi = match roi {
-        None => GridRoiRect { x0: 0, y0: 0, x1: 64, y1: 64 },
+        None => GridRoiRect {
+            x0: 0,
+            y0: 0,
+            x1: 64,
+            y1: 64,
+        },
         Some(text) => {
             let parts: Vec<u8> = text
                 .split(',')
-                .map(|p| p.trim().parse::<u8>().map_err(|_| "--roi is x0,y0,x1,y1 in 0..=64".to_string()))
+                .map(|p| {
+                    p.trim()
+                        .parse::<u8>()
+                        .map_err(|_| "--roi is x0,y0,x1,y1 in 0..=64".to_string())
+                })
                 .collect::<Result<_, _>>()?;
             let [x0, y0, x1, y1] = parts[..] else {
                 return Err("--roi is x0,y0,x1,y1 in 0..=64".into());
@@ -147,7 +156,11 @@ fn plan_preview(registry: &MasterRegistry, json_text: &str) -> Result<Value, Str
     let plan = registry
         .call::<PlanGoap, _>(
             &GoapPlanner::default(),
-            GoapQuery { current: &input.current, goal: &input.goal, actions: &input.actions },
+            GoapQuery {
+                current: &input.current,
+                goal: &input.goal,
+                actions: &input.actions,
+            },
         )
         .map_err(|e| format!("planning refused: {e:?}"))?;
     Ok(match plan {
@@ -170,8 +183,12 @@ mod tests {
 
     fn registry() -> MasterRegistry {
         let mut r = MasterRegistry::default();
-        r.register(&[&REGISTRY, &maelstrom_core::multi_radix_frame::REGISTRY, &maelstrom_core::goap::REGISTRY])
-            .unwrap();
+        r.register(&[
+            &REGISTRY,
+            &maelstrom_core::multi_radix_frame::REGISTRY,
+            &maelstrom_core::goap::REGISTRY,
+        ])
+        .unwrap();
         r
     }
 
@@ -188,19 +205,50 @@ mod tests {
     }
 
     fn write(name: &str, bytes: &[u8]) -> String {
-        let path = std::env::temp_dir().join(format!("maelstrom-vision-{}-{name}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("maelstrom-vision-{}-{name}", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
         path.to_string_lossy().into_owned()
     }
 
     #[test]
     fn a_changed_left_half_counts_exactly_half_the_grid_inside_the_roi() {
-        let (a, b) = (write("a", &frame(128, 128, false)), write("b", &frame(128, 128, true)));
-        let out = grid_diff(&registry(), &a, Some(&b), Some("128"), Some("128"), None, None).unwrap();
+        let (a, b) = (
+            write("a", &frame(128, 128, false)),
+            write("b", &frame(128, 128, true)),
+        );
+        let out = grid_diff(
+            &registry(),
+            &a,
+            Some(&b),
+            Some("128"),
+            Some("128"),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(out["changed_cells"], 64 * 32);
-        let right = grid_diff(&registry(), &a, Some(&b), Some("128"), Some("128"), Some("32,0,64,64"), None).unwrap();
+        let right = grid_diff(
+            &registry(),
+            &a,
+            Some(&b),
+            Some("128"),
+            Some("128"),
+            Some("32,0,64,64"),
+            None,
+        )
+        .unwrap();
         assert_eq!(right["changed_cells"], 0);
-        let same = grid_diff(&registry(), &a, Some(&a), Some("128"), Some("128"), None, None).unwrap();
+        let same = grid_diff(
+            &registry(),
+            &a,
+            Some(&a),
+            Some("128"),
+            Some("128"),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(same["changed_cells"], 0);
     }
 
@@ -209,9 +257,36 @@ mod tests {
         let a = write("c", &frame(128, 128, false));
         let r = registry();
         assert!(grid_diff(&r, &a, Some(&a), Some("100"), Some("128"), None, None).is_err());
-        assert!(grid_diff(&r, &a, Some(&a), Some("128"), Some("128"), Some("10,10,5,5"), None).is_err());
-        assert!(grid_diff(&r, &a, Some(&a), Some("128"), Some("128"), Some("1,2,3"), None).is_err());
-        assert!(grid_diff(&MasterRegistry::default(), &a, Some(&a), Some("128"), Some("128"), None, None).is_err());
+        assert!(grid_diff(
+            &r,
+            &a,
+            Some(&a),
+            Some("128"),
+            Some("128"),
+            Some("10,10,5,5"),
+            None
+        )
+        .is_err());
+        assert!(grid_diff(
+            &r,
+            &a,
+            Some(&a),
+            Some("128"),
+            Some("128"),
+            Some("1,2,3"),
+            None
+        )
+        .is_err());
+        assert!(grid_diff(
+            &MasterRegistry::default(),
+            &a,
+            Some(&a),
+            Some("128"),
+            Some("128"),
+            None,
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -222,14 +297,21 @@ mod tests {
         open.set("door_open", true);
         let actions = vec![
             GoapAction::new("get-key", 2.0).effect("has_key", true),
-            GoapAction::new("open-door", 1.0).require("has_key", true).effect("door_open", true),
+            GoapAction::new("open-door", 1.0)
+                .require("has_key", true)
+                .effect("door_open", true),
         ];
-        let input = json!({ "current": WorldState::new(), "goal": open, "actions": actions }).to_string();
+        let input =
+            json!({ "current": WorldState::new(), "goal": open, "actions": actions }).to_string();
         let out = plan_preview(&registry(), &input).unwrap();
         assert_eq!(out["steps"], json!(["get-key", "open-door"]));
         assert_eq!(out["total_cost"], 3.0);
-        let impossible = json!({ "current": WorldState::new(), "goal": have_key, "actions": [] }).to_string();
-        assert_eq!(plan_preview(&registry(), &impossible).unwrap()["reachable"], false);
+        let impossible =
+            json!({ "current": WorldState::new(), "goal": have_key, "actions": [] }).to_string();
+        assert_eq!(
+            plan_preview(&registry(), &impossible).unwrap()["reachable"],
+            false
+        );
         assert!(plan_preview(&registry(), "not json").is_err());
     }
 }
