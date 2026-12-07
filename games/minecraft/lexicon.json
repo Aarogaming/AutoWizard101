@@ -2,7 +2,7 @@
   "schema_version": 1,
   "workspace_id": "minecraft",
   "pack_revision": "mc-starter-v0.2.0",
-  "game_build_fingerprint": "auto",
+  "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
   "presets": [
     "vital_hud",
     "spatial_3d_zone",

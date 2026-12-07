@@ -1597,10 +1597,20 @@ mod tests {
             if manifest.validate_live_qualification_ready().is_err() {
                 manifest.pin_build_fingerprint(slug, sha).expect("pin");
             }
+            let expected_sha = manifest
+                .game_build_fingerprint
+                .as_deref()
+                .map(|fp| {
+                    fp.split_once("-sha256:")
+                        .map(|(_, hex)| hex)
+                        .unwrap_or(fp)
+                        .to_string()
+                })
+                .unwrap_or_else(|| sha.to_string());
             let mut world = ShadowEcsWorld::from_pack(&pack).expect("world");
             let mut lc = HostAttachmentLifecycle::new();
             let mut bb = LogicalBlackboard::new();
-            let probe = FixedProbe { sha: sha.into() };
+            let probe = FixedProbe { sha: expected_sha };
             let target = lc
                 .attach_verified(&probe, &manifest, slug, exe, 0x2000, &mut bb)
                 .expect("attach");

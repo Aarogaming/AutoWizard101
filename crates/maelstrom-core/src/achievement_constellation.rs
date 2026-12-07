@@ -352,6 +352,145 @@ impl AchievementConstellationLedger {
         Ok(resulting)
     }
 
+    /// Evaluates a `--qualify-pack` JSON receipt value (`qualification_receipt_<slug>.json`) and
+    /// credits only the foundational sub-goals whose independent step evidence passed.
+    ///
+    /// # Epistemic Rules (No Title-Screen False Positives)
+    /// - `{slug}.sight.exe_pin.t1`: requires `preflight-window.ok == true` and a 64-hex
+    ///   `image_hash` (or offline `mpck-pack-workspace` verification when `live_observe == false`).
+    /// - `{slug}.sight.wgc_liveness.t1`: requires `capture-open.ok == true` and
+    ///   `capture-frame-meta.has_frame == true` with non-zero dimensions.
+    /// - `{slug}.aegis.idle_cleanup.t1`: requires `cleanup-verify.ok == true`,
+    ///   `actuator_clean == true`, `lease_held == false`, and `os_keys_clean == true`.
+    /// - `{slug}.sight.hud_vitals.t1`: credited **only** when `in_world_hud_confirmed == true`
+    ///   AND `evaluate-sensors` measured `>= 1` non-unknown reading (prevents heuristic `bar_gauge`
+    ///   chroma thresholds on main/title menus from unlocking in-world HUD vitals!).
+    pub fn ingest_pack_qualification_json(
+        &mut self,
+        receipt_json: &serde_json::Value,
+        in_world_hud_confirmed: bool,
+    ) -> Result<Vec<(String, UnlockTier)>, String> {
+        let slug = receipt_json
+            .get("slug")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "qualification receipt missing string 'slug'".to_string())?;
+        let is_live = receipt_json
+            .get("live_observe")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let steps = receipt_json
+            .get("steps")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "qualification receipt missing 'steps' array".to_string())?;
+
+        let find_step = |name: &str| -> Option<&serde_json::Value> {
+            steps
+                .iter()
+                .find(|s| s.get("step").and_then(serde_json::Value::as_str) == Some(name))
+        };
+
+        let cleanup_ok = find_step("cleanup-verify")
+            .map(|s| {
+                s.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+                    && s["detail"]["actuator_clean"].as_bool() == Some(true)
+                    && s["detail"]["lease_held"].as_bool() == Some(false)
+                    && s["detail"]["os_keys_clean"].as_bool() == Some(true)
+            })
+            .unwrap_or(false);
+
+        let preflight_ok = if is_live {
+            find_step("preflight-window")
+                .map(|s| {
+                    let edge = &s["detail"]["edge_guards"];
+                    let uipi_clean = edge["uipi_blocked"]
+                        .as_bool()
+                        .or_else(|| s["detail"]["uipi_blocked"].as_bool())
+                        == Some(false);
+                    s.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+                        && uipi_clean
+                        && s["detail"]["image_hash"]
+                            .as_str()
+                            .map(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        } else {
+            find_step("mpck-verify")
+                .and_then(|s| s.get("ok"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        };
+
+        let wgc_ok = find_step("capture-frame-meta")
+            .map(|s| {
+                s.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+                    && s["detail"]["has_frame"].as_bool() == Some(true)
+                    && s["detail"]["width"].as_u64().unwrap_or(0) > 0
+                    && s["detail"]["height"].as_u64().unwrap_or(0) > 0
+            })
+            .unwrap_or(false);
+
+        let sensors_measured = find_step("evaluate-sensors")
+            .and_then(|s| s.get("measured_sensors"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+
+        let mut credited = Vec::new();
+        if preflight_ok {
+            let id = format!("{slug}.sight.exe_pin.t1");
+            let tier = self.record_receipt(&AchievementEvidenceReceipt {
+                node_id: id.clone(),
+                workspace_id: slug.to_string(),
+                count_delta: 1,
+                independent_witness: true,
+                cleanup_verified: cleanup_ok,
+                is_live_qualified: is_live,
+            })?;
+            credited.push((id, tier));
+        }
+
+        if preflight_ok && wgc_ok {
+            let id = format!("{slug}.sight.wgc_liveness.t1");
+            let tier = self.record_receipt(&AchievementEvidenceReceipt {
+                node_id: id.clone(),
+                workspace_id: slug.to_string(),
+                count_delta: 1,
+                independent_witness: true,
+                cleanup_verified: cleanup_ok,
+                is_live_qualified: is_live,
+            })?;
+            credited.push((id, tier));
+        }
+
+        if preflight_ok && cleanup_ok {
+            let id = format!("{slug}.aegis.idle_cleanup.t1");
+            let tier = self.record_receipt(&AchievementEvidenceReceipt {
+                node_id: id.clone(),
+                workspace_id: slug.to_string(),
+                count_delta: 1,
+                independent_witness: true,
+                cleanup_verified: true,
+                is_live_qualified: is_live,
+            })?;
+            credited.push((id, tier));
+        }
+
+        if preflight_ok && wgc_ok && in_world_hud_confirmed && sensors_measured >= 1 {
+            let id = format!("{slug}.sight.hud_vitals.t1");
+            let tier = self.record_receipt(&AchievementEvidenceReceipt {
+                node_id: id.clone(),
+                workspace_id: slug.to_string(),
+                count_delta: 1,
+                independent_witness: true,
+                cleanup_verified: cleanup_ok,
+                is_live_qualified: is_live,
+            })?;
+            credited.push((id, tier));
+        }
+
+        Ok(credited)
+    }
+
     fn recompute_bridge_unlocks(&mut self) {
         let bridge_ids: Vec<String> = self
             .nodes
@@ -1259,5 +1398,77 @@ mod tests {
                 .effective_tier(),
             UnlockTier::LiveUnlocked
         );
+    }
+
+    #[test]
+    fn ingest_pack_qualification_json_withholds_hud_vitals_until_in_world_hud_confirmed() {
+        let receipt = serde_json::json!({
+            "slug": "minecraft",
+            "live_observe": true,
+            "ok": true,
+            "steps": [
+                {
+                    "step": "preflight-window",
+                    "ok": true,
+                    "detail": {
+                        "edge_guards": {
+                            "uipi_blocked": false,
+                            "hdr_display_active": true
+                        },
+                        "image_hash": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e"
+                    }
+                },
+                {
+                    "step": "capture-frame-meta",
+                    "ok": true,
+                    "detail": {
+                        "has_frame": true,
+                        "width": 2562,
+                        "height": 1390
+                    }
+                },
+                {
+                    "step": "evaluate-sensors",
+                    "ok": true,
+                    "measured_sensors": 2
+                },
+                {
+                    "step": "cleanup-verify",
+                    "ok": true,
+                    "detail": {
+                        "actuator_clean": true,
+                        "lease_held": false,
+                        "os_keys_clean": true
+                    }
+                }
+            ]
+        });
+
+        let mut title_ledger = AchievementConstellationLedger::canonical().expect("canonical");
+        let title_credited = title_ledger
+            .ingest_pack_qualification_json(&receipt, false)
+            .expect("title screen ingest");
+        assert_eq!(title_credited.len(), 3);
+        assert!(title_credited
+            .iter()
+            .all(|(id, tier)| *tier == UnlockTier::LiveUnlocked
+                && id != "minecraft.sight.hud_vitals.t1"));
+        assert_eq!(
+            title_ledger
+                .progress("minecraft.sight.hud_vitals.t1")
+                .map(NodeProgress::effective_tier),
+            Some(UnlockTier::Locked),
+            "title-screen capture must NOT unlock in-world hud_vitals.t1"
+        );
+
+        let mut world_ledger = AchievementConstellationLedger::canonical().expect("canonical");
+        let world_credited = world_ledger
+            .ingest_pack_qualification_json(&receipt, true)
+            .expect("in-world ingest");
+        assert_eq!(world_credited.len(), 4);
+        assert!(world_credited
+            .iter()
+            .any(|(id, tier)| id == "minecraft.sight.hud_vitals.t1"
+                && *tier == UnlockTier::LiveUnlocked));
     }
 }

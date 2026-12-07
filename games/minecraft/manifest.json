@@ -4,7 +4,7 @@
   "pack_revision": "mc-starter-v0.2.0",
   "archetype": "3d-action",
   "engine_compat": "0.1.0",
-  "game_build_fingerprint": "auto",
+  "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
   "default_reversibility": "Reversible",
   "keep_out_semantics": [
     "delete",

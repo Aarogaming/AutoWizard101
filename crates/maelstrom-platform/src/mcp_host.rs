@@ -762,6 +762,12 @@ pub struct InspectAchievementConstellationArgs {
     /// Maximum recommended frontier sub-goals to return (defaults to `8`).
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Optional paths to `qualification_receipt_<slug>.json` files to evaluate into the ledger.
+    #[serde(default)]
+    pub qualification_receipt_paths: Vec<String>,
+    /// Whether in-world HUD presence was independently confirmed for those receipts (defaults to `false`).
+    #[serde(default)]
+    pub in_world_hud_confirmed: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -4502,13 +4508,15 @@ impl MaelstromMcpServer {
         }
     }
 
-    /// Queries [`maelstrom_core::achievement_constellation::InspectAchievementConstellation`] (`Observe`).
+    /// Queries [`maelstrom_core::achievement_constellation::InspectAchievementConstellation`] (`Observe`),
+    /// optionally scoring supplied `qualification_receipt_<slug>.json` files into a stateful ledger view.
     pub fn inspect_achievement_constellation_sync(
         &self,
         args: &InspectAchievementConstellationArgs,
     ) -> String {
         use maelstrom_core::achievement_constellation::{
-            ConstellationInspector, ConstellationQuery, InspectAchievementConstellation,
+            AchievementConstellationLedger, ConstellationInspector, ConstellationQuery,
+            InspectAchievementConstellation, UnlockTier,
         };
         if let Err(denied) = self.authorize_tool("inspect_achievement_constellation") {
             return denied;
@@ -4521,6 +4529,67 @@ impl MaelstromMcpServer {
             .unwrap_or("minecraft")
             .to_string();
         let limit = args.limit.unwrap_or(8).clamp(1, 32);
+
+        if !args.qualification_receipt_paths.is_empty() {
+            let mut ledger = match AchievementConstellationLedger::canonical() {
+                Ok(l) => l,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            };
+            let in_world = args.in_world_hud_confirmed.unwrap_or(false);
+            let mut credited_nodes: Vec<serde_json::Value> = Vec::new();
+            for raw_path in &args.qualification_receipt_paths {
+                let text = match std::fs::read_to_string(raw_path) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("read receipt '{raw_path}': {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                let val: serde_json::Value = match serde_json::from_str(&text) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("parse receipt '{raw_path}': {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                match ledger.ingest_pack_qualification_json(&val, in_world) {
+                    Ok(items) => {
+                        for (node_id, tier) in items {
+                            credited_nodes.push(serde_json::json!({
+                                "receipt_path": raw_path,
+                                "node_id": node_id,
+                                "tier": tier,
+                            }));
+                        }
+                    }
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("ingest receipt '{raw_path}': {e}")
+                        })
+                        .to_string()
+                    }
+                }
+            }
+            let summary = ledger.summarize();
+            let frontier =
+                ledger.recommend_frontier_for_workspace(&ws, UnlockTier::LiveUnlocked, limit);
+            return serde_json::json!({
+                "ok": true,
+                "workspace_id": ws,
+                "in_world_hud_confirmed": in_world,
+                "credited_nodes": credited_nodes,
+                "summary": summary,
+                "recommended_frontier": frontier,
+            })
+            .to_string();
+        }
 
         let mut master = maelstrom_core::data_service::MasterRegistry::default();
         if let Err(e) = master.register(maelstrom_core::module_registries::STACK) {
@@ -5847,6 +5916,8 @@ mod tests {
             &observe.inspect_achievement_constellation_sync(&InspectAchievementConstellationArgs {
                 workspace_id: Some("minecraft".into()),
                 limit: Some(5),
+                qualification_receipt_paths: Vec::new(),
+                in_world_hud_confirmed: None,
             }),
         )
         .unwrap();
