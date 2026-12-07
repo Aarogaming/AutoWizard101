@@ -16,3 +16,7 @@ Run the Slices A–D compiler, milestone-session, tuner, and holdout test suite 
 ```powershell
 cargo test -p maelstrom-platform --lib mc_achievement_ops --locked
 ```
+
+## Specialized Robotics Test Tracks (`robotics_test_tracks.json`)
+
+Six curated **Java Edition** seeds in [robotics_test_tracks.json](robotics_test_tracks.json) isolate distinct failure modes—low-friction ice-boat drift (`-62987873005198693`), multi-island water crossings (`482838561269378721`), 3D verticality & daylight-to-darkness mineshaft drift (`-5815759509554359052`), tight-quarters Trial Chamber combat & `TON` cooldowns (`-4214219318972524774`), Deep Dark `XIO` stealth suppression (`7980363013909395816`), and desert scarcity & TNT trap avoidance (`4571223105962777273`)—mapped to target Constellation nodes.

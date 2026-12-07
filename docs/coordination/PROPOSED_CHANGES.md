@@ -1080,4 +1080,43 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 3. **Wave E3 — Control Plane Observability (`maelstrom-ide`):**
    Build `PROP-STUDIO-ECS-INSPECTOR-01` in `crates/maelstrom-ide/src/studio_shell.rs` (disjoint `presentation` ring) with headless `egui` unit tests covering `Confirmed`, `NeedsRecheck`, `ExternalPrior` quarantine, and multi-span scrubbing.
 
+---
+
+## 2026-12-07 Session Harvest — 1-Click Tray Pipe Supervisor, Remote/Mobile Gateway, Contract-Gated Studio Steward, & 3-Locality Intelligence Provider (HEAD `06229d5c`)
+
+### Extracted Proposals (2026-12-07)
+
+#### `PROP-TRAY-SUPERVISOR-01` — 1-click `WinSta0\Default` taskbar tray supervisor, shadow-binary hot-reload, and cross-environment MCP-to-pipe bridge (`proposed`)
+- Layer: control / bootstrap (`crates/maelstrom-platform/src/{tray_host.rs, runner_main.rs, deck_pipe_server.rs, rust_installer.rs}`).
+- Intent: Desktop/Start-Menu `WinSta0\Default` tray supervisor (`TrayHostController`, zero `schtasks`) spawning `--serve-pipe ... --with-ll-hooks` from a shadow copy (`maelstrom-runner-live.exe`) so rebuilds never hit Windows `.exe` locks; adds hash-verified `"host-reload"` pipe verb (refuses reload while `lease_held` or `!actuator_clean`, swaps verified binary, preserves durable journals) and exposes the deterministic named pipe to both local Studio and sandboxed agents (`--serve-mcp`).
+- Evidence gate: Offline SHA-256 verification before swap, refusal while lease/keys active, journal continuity across reload, and unsigned/tampered binary rejection.
+- Duplication: Extends `tray_host.rs`, `deck_pipe_server.rs`, and `rust_installer.rs`; preserves single `UserInputLease`.
+- Status: proposed.
+
+#### `PROP-REMOTE-GATEWAY-01` — authenticated Tailscale/TLS "Remote Play" and mobile companion gateway (`proposed`)
+- Layer: control (`crates/maelstrom-platform/src/{data_server.rs, deck_pipe_server.rs, mcp_host.rs}`).
+- Intent: Opt-in authenticated gateway in front of `LoopbackBroadcastServer` and `RustJobDeckHost::handle_command` (bound to Tailscale/WireGuard or paired mTLS/Bearer QR/PIN device tokens — never unauthenticated raw LAN TCP). Maps paired devices to `McpToolPrivilege` ceilings (`Observe` live HUD/Constellation/SoM stream; `Propose` card stacking, `deck-add`/`deck-remove`, schedule edits, `pause`/`stop`; gated `Actuate`). Local human sovereignty always wins (`<50 ms` `WH_KEYBOARD_LL`/`WH_MOUSE_LL` takeover, `Escape` hard-stop, `F12` Boss-Key, 60s wait-for-focus + 3s countdown, and `keep_out_semantics`). Any future TLS/WebSocket crate in `control` requires a 4-vector rubric verdict first (`0/0/0/0` preserved in `kernel`).
+- Evidence gate: Unauthenticated/expired/under-privileged token rejection (`0` mutations), `EgressPolicy::LocalOnly` binding check, `<50 ms` remote `stop` key release, and local `human_takeover`/`hard_stop` overriding remote `Actuate`.
+- Duplication: Reuses `RustJobDeckHost` JSON contracts and `LoopbackBroadcastServer`; zero second mobile API or second input owner.
+- Status: proposed.
+
+#### `PROP-STUDIO-STEWARD-01` — contract-gated in-house Studio Steward (`StewardContextSnapshot -> StewardProposal`) and 3-locality intelligence provider router (`SameHost | RemoteHost | RemoteService`) (`proposed`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{intelligence_ladder.rs, privacy_gate.rs, virtual_patch.rs, replay_scorecard.rs}`) + control provider router (`crates/maelstrom-platform/src/{menu_vlm.rs, steward_provider.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent:
+  - **Contract-Only Foreman:** Context-injected (`StudioView`, `playhead_tick`, `MarionetteDetent`/`OnboardPermissionMode`, selected `CardSpec`/`BuildSpec`, recent Dashcam ring-buffer faults, active `NativeLabel` leaves) emitting typed `StewardProposal` diffs (`Explain`, `PatchCard`, `PatchTuningTable`, `TagReplaySpan`, `TriageEvidenceBatch`) — never raw OS input. Every `PatchCard`/`PatchTuningTable` stages as `BindingStatus::Candidate` (`CandidatePatchSet`), runs offline shadow replay (`replay_scorecard.rs`) before rendering inline (`Preview in Shadow` / `Apply to Draft` / `Discard`), and passes `TruthGateInput` (ignoring `reported_model_confidence`).
+  - **3-Locality Intelligence Provider Router (Pattern-Ported from Aaroneous & Devtools `steward`):** Routes `StewardToolCall` across `SameHost` (`127.0.0.1` Ollama/STT, gated by `steward::model_hub`-style VRAM/RAM + game/WGC headroom arithmetic and `devtools_ops::management` quiet windows), `RemoteHost` (private LAN `192.168.*`/`10.*` or allowlisted Tailscale `100.64.0.0/10` secondary Ubuntu GPU/STT node — zero local GPU contention, permitted under `EgressPolicy::LocalOnly`), and `RemoteService` (HTTPS frontier APIs — Gemini/Claude/OpenAI-compatible, hard-blocked under `EgressPolicy::LocalOnly` or `ContentRating::Nsfw`, PII/path-redacted via `repro_redact_text` under `Standard`, with automatic `RemoteService -> RemoteHost -> SameHost -> Tier0..Tier2` fallback). Uses `steward::local_verification`-style numbered job attempts to drop stale replies when playhead/revision advances.
+  - **Progressive UI Presence:** Phase 1 ships zero-clutter text `Ctrl+K` inline command bar + 320px collapsible Steward drawer in `studio_shell.rs` (and mobile text check-ins via `PROP-REMOTE-GATEWAY-01`); Phase 2 adds opt-in `Ctrl+Space` push-to-talk STT replay tagging (`TagReplaySpan`) in `CO-PILOT` mode.
+- Evidence gate: `EgressPolicy` unit tests (`LocalOnly` allows `SameHost` + allowlisted `RemoteHost` LAN/Tailscale and blocks `RemoteService` with `0` bytes sent), `SameHost` VRAM headroom refusal test, `Candidate`-only diff + shadow replay pass-rate attachment test, and stale-attempt rejection test.
+- Duplication: Unifies `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `vlm_som_compositor.rs`, `virtual_patch.rs`, `studio_shell.rs`, and pattern imports from `docs/AARONEOUS_MAELSTROM_REUSE_REVIEW.md` with zero cross-repo Cargo dependency.
+- Status: proposed.
+
+### 3-Way Reality Audit Table (2026-12-07)
+
+| Proposal | Already Real in Rust / Reviewed in Docs | Exact Missing Delta |
+| --- | --- | --- |
+| `PROP-TRAY-SUPERVISOR-01` | `tray_host.rs` (`TrayHostController`), `runner_main.rs` (`--serve-pipe`), `rust_installer.rs` | Shadow-binary launcher (`maelstrom-runner-live.exe`), SHA-256-verified `"host-reload"` verb, and desktop/Start-Menu 1-click entry. |
+| `PROP-REMOTE-GATEWAY-01` | `LoopbackBroadcastServer` (`--broadcast-port`), `RustJobDeckHost::handle_command`, `McpToolPrivilege` | Authenticated Tailscale/TLS WebSocket gateway, QR/PIN device pairing, and mobile `Observe`/`Propose`/gated-`Actuate` client. |
+| `PROP-STUDIO-STEWARD-01` | `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `virtual_patch.rs`, `studio_shell.rs`, `AARONEOUS_MAELSTROM_REUSE_REVIEW.md` | `StewardContextSnapshot`/`StewardProposal` contracts, 3-locality `IntelligenceEndpointSpec` router (`SameHost`/`RemoteHost`/`RemoteService`), `Ctrl+K` + drawer UI, and Phase 2 `Ctrl+Space` STT tagging. |
+
+
 
