@@ -278,6 +278,9 @@ pub struct StudioShellState {
     /// Offline Dueling Diego observer & validated report store state (`Launch Diego Observer.cmd`).
     #[serde(default)]
     pub diego_observer: DiegoObserverPaneState,
+    /// Read-only Shadow-ECS, `[A#]` affordance, `TrustLevel` prior, and Action-Span Scrubber inspector (`PROP-STUDIO-ECS-INSPECTOR-01`).
+    #[serde(default)]
+    pub shadow_ecs_inspector: ShadowEcsInspectorState,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -384,6 +387,57 @@ impl Default for DiegoObserverPaneState {
     }
 }
 
+/// Single recorded action span (`Frame_Before -> Affordance -> Causal Delta`) for time-travel scrubbing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionSpanEntry {
+    pub span_id: u64,
+    pub macro_phase: String,
+    pub chosen_mark: String,
+    pub causal_delta: String,
+    pub dirty_multiradix_cells: u32,
+}
+
+/// Read-only Studio inspector state for 5-Domain `ShadowEcsWorld`, `[A#]` affordances,
+/// `TrustLevel` priors, `PrimingTier`, and Action-Span scrubbing (`PROP-STUDIO-ECS-INSPECTOR-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadowEcsInspectorState {
+    pub lexicon_path_input: String,
+    pub workspace_id: String,
+    pub priming_tier: String,
+    pub macro_phase: String,
+    pub topology_label: String,
+    pub entity_count: usize,
+    pub dual_plane_nodes: usize,
+    pub recheck_nodes: usize,
+    pub keep_out_nodes: usize,
+    pub active_affordances: Vec<String>,
+    pub prior_trust_summary: String,
+    pub spans: Vec<ActionSpanEntry>,
+    pub span_cursor: usize,
+    pub last_status: Option<String>,
+}
+
+impl Default for ShadowEcsInspectorState {
+    fn default() -> Self {
+        Self {
+            lexicon_path_input: "games/w101/lexicon.json".to_string(),
+            workspace_id: "w101".to_string(),
+            priming_tier: "Tier1FullPrimed".to_string(),
+            macro_phase: "Unknown".to_string(),
+            topology_label: "Unknown / Unknown".to_string(),
+            entity_count: 0,
+            dual_plane_nodes: 0,
+            recheck_nodes: 0,
+            keep_out_nodes: 0,
+            active_affordances: Vec::new(),
+            prior_trust_summary: "total=0 verified=0 stale=0 quarantined=0".to_string(),
+            spans: Vec::new(),
+            span_cursor: 0,
+            last_status: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct BuildSpecVisualizerState {
     pub loaded_specs: Vec<maelstrom_core::universal_goal::BuildSpec>,
@@ -480,6 +534,7 @@ impl Default for StudioShellState {
             episode_timeline: EpisodeTimelineState::default(),
             recording_workbench: RecordedEncounterWorkbenchState::default(),
             diego_observer: DiegoObserverPaneState::default(),
+            shadow_ecs_inspector: ShadowEcsInspectorState::default(),
         }
     }
 }
@@ -2220,6 +2275,192 @@ impl StudioShellState {
                 ui.label(st);
             }
         });
+
+        ui.separator();
+        self.render_shadow_ecs_inspector_panel(ui);
+    }
+
+    /// Loads a `lexicon.json` offline, synthesizes `[A#]` affordances, audits `ExternalPriorStore`,
+    /// projects into `MultiRadixStateFrame`, and appends a scrubbable [`ActionSpanEntry`].
+    pub fn inspect_shadow_ecs_offline(
+        &mut self,
+        lexicon_path: &str,
+        world: &maelstrom_core::native_lexicon::ShadowEcsWorld,
+        priors: &maelstrom_core::external_prior::ExternalPriorStore,
+        priming_tier: maelstrom_core::engine_profiler::PrimingTier,
+    ) {
+        let summary = world.summary();
+        let affordances = world.synthesize_affordances();
+        let intent =
+            maelstrom_core::native_lexicon::EmulatorBrain::select_intent(world, &affordances);
+        let mut frame = maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new();
+        let tick = (self.shadow_ecs_inspector.spans.len() as u64) + 1;
+        world.project_to_multiradix(tick, &affordances, &mut frame);
+        let dirty = frame.popcnt_dirty_ro_cells();
+
+        let prior_sum = priors.summary();
+        let recheck_nodes = world
+            .query(&maelstrom_core::native_lexicon::EcsQuery::new())
+            .into_iter()
+            .filter(|n| {
+                matches!(
+                    n.epistemic_state,
+                    maelstrom_core::native_lexicon::NodeEpistemicState::NeedsRecheck { .. }
+                )
+            })
+            .count();
+        let keep_out_nodes = world
+            .query(&maelstrom_core::native_lexicon::EcsQuery::new())
+            .into_iter()
+            .filter(|n| n.keep_out)
+            .count();
+
+        let st = &mut self.shadow_ecs_inspector;
+        st.lexicon_path_input = lexicon_path.to_string();
+        st.workspace_id = summary.workspace_id;
+        st.priming_tier = format!("{priming_tier:?}");
+        st.macro_phase = world.macro_phase.ribbon_name().to_string();
+        st.topology_label = format!("{:?} / {:?}", world.topology.space, world.topology.time);
+        st.entity_count = summary.entity_count;
+        st.dual_plane_nodes = summary.dual_plane_node_count;
+        st.recheck_nodes = recheck_nodes;
+        st.keep_out_nodes = keep_out_nodes;
+        st.active_affordances = affordances
+            .iter()
+            .map(|a| format!("[A{}] {} -> {}", a.mark_id, a.category_tag, a.target_path))
+            .collect();
+        st.prior_trust_summary = format!(
+            "total={} verified={} unverified_or_stale={} quarantined={}",
+            prior_sum.total_priors,
+            prior_sum.verified_count,
+            prior_sum.unverified_or_stale_count,
+            prior_sum.quarantined_count
+        );
+        st.spans.push(ActionSpanEntry {
+            span_id: tick,
+            macro_phase: st.macro_phase.clone(),
+            chosen_mark: format!("A{} ({})", intent.mark_id, intent.rationale),
+            causal_delta: format!(
+                "entities={} recheck={} keep_out={}",
+                summary.entity_count, recheck_nodes, keep_out_nodes
+            ),
+            dirty_multiradix_cells: dirty,
+        });
+        st.span_cursor = st.spans.len().saturating_sub(1);
+        st.last_status = Some(format!(
+            "inspected {} ({} entities, {} affordances, {} dirty tensor cells)",
+            st.workspace_id,
+            st.entity_count,
+            st.active_affordances.len(),
+            dirty
+        ));
+    }
+
+    /// Loads `lexicon.json` from disk offline and updates `shadow_ecs_inspector`.
+    pub fn load_shadow_ecs_lexicon_file(&mut self, lexicon_path: &str) -> Result<String, String> {
+        let raw = std::fs::read_to_string(lexicon_path)
+            .map_err(|e| format!("read {lexicon_path}: {e}"))?;
+        let pack = maelstrom_core::native_lexicon::GameLexiconPack::from_json(&raw)?;
+        let world = maelstrom_core::native_lexicon::ShadowEcsWorld::from_pack(&pack)?;
+        let priors = maelstrom_core::external_prior::ExternalPriorStore::new();
+        let tier = match world.process_mode {
+            maelstrom_core::native_lexicon::ProcessAdapterMode::MemoryAndUiTree
+            | maelstrom_core::native_lexicon::ProcessAdapterMode::SaveAndPackageOnly => {
+                maelstrom_core::engine_profiler::PrimingTier::Tier1FullPrimed
+            }
+            maelstrom_core::native_lexicon::ProcessAdapterMode::Unsupported => {
+                maelstrom_core::engine_profiler::PrimingTier::Tier2SurfacePrimed
+            }
+        };
+        self.inspect_shadow_ecs_offline(lexicon_path, &world, &priors, tier);
+        Ok(self
+            .shadow_ecs_inspector
+            .last_status
+            .clone()
+            .unwrap_or_default())
+    }
+
+    /// Moves the Action-Span Scrubber cursor safely within bounds.
+    pub fn scrub_action_span(&mut self, index: usize) -> Option<&ActionSpanEntry> {
+        if self.shadow_ecs_inspector.spans.is_empty() {
+            return None;
+        }
+        let clamped = index.min(self.shadow_ecs_inspector.spans.len() - 1);
+        self.shadow_ecs_inspector.span_cursor = clamped;
+        self.shadow_ecs_inspector.spans.get(clamped)
+    }
+
+    /// Renders the read-only Shadow-ECS, `[A#]` affordances, `TrustLevel` priors, and Span Scrubber panel.
+    pub fn render_shadow_ecs_inspector_panel(&mut self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.label("Shadow-ECS, [A#] Affordances & Action-Span Scrubber (Observe-Only)");
+            ui.horizontal(|ui| {
+                ui.label("Lexicon:");
+                ui.text_edit_singleline(&mut self.shadow_ecs_inspector.lexicon_path_input);
+                if ui.button("Inspect Lexicon").clicked() {
+                    let path = self.shadow_ecs_inspector.lexicon_path_input.clone();
+                    if let Err(err) = self.load_shadow_ecs_lexicon_file(&path) {
+                        self.shadow_ecs_inspector.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+            ui.label(format!(
+                "Workspace: {} | Tier: {} | Phase: {} | Topology: {}",
+                self.shadow_ecs_inspector.workspace_id,
+                self.shadow_ecs_inspector.priming_tier,
+                self.shadow_ecs_inspector.macro_phase,
+                self.shadow_ecs_inspector.topology_label
+            ));
+            ui.label(format!(
+                "Entities: {} (dual-plane: {}, NeedsRecheck: {}, keep_out: {})",
+                self.shadow_ecs_inspector.entity_count,
+                self.shadow_ecs_inspector.dual_plane_nodes,
+                self.shadow_ecs_inspector.recheck_nodes,
+                self.shadow_ecs_inspector.keep_out_nodes
+            ));
+            ui.label(format!(
+                "ExternalPriors: {}",
+                self.shadow_ecs_inspector.prior_trust_summary
+            ));
+            for aff in &self.shadow_ecs_inspector.active_affordances {
+                ui.monospace(aff);
+            }
+            if !self.shadow_ecs_inspector.spans.is_empty() {
+                let max_idx = self.shadow_ecs_inspector.spans.len() - 1;
+                ui.horizontal(|ui| {
+                    if ui.button("< Prev Span").clicked() {
+                        let next = self.shadow_ecs_inspector.span_cursor.saturating_sub(1);
+                        self.scrub_action_span(next);
+                    }
+                    ui.label(format!(
+                        "Span {}/{}",
+                        self.shadow_ecs_inspector.span_cursor + 1,
+                        max_idx + 1
+                    ));
+                    if ui.button("Next Span >").clicked() {
+                        let next = (self.shadow_ecs_inspector.span_cursor + 1).min(max_idx);
+                        self.scrub_action_span(next);
+                    }
+                });
+                if let Some(span) = self
+                    .shadow_ecs_inspector
+                    .spans
+                    .get(self.shadow_ecs_inspector.span_cursor)
+                {
+                    ui.monospace(format!(
+                        "#{} [{}] -> {} | {} (dirty_cells={})",
+                        span.span_id,
+                        span.macro_phase,
+                        span.chosen_mark,
+                        span.causal_delta,
+                        span.dirty_multiradix_cells
+                    ));
+                }
+            }
+            if let Some(ref st) = self.shadow_ecs_inspector.last_status {
+                ui.label(st);
+            }
+        });
     }
 }
 
@@ -3172,5 +3413,114 @@ mod tests {
         assert!(eval_msg.contains("dispatches=0"), "{eval_msg}");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_shadow_ecs_inspector_and_span_scrubber_ui() {
+        use maelstrom_core::engine_profiler::PrimingTier;
+        use maelstrom_core::external_prior::{
+            ExternalPrior, ExternalPriorStore, PriorKind, PriorProvenance, PriorSourceKind,
+            TrustLevel,
+        };
+        use maelstrom_core::logical_contract::{
+            AttachmentPlane, LogicalKey, LogicalValue, Observation,
+        };
+        use maelstrom_core::native_lexicon::{
+            GameLexiconPack, MacroPhase, NativeLabel, ShadowEcsWorld, SpaceModel,
+            SpaceTimeTopology, TimeModel,
+        };
+
+        let mut shell = StudioShellState::default();
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let w101_lex_path = repo_root.join("games/w101/lexicon.json");
+        let msg = shell
+            .load_shadow_ecs_lexicon_file(&w101_lex_path.display().to_string())
+            .expect("load w101 lexicon");
+        assert!(msg.contains("inspected w101"), "{msg}");
+        assert_eq!(shell.shadow_ecs_inspector.spans.len(), 1);
+
+        // Second span: ActiveExploration + NeedsRecheck + quarantined prior.
+        let raw = std::fs::read_to_string(&w101_lex_path).expect("read");
+        let pack = GameLexiconPack::from_json(&raw).expect("pack");
+        let mut world = ShadowEcsWorld::from_pack(&pack).expect("world");
+        world.macro_phase = MacroPhase::ActiveExploration;
+        world.topology = SpaceTimeTopology {
+            space: SpaceModel::FreeRoam3D,
+            time: TimeModel::RealTime,
+        };
+        world
+            .ingest_observation(&Observation {
+                key: LogicalKey::new("vital.health_ratio").unwrap(),
+                value: LogicalValue::Float(0.95),
+                plane: AttachmentPlane::Surface,
+                timestamp_ns: 1_000,
+                source: "surface.gauge".into(),
+                epoch_generation: 1,
+            })
+            .unwrap();
+        world
+            .ingest_observation(&Observation {
+                key: LogicalKey::new("backend.vital.health_ratio").unwrap(),
+                value: LogicalValue::Float(0.25),
+                plane: AttachmentPlane::Process,
+                timestamp_ns: 1_005,
+                source: "marionette.ui_tree".into(),
+                epoch_generation: 1,
+            })
+            .unwrap();
+        world.reconcile_planes(1_010, 500_000);
+
+        let mut priors = ExternalPriorStore::new();
+        let sha = "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960";
+        priors
+            .insert(ExternalPrior {
+                id: 1,
+                trust: TrustLevel::ExternalPrior,
+                provenance: PriorProvenance {
+                    source_id: 11,
+                    source_uri: "https://wiki.example/1".into(),
+                    source_kind: PriorSourceKind::WikiCatalog,
+                    app_version_sha256: sha.into(),
+                    confirmations: 0,
+                    contradictions: 0,
+                    ingested_at_ms: 10,
+                },
+                kind: PriorKind::StaticFact {
+                    target_archetype: "w101:high_loremagus".into(),
+                    component: Some(NativeLabel::parse("reality.tier.boss").unwrap()),
+                    property_key: None,
+                    property_value: None,
+                },
+            })
+            .unwrap();
+        priors
+            .record_evidence(1, false, AttachmentPlane::Process, sha)
+            .unwrap();
+
+        shell.inspect_shadow_ecs_offline(
+            "games/w101/lexicon.json",
+            &world,
+            &priors,
+            PrimingTier::Tier1FullPrimed,
+        );
+        assert_eq!(shell.shadow_ecs_inspector.recheck_nodes, 1);
+        assert!(shell
+            .shadow_ecs_inspector
+            .prior_trust_summary
+            .contains("quarantined=1"));
+        assert_eq!(shell.shadow_ecs_inspector.spans.len(), 2);
+        assert_eq!(shell.scrub_action_span(0).unwrap().span_id, 1);
+        assert_eq!(shell.scrub_action_span(1).unwrap().span_id, 2);
+
+        // Headless egui render check (zero panics).
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                shell.render_shadow_ecs_inspector_panel(ui);
+            });
+        });
     }
 }
