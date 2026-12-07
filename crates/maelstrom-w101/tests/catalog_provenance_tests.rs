@@ -7,6 +7,7 @@ use maelstrom_w101::catalog_provenance::{CatalogProvenance, STATUS_UNVERIFIED};
 use maelstrom_w101::fishing_domain::FishingCatalogPack;
 use maelstrom_w101::gardening_session_orchestrator::GardeningAndBazaarCatalogPack;
 use maelstrom_w101::pet_pavilion_orchestrator::PetAndChestCatalogPack;
+use maelstrom_w101::pet_talent_calculator::PetTalentCatalogPack;
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -68,6 +69,11 @@ fn w101_catalogs_label_every_field_and_match_their_exports() {
         "pet and chest",
         serde_json::to_value(PetAndChestCatalogPack::w101_default()).unwrap(),
         "pet_and_chest_catalog.json",
+    );
+    check(
+        "pet talents",
+        serde_json::to_value(PetTalentCatalogPack::w101_default()).unwrap(),
+        "pet_talents.json",
     );
 }
 
