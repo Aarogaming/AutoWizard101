@@ -1121,6 +1121,30 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 - Duplication: Extends `studio_shell.rs`, `intelligence_ladder.rs`, `external_prior.rs`, and `resident_data_plane.rs` with zero second UI or second runtime.
 - Status: proposed.
 
+#### `PROP-EPIGENETIC-TRAITS-01` — `TraitArtifact` inheritance binding, GBNF symbol transducer, perceptual embedding cache, & offline consolidation (`proposed`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{intelligence_ladder.rs, native_lexicon.rs, external_prior.rs, ternary_hdc.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`).
+- Intent:
+  - **Unified `TraitArtifact` & Fitness Pruning:** Bind symbolic `LogicRung` ASTs, View C 2D tuning surfaces, memory-mapped micro-model weights (`1M–25M` SSM/MLP/ONNX), and hierarchical LoRA/prefix pointers under one `TraitArtifact` envelope governed by evolutionary Fitness (`postcondition_hits / invocations`, latency, human overrides) and `MarionetteDetent` ceilings.
+  - **Dynamic GBNF & Semantic Transducer:** Compile active `NativeLabel` / `CardSpec` schemas into GBNF/JSON-Schema grammars at request time, and translate internal `u32` IDs/addresses <-> semantic paths (`obs.vital.health_ratio`) at the model boundary.
+  - **Perceptual Embedding Cache & Offline Consolidation:** Sub-5ms associative nearest-neighbor reflex short-circuit (`ternary_hdc.rs` / embedding index) before waking System-2 VLMs; idle/offline consolidation runs contrastive negative mining (`Deny`/`Correct` verdicts), symbolic `JSR` compression, and golden-replay canary gating, stamping every artifact with `ModelHash + AdapterLineage + PromptSchemaVersion`.
+- Evidence gate: Dynamic GBNF schema round-trip, `u32 <-> NativeLabel` transducer parity, fitness-score suppression on repeated misfire, and golden-replay canary refusal on regression.
+- Duplication: Extends `intelligence_ladder.rs`, `ternary_hdc.rs`, `external_prior.rs`, and `mpck_tools.rs`; zero bundled weights.
+- Status: proposed.
+
+#### `PROP-VALENCE-GOVERNOR-01` — homeostatic `ValenceState` + `IntentAllocation` runtime modulation & synaptic advantage tagging (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/{intelligence_ladder.rs, anytime_budget.rs, native_lexicon.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent: Separate deterministic/model weights from a 60Hz **Homeostatic Governor** (`IntentAllocation` operator stance weights `[survival, speed, yield, stealth, curiosity]` + `ValenceState` `[pain_level, award_momentum, epistemic_uncertainty]`). Outputs `GovernorFrame` (`reflex_vs_deliberative_ratio`, `caution_threshold_scale`, and routing bias logits) so the exact same Deck/specialist roster shifts smoothly between fast compiled Rust/SSM overdrive and careful System-2 deliberation, and tightens survival thresholds under `pain_level` spikes without recompiling. Stamps `(IntentAllocation, ValenceState, ΔValence)` onto `.mpck` frames as advantage weights for offline consolidation.
+- Evidence gate: Deterministic governor tests proving `pain_level` spikes raise `caution_threshold_scale` and shift `reflex_vs_deliberative_ratio` toward caution, `IntentAllocation` presets alter routing cleanly, and `.mpck` round-trips advantage metadata.
+- Duplication: Extends `intelligence_ladder.rs` and `anytime_budget.rs`.
+- Status: proposed.
+
+#### `PROP-EGOCENTRIC-UMWELT-01` — first-person `EgocentricFrame`, `RealityMode` phase switch, & predictive-coding efference copy (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/{native_lexicon.rs, multi_radix_frame.rs}`) + control (`crates/maelstrom-platform/src/attachment_lifecycle.rs`).
+- Intent: Project fused Maelstrom (exteroception) + Marionette (interoception/proprioception) telemetry into a first-person `EgocentricFrame` (`RealityMode::{EmbodiedAvatar, DiegeticInterface, DesktopMetaSpace}`) using body-relative polar `RelativePercept` coordinates `(distance_norm, angle_rad_from_gaze, elevation_norm)` rather than raw screen `(x, y)` pixels during in-world play. Pairs motor commands with a lightweight forward efference copy (`agency_discrepancy` in `[0.0, 1.0]`) to detect stuns, focus loss, or snags immediately and escalate `epistemic_uncertainty`.
+- Evidence gate: Body-relative polar projection tests across `EmbodiedAvatar` vs `DiegeticInterface` vs `DesktopMetaSpace` transitions, and `agency_discrepancy` escalation on commanded-vs-observed motion mismatch.
+- Duplication: Extends `native_lexicon.rs` (`MacroPhase` + `SpaceTimeTopology`) and `attachment_lifecycle.rs`.
+- Status: proposed.
+
 ### 3-Way Reality Audit Table (2026-12-07)
 
 | Proposal | Already Real in Rust / Reviewed in Docs | Exact Missing Delta |
@@ -1129,6 +1153,9 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 | `PROP-REMOTE-GATEWAY-01` | `LoopbackBroadcastServer` (`--broadcast-port`), `RustJobDeckHost::handle_command`, `McpToolPrivilege` | Authenticated Tailscale/TLS WebSocket gateway, QR/PIN device pairing, and mobile `Observe`/`Propose`/gated-`Actuate` client. |
 | `PROP-STUDIO-STEWARD-01` | `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `virtual_patch.rs`, `studio_shell.rs`, `AARONEOUS_MAELSTROM_REUSE_REVIEW.md` | `StewardContextSnapshot`/`StewardProposal` contracts, 3-locality `IntelligenceEndpointSpec` router (`SameHost`/`RemoteHost`/`RemoteService`), `Ctrl+K` + drawer UI, and Phase 2 `Ctrl+Space` STT tagging. |
 | `PROP-STUDIO-PROGRESSIVE-UI-01` | `studio_shell.rs`, `intelligence_ladder.rs`, `external_prior.rs`, `resident_data_plane.rs` (`ArcSwap`), `memory_plane.rs` | `UserExperienceRing` (`Player..Architect`) viewport filter, `EnvironmentCapabilities` startup probe, plain-English fault translator, and `/cortex/universal/` prior split. |
+| `PROP-EPIGENETIC-TRAITS-01` | `intelligence_ladder.rs`, `ternary_hdc.rs`, `external_prior.rs`, `mpck_tools.rs` | `TraitArtifact` fitness pruning, dynamic GBNF/`NativeLabel` transducer, perceptual embedding cache, and offline consolidation + lineage stamping. |
+| `PROP-VALENCE-GOVERNOR-01` | `intelligence_ladder.rs`, `anytime_budget.rs`, `mpck.rs` | `IntentAllocation` + `ValenceState` -> `GovernorFrame` (`reflex_vs_deliberative_ratio`, `caution_threshold_scale`) and `.mpck` advantage tagging. |
+| `PROP-EGOCENTRIC-UMWELT-01` | `native_lexicon.rs` (`MacroPhase`), `multi_radix_frame.rs`, `attachment_lifecycle.rs` | `EgocentricFrame` (`RealityMode`), body-relative polar `RelativePercept`s, and predictive-coding `agency_discrepancy` efference copy. |
 
 
 
