@@ -974,3 +974,83 @@ local-agent, 2026-12-04, HEAD `b7b0a5c0`. Full text: [drafts/PROP-MC-ACHIEVEMENT
 - Dependency: `maelstrom-navigation` (workspace crate, `kernel` profile, no external dependencies) added to `maelstrom-platform`, used by `navigation_inspect` (`--plan-zones`).
 - 4-vector verdict: `alloc 0`, `ambient 0`, `abi 0`, `safety 0` — **Admit**. A kernel crate below the `control` ring, so the one-way profile rule holds; it sends no input and opens no client handle.
 - Scope: offline zone-route planning only; the other navigation modules stay on the unused list until they get callers.
+
+---
+
+## 2026-12-06 Session Harvest — Maelstrom + Marionette Seam, Shadow-ECS Lexicon, & 5-Domain Player Emulator (HEAD `8774c959`)
+
+Snapshot append at HEAD `8774c959` (2026-12-06). Summarizes the pure-Rust capabilities landed in `a4801857`..`8774c959` and registers the deduplicated architectural proposals extracted from the 2026-12-06 brainstorming & architecture review session. Zero new external crate dependencies are requested by any entry below.
+
+### Built Offline Baseline Added (`a4801857`..`8774c959`)
+
+| Commit | Area | Committed & Gated Offline Paths |
+| --- | --- | --- |
+| `a4801857` | Runtime safety, scheduler interlock & `Observe` snapshot | Dual-lock `operations/scheduler.lock` + legacy journal reconciliation (`crates/maelstrom-platform/src/operation_scheduler.rs`), guarded `Normal` resume (`crates/maelstrom-core/src/dispatch_supervisor.rs`, `crates/maelstrom-platform/src/deck_pipe_server.rs`), OS VK `"cleanup-verify"` (`crates/maelstrom-platform/src/safe_input_actuator.rs`), `Observe`-tier `read_resident_data_snapshot` (`crates/maelstrom-platform/src/mcp_host.rs`), distance-scaled macro timeouts (`crates/maelstrom-w101/src/macro_pipeline.rs`). |
+| `56676159` | Maelstrom (`Surface`) + Marionette (`Process`) seam & zero matrix gaps | `LogicalKey`/`LogicalBlackboard` (`crates/maelstrom-core/src/logical_contract.rs`), soft-coded read-only `MemoryPlaneProfile` (`crates/maelstrom-core/src/memory_plane.rs`, `games/w101/memory-bindings.json`), `HostAttachmentLifecycle` (`crates/maelstrom-platform/src/attachment_lifecycle.rs`), pure-Rust Bedrock build-drift (`crates/maelstrom-platform/src/bedrock_build.rs`), Java+Bedrock save decoder (`crates/maelstrom-platform/src/minecraft_save.rs`), typed `desktop_uia` provider (`crates/maelstrom-platform/src/desktop_uia.rs`), `0` Marionette gaps (`crates/maelstrom-platform/src/marionette.rs`, `docs/MARIONETTE_BACKEND_20261206.md`). |
+| `25b0a0cf`, `8eb25458` | Pure-Rust launchers, Studio UI & Python retirement | Studio Draft Pack Workshop & Diego Observer panels (`crates/maelstrom-ide/src/studio_shell.rs`), pure-Rust `.cmd` launchers (`Launch Game Pack Workshop.cmd`, `Launch Diego Observer.cmd`), Rust CI scorecard (`.github/workflows/ci.yml`), 10 retired Python files (`crates/xtask/retired_paths.txt`), refreshed `docs/ROADMAP.md`, `docs/PRODUCT.md`, and `docs/LEGACY_SURFACE_RETIREMENT_PLAN.md`. |
+| `8774c959` | **`PROP-NATIVE-LEXICON-01` (Domain 3 built offline)** | Frozen 80-key 6-namespace `NativeLabel` lexicon, preset branching `ShadowEcsWorld`, dual-plane (`maelstrom_surface` + `marionette_process`) packs (`crates/maelstrom-core/src/native_lexicon.rs`, `games/w101/lexicon.json`, `games/minecraft/lexicon.json`, `games/dodge/lexicon.json`), `xtask` cross-reference (`131` refs) + archetype instantiation gates (`crates/xtask/src/pack_reference_checks.rs`, `crates/xtask/src/runtime_checks.rs`), `inspect_shadow_ecs_skeleton` MCP tool (`86` tools total in `crates/maelstrom-platform/src/mcp_host.rs`), and design spec `docs/NATIVE_LEXICON_SHADOW_ECS_20261206.md`. |
+
+### Extracted Proposals (2026-12-06 Brainstorm)
+
+#### `PROP-NATIVE-LEXICON-01` — frozen 6-namespace native lexicon, branching Shadow-ECS skeletons, and dual-plane game adapters (`built offline`)
+- Layer: kernel (`maelstrom-core`) + pack schema (`games/*/lexicon.json`) + `xtask` gate + `Observe` MCP. Spec: [NATIVE_LEXICON_SHADOW_ECS_20261206.md](../NATIVE_LEXICON_SHADOW_ECS_20261206.md).
+- Intent: Freeze one canonical 6-namespace `NativeLabel` vocabulary (`reality.*`, `ui.*`, `obs.*`, `backend.*`, `act.*`, `knowledge.*`), compose per-game `/world` and `/ui` trees from preset `SkeletonPreset` bundles, allow arbitrary game-local variants (e.g. `w101:enemy-variant-924`) and nested UI subtrees (e.g. W101 `RootWindow` / `Spellbook` / `Backpack`) as multi-component `ArchetypeBlueprint`s, mount separate Maelstrom `Surface` and Marionette `Process` adapters onto shared skeleton paths, and fail closed to `NeedsRecheck` on dual-plane disagreement or `keep_out` violations.
+- Evidence gate: `cargo test -p maelstrom-core --locked --lib native_lexicon` (5/5 incl. `test_cross_game_w101_and_minecraft_ecs_parity`), `cargo xtask gate --head --full` PASS, `pack_references=131`.
+- Duplication: Unifies `PROP-ADAPTER-01`, `PROP-UI-STATE-01`, and `PROP-M2M-BUS-01` without creating a second ontology.
+- Status: **built offline** at `8774c959` (live qualification remains separate).
+
+#### `PROP-WORLD-AFFORDANCE-BRAIN-01` — 5-domain normalized `WorldFrame`, legal `Affordance` synthesizer, game-agnostic `EmulatorBrain`, and `SurfaceAdapter` lowering (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/logical_contract.rs`) + packs (`games/{w101,minecraft,dodge}/lexicon.json`).
+- Intent: Complete the four remaining universal ECS domains alongside Domain 3 (`Entities & UI`): (1) `MacroPhase` singleton resource (`TitleMenu`, `Loading`, `ActiveExploration`, `ActiveModal`, `ActiveDialogue`, `ActiveCombatTurnBased`, `ActiveCombatRealTime`, `ActiveMinigame`, `Unknown`), (2) `SpaceTimeTopology` singleton resource handling intra-game regime shifts (e.g. W101 `FreeRoam3D/RealTime` -> `SlotRing/TurnBased` -> `Grid2D/TurnBased`), (4) `ObjectiveEconomyResource` (normalized pools + active objectives), and (5) `Vec<LegalAffordance>` synthesized strictly from `(MacroPhase, SpaceTimeTopology, ObjectiveEconomy, Entities/UI)` after `keep_out`/`NeedsRecheck`/cost filtering. A game-agnostic `EmulatorBrain` selects an `AbstractIntent` solely from `&[LegalAffordance]` (falling back to `HoldSafe`), and `SurfaceAdapterSpec` lowers that intent back to a lease-gated `Command` (`TapKey`, `HoldKey`, `Click`).
+- Evidence gate: Cross-game offline parity tests proving identical `EmulatorBrain` code drives W101 exploration, W101 turn-based combat, Minecraft survival, and Dodge without game-specific branches, and collapses to `[HoldSafe]` on `Loading`, `Unknown`, `TurnBasedWaiting`, or `NeedsRecheck`.
+- Duplication: Extends `PROP-NATIVE-LEXICON-01` and `PROP-UNIVERSAL-GOAL-01`; supersedes raw surface tokens (`InteractKey(char)`, `SpellSlot(usize)`) in `crates/maelstrom-core/src/ontology.rs::AffordanceKind`. Zero new crates.
+- Status: proposed.
+
+#### `PROP-ECS-MULTIRADIX-BRIDGE-01` — zero-pixel `ShadowEcsWorld -> MultiRadixStateFrame` tensor projector (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/multi_radix_frame.rs`).
+- Intent: Project all 5 normalized ECS domains directly into `MultiRadixStateFrame` (`ro_cells` across its 4 `SpatialCanvasZone` bands, `TernaryBitPlane64x64` hazard/goal polarity, and `rw_proposals[0..64]` indexed `1:1` with `LegalAffordance` slots) on the hot path with zero RGB encoding or pixel round-trip. Keep `MultiRadixStateFrame`'s `16×16` / `14×14` ViT visual atlas strictly an optional downstream subscriber for VLM wakeups and Studio diagnostics.
+- Evidence gate: `/// hot_path` zero-allocation projection test verifying round-trip fidelity of phase/vitals/occupancy/affordance slots and `0` pixel allocations during normal `Tier0`–`Tier2` ticks.
+- Duplication: Bridges `PROP-NATIVE-LEXICON-01` and `PROP-UI-STATE-01` (`multi_radix_frame.rs`); eliminates redundant tensor/image representations. Zero new crates.
+- Status: proposed.
+
+#### `PROP-VLM-SOM-COMPOSITOR-01` — cold-path 3-layer VLM Set-of-Mark (`[A#]`) BGRA compositor and replay-gated `rule_candidate` compiler (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/vlm_som_compositor.rs` [new] + `crates/maelstrom-core/src/native_lexicon.rs` + `crates/maelstrom-core/src/intelligence_ladder.rs`) + control (`crates/maelstrom-platform/src/mcp_host.rs`).
+- Intent: Add an `OverlayAnchor` (`ScreenRect | WorldProjected | HeaderRibbon`) component on `ShadowEntityNode` and a cold-path pure-Rust BGRA compositor (embedded `const` `5×7` ASCII bitmap glyphs; zero external font/image crates) invoked *only* when `route_intelligence_tier` escalates to `Tier4SemanticSlm` or records a diagnostic keyframe. Stamps (1) a `24px` top `HeaderRibbon` (`PHASE | TOPOLOGY | OBJ | POOLS`), (2) in-place Marionette memory badges, and (3) `[A1]..[An]` Set-of-Mark pills minted exclusively from vetted `LegalAffordance`s. HardFlow-clamps the VLM's returned `"A#"` choice (defaulting to `HoldSafe` on invalid IDs) and parses its symbolic `rule_candidate` into a `BindingStatus::Candidate` `CandidatePatchSet` (`virtual_patch.rs`) eligible for `CompiledIntelligencePromotion` (`Tier4 -> Tier0`) only after passing offline replay scorecard gates.
+- Evidence gate: Synthetic BGRA fixture tests verifying all 3 layers render deterministically within framebuffer bounds, unanchored values fall back cleanly to `HeaderRibbon`, hallucinated `"A99"`/forbidden actions project to `HoldSafe`, and `rule_candidate` never mutates `Verified` rules directly.
+- Duplication: Extends `PROP-ORGANELLE-01`, `PROP-DISTILL-01`, and `PROP-UI-STATE-01`; replaces ad-hoc JSON VLM dumps with bounded spatial SoM frames. Zero new crates.
+- Status: proposed.
+
+#### `PROP-EXTERNAL-PRIOR-TRUST-01` — epistemic `ExternalPrior` store, 6-rung `TrustLevel`, binary-hash demotion, and `source_id` reputation (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/external_prior.rs` [new] + `crates/maelstrom-core/src/native_lexicon.rs`) + `crates/maelstrom-w101/src/catalog_provenance.rs` + `crates/maelstrom-core/src/hypothesis_ledger.rs`.
+- Intent: Represent preloaded wiki/forum/video/catalog knowledge (`StaticFact` and `ProceduralStrategy` with explicit `postcondition` + `timeout_ms`) as schema-locked `ExternalPrior`s referencing only frozen `NativeLabel`s and `LegalAffordance`s. Enforce 6-rung `TrustLevel` precedence (`Quarantined(0) < ExternalPrior(1) < StaleVerified(2) < ObservedSurface(3) < VerifiedMemory(4) < CrossPlaneConfirmed(5)`): priors may seed `Unobserved` ECS slots on spawn but never overwrite live `Surface` or `Process` readings; live `Surface` vs. `Process` conflicts still fail closed to `NeedsRecheck`; executable `image_sha256` drift automatically demotes older `Verified` priors to `StaleVerified`; and accumulating `contradictions >= 3` on a `source_id` cascade-quarantines all remaining unverified priors from that source.
+- Evidence gate: Unit tests verifying non-clobber precedence, passive static-fact confirmation/contradiction, active procedural postcondition promotion/quarantine, SHA-256 patch demotion, and `source_id` cascade quarantine.
+- Duplication: Generalizes `crates/maelstrom-w101/src/catalog_provenance.rs` and complements `crates/maelstrom-core/src/hypothesis_ledger.rs` across all games. Zero new crates.
+- Status: proposed.
+
+#### `PROP-AOB-SIGNATURE-SCAN-01` — read-only wildcard AOB + RIP-relative RVA pattern resolver (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/memory_plane.rs`) + control (`crates/maelstrom-platform/src/attachment_lifecycle.rs`, `crates/maelstrom-platform/src/bedrock_build.rs`).
+- Intent: Extend `MemoryBindingSpec` with optional read-only wildcard byte-signature patterns (`"48 8B 05 ?? ?? ?? ??"` + RIP-relative displacement extraction) scanned over mapped `.text` bytes on `MinorDrift` / `MajorDrift` to propose updated `Candidate` RVAs when a client patches. Strictly read-only (`0` memory writes); recovered RVAs stage as `BindingStatus::Candidate` and require explicit verification before `require_verified_status: true` admission.
+- Evidence gate: Offline synthetic PE/buffer tests verifying exact match, wildcard masking, RIP-relative target calculation, ambiguous multi-hit fail-closed refusal (`NeedsRecheck`), and zero writes.
+- Duplication: Closes the remaining anti-breakage gap in `PROP-MEM-AUTO-01` and `PROP-ATTACH-01`. Zero new crates.
+- Status: proposed.
+
+#### `PROP-ENGINE-AUTOPROFILER-01` — engine-family auto-profiler, 3-tier `PrimingTier` ladder, and passive-first `MenuGraphSpec` transition plotter (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/ui_transaction.rs`, `crates/maelstrom-core/src/onboard_packet.rs`) + control (`crates/maelstrom-platform/src/onboard.rs`, `crates/maelstrom-platform/src/minecraft_save.rs`, `crates/maelstrom-platform/src/bedrock_build.rs`).
+- Intent: Add a read-only `EngineFamilyProfiler` classifying directory/config signatures into 7 engine families (`UnityMono`, `UnityIl2Cpp`, `UnrealPak`, `GodotPck`, `GamebryoWad`, `BedrockUwp`, `GenericWin32Web`), importing `.ini`/`.cfg`/`options.txt` keybinds as `ExternalPrior` `Candidate` bindings, and selecting `PrimingTier` (`Tier1FullPrimed | Tier2SurfacePrimed | Tier3ZeroPrimed`). Wire a closed-loop `MenuGraphSpec` transition plotter (`Makes -> Makes Up -> Plots -> Responds -> Consumes`) that records `(ScreenHash_A, Affordance, ScreenHash_B)` edges passively from human play under `Observe` (zero OS input) and—only under an explicit owner-scoped `Play` lease with pinned `HWND` and reversible-key whitelist—supports bounded probe discovery, staging all learned edges into `CandidatePatchSet` overlays.
+- Evidence gate: Offline fixture tests across all 7 engine signatures, Tier 1/2/3 graceful degradation, zero-input enforcement under `Observe`, and `CandidatePatchSet` staging (never silently rewriting `Verified` manifests).
+- Duplication: Consolidates `PROP-ONBOARD-ATTACH-01`, `PROP-AUTOFILL-RUST-01`, and `PROP-UI-TX-01` into one zero-ordeal onboarding ramp. Zero new crates.
+- Status: proposed.
+
+#### `PROP-STUDIO-ECS-INSPECTOR-01` — Studio Shadow-ECS, `[A#]` affordance, `TrustLevel` prior, and action-span scrubber inspector (`proposed`)
+- Layer: presentation (`crates/maelstrom-ide/src/studio_shell.rs`) reading `crates/maelstrom-core/src/{native_lexicon.rs, repro_bundle.rs, multi_radix_frame.rs}`.
+- Intent: Add a read-only diagnostic tab in Rust Studio (`maelstrom-rust-preview.exe`) visualizing the active/replayed 5-Domain `ShadowEcsWorld` tree (`/world` & `/ui`), current `[A#]` `LegalAffordance` set, active `ExternalPrior` `TrustLevel` badges, `PrimingTier`, optional `16×16` telemetry atlas, and a backward/forward Action-Span Scrubber (`Frame_Before -> Affordance -> Causal Delta`).
+- Evidence gate: Headless `egui` / `maelstrom-ide` unit test verifying zero-panic rendering of empty, dual-plane `Confirmed`, `NeedsRecheck`, and multi-span replay fixtures with zero actuation triggers.
+- Duplication: Extends `PROP-RUST-UI-01` and `PROP-REPLAY-IDX-01` (alongside Diego Observer and Draft Pack Workshop). Zero new crates.
+- Status: proposed.
+
+### Explicitly Rejected / Constrained Brainstorm Ideas (Per `AGENTS.md` Boundaries)
+- **Rate-limited Marionette memory writes (`write_value` / `freeze`):** **Rejected.** `AGENTS.md` and `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md` permit read-only client-side diagnostics only; memory writes, freezing, and packet injection remain prohibited.
+- **Unattended Tier-3 "Poke & Observe" probing under `Observe` or auto-saving `Verified` profiles directly to disk:** **Constrained.** Under `Observe`, Tier-3 discovery is strictly passive (`mimicry.rs` watching human play); active probing requires an explicit `Play` lease + reversible-only whitelist, and all learned discoveries stage as `CandidatePatchSet` overlays pending replay/admission gates.
+- **RGB image / visual atlas as canonical state source of truth:** **Rejected.** `ShadowEcsWorld` + `MultiRadixStateFrame` remain canonical; visual atlases and VLM Set-of-Mark overlays are strictly cold-path / optional subscribers.
+- **Windows Task Scheduler / cross-desktop automation sessions:** **Rejected.** `AGENTS.md` prohibits Task Scheduler desktop-boundary launches; all runs remain in `WinSta0\Default` under one `GameInputLease`.
+
