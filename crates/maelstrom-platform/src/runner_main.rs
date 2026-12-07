@@ -78,6 +78,7 @@ OPTIONS:
     --check-adapter <TOOL>     Report whether the UI-only Wizard101 policy admits a tool.
     --plan-zones "A>B,B>C"     Shortest directed zone path; needs --from <zone> --to <zone>.
     --frame-from-sensors '<json array>' [--tick N] [--wake-threshold N]  Fill the multi-radix frame from sensor readings.
+    --marionette-matrix  Per-game attach verbs, their providing capability, and open gaps.
     --replay-trace <file.json>  Replay a recorded sensor trace through the frame, wake gate and failure diagnosis.
     --record-trace <session.json> [--out <trace.json>]  Convert a saved autonomy session into a replay trace (w101-builtin).
     --grid-diff <before.bgra> --after <after.bgra> --width W --height H [--roi x0,y0,x1,y1] [--threshold N]  Changed 64x64 luma cells between two saved frames.
@@ -366,6 +367,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(2);
             }
         }
+    }
+    if let Some(report) =
+        maelstrom_platform::marionette::run(&args, registry().categorized.modules())
+    {
+        println!("{}", serde_json::to_string_pretty(&report?)?);
+        return Ok(());
     }
     if let Some(report) =
         maelstrom_platform::frame_inspect::run(&args, registry().categorized.modules())
