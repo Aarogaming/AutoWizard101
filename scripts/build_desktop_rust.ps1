@@ -11,7 +11,8 @@
 param(
     [string]$OutDir = "dist/maelstrom-rust",
     [switch]$SkipBuild,
-    [switch]$WithW101Builtin
+    [switch]$WithW101Builtin,
+    [switch]$WithColdSqliteDb
 )
 
 Set-StrictMode -Version Latest
@@ -44,13 +45,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "--install-user failed with exit code $LASTEXITCODE" }
 
     $schemaPath = Join-Path $repoRoot "research/game_knowledge_schema.sql"
-    if (Test-Path $schemaPath) {
+    if ($WithColdSqliteDb -and (Test-Path $schemaPath)) {
         $dbOut = Join-Path $stagePath "data/maelstrom_knowledge.db"
-        Write-Host "[3/4] Compiling SQLite knowledge DB natively via rusqlite ($dbOut)..."
+        Write-Host "[3/4] Compiling opt-in cold SQLite archive DB ($dbOut)..."
         & $runnerExe --build-knowledge-db $dbOut --schema $schemaPath
         if ($LASTEXITCODE -ne 0) { throw "--build-knowledge-db failed with exit code $LASTEXITCODE" }
     } else {
-        Write-Host "[3/4] Skipping knowledge DB (schema not found at $schemaPath)."
+        Write-Host "[3/4] Skipping cold SQLite DB (.mpck cartridges + in-memory KnowledgeRevisionIndex + ArcSwap/rkyv are primary)."
     }
 
     Write-Host "[4/4] Verifying SHA-256 install manifest in $stagePath..."

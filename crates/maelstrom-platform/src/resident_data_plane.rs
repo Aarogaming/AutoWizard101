@@ -19,9 +19,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::binary_bus::SidecarTelemetryPacket;
 use maelstrom_core::data_service::{CallSpec, DataTopic, DataTopicMask, ModuleRegistry};
+use maelstrom_reflex::kinetic_bus::{KineticStateSnapshot, SharedKineticSnapshot};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -197,8 +200,8 @@ struct ProviderEpochKey {
 }
 
 /// Single-source-of-truth resident data plane coordinating catalog discovery, monotonic ingestion,
-/// coalesced sampling, bounded `since` history, and isolated per-client subscriptions.
-#[derive(Debug)]
+/// coalesced sampling, bounded `since` history, isolated per-client subscriptions, AND zero-SQLite
+/// fast lanes (`PROP-M2M-BUS-01` Lane 1 wait-free `ArcSwap` + Lane 2 zero-copy `rkyv`).
 pub struct ResidentDataPlane {
     catalog_entries: BTreeMap<(String, String, String), CollectorFactDescriptor>,
     /// Latest record per `(target_session, key, provider_id)` so multi-provider disagreements stay visible.
@@ -211,6 +214,19 @@ pub struct ResidentDataPlane {
     history_capacity: usize,
     subscribers: BTreeMap<String, BoundedDataSubscriber>,
     next_global_sequence: u64,
+    /// Lane 1 (`PROP-M2M-BUS-01`): ~15ns wait-free atomic pointer snapshot for in-process Studio/reflex readers (zero Mutex, zero SQLite, zero pipe).
+    kinetic_fast_lane: Arc<SharedKineticSnapshot>,
+    /// Latest scalar primary meter cached for Lane 2 zero-copy `rkyv` export.
+    last_primary_meter_f32: f32,
+}
+
+impl std::fmt::Debug for ResidentDataPlane {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResidentDataPlane")
+            .field("catalog_len", &self.catalog_entries.len())
+            .field("next_global_sequence", &self.next_global_sequence)
+            .finish()
+    }
 }
 
 impl Default for ResidentDataPlane {
@@ -232,7 +248,51 @@ impl ResidentDataPlane {
             history_capacity: history_capacity.max(16),
             subscribers: BTreeMap::new(),
             next_global_sequence: 1,
+            kinetic_fast_lane: Arc::new(SharedKineticSnapshot::default()),
+            last_primary_meter_f32: 0.0,
         }
+    }
+
+    /// Lane 1 (`~15 ns` wait-free `ArcSwap` handle): Clones the lock-free snapshot reader so
+    /// in-process consumers (Studio UI, reflex loop, `EmulatorBrain`) read state with zero mutexes,
+    /// zero JSON serialization, zero pipes, and zero SQLite I/O (`PROP-M2M-BUS-01`).
+    #[must_use]
+    pub fn kinetic_fast_lane_handle(&self) -> Arc<SharedKineticSnapshot> {
+        Arc::clone(&self.kinetic_fast_lane)
+    }
+
+    /// Lane 2 (`< 1 µs` zero-copy `rkyv`): Serializes the latest summary into an aligned `rkyv`
+    /// binary frame that cross-process or mmap sidecars validate & read in place via
+    /// [`Self::read_rkyv_packet_zero_copy`] with zero JSON parsing or SQLite B-tree overhead.
+    pub fn export_rkyv_telemetry_bytes(
+        &self,
+        workspace_slug: &str,
+        drive_mode: &str,
+        timestamp_ms: u64,
+        state_hash: u64,
+    ) -> Result<Vec<u8>, String> {
+        let pkt = SidecarTelemetryPacket {
+            schema_version: 1,
+            timestamp_ms,
+            workspace_slug: workspace_slug.to_string(),
+            drive_mode: drive_mode.to_string(),
+            primary_meter: self.last_primary_meter_f32,
+            state_hash,
+        };
+        let aligned = pkt.to_rkyv_bytes()?;
+        Ok(aligned.into_vec())
+    }
+
+    /// Lane 2 (`rkyv::access` zero-deserialization read): Validates and reads fields directly from
+    /// raw `rkyv` bytes without heap-deserializing JSON or querying SQLite.
+    pub fn read_rkyv_packet_zero_copy(bytes: &[u8]) -> Result<(String, u64, f32, u64), String> {
+        let archived = SidecarTelemetryPacket::access_archived(bytes)?;
+        Ok((
+            archived.workspace_slug.as_str().to_string(),
+            archived.timestamp_ms.to_native(),
+            archived.primary_meter.to_native(),
+            archived.state_hash.to_native(),
+        ))
     }
 
     /// Registers or updates a collector's fact descriptor in the discoverable catalog.
@@ -386,6 +446,19 @@ impl ResidentDataPlane {
             namespace,
             stated_conflict,
         };
+
+        if let FactPayload::Present { value: ref v } = envelope.payload {
+            if let Some(f) = v.as_f64() {
+                self.last_primary_meter_f32 = f as f32;
+            }
+        }
+        // Push immediately to Lane 1 wait-free `ArcSwap` snapshot (~15 ns, zero locks, zero SQLite).
+        self.kinetic_fast_lane.store(KineticStateSnapshot {
+            lease_active: false,
+            drive_mode: format!("Observe:{target_session}"),
+            active_card_id: key.to_string(),
+            last_frame_seq: seq,
+        });
 
         self.latest_by_provider.insert(cat_key, envelope.clone());
         if self.history.len() >= self.history_capacity {
@@ -888,5 +961,21 @@ mod tests {
         assert_eq!(delta.len(), 2);
         assert_eq!(delta[0].sequence, 2);
         assert_eq!(delta[1].sequence, 3);
+
+        // Lane 1 (`ArcSwap` wait-free) & Lane 2 (`rkyv` zero-copy) work with zero SQLite / pipes.
+        let fast_handle = plane.kinetic_fast_lane_handle();
+        let fast_snap = fast_handle.load();
+        assert_eq!(fast_snap.last_frame_seq, 3);
+        assert_eq!(fast_snap.active_card_id, "vital.health_ratio");
+
+        let rkyv_bytes = plane
+            .export_rkyv_telemetry_bytes("minecraft", "Observe", 1_250, 0xCAFE_BABE)
+            .expect("rkyv bytes");
+        let (ws, ts, meter, hash) =
+            ResidentDataPlane::read_rkyv_packet_zero_copy(&rkyv_bytes).expect("rkyv zero-copy");
+        assert_eq!(ws, "minecraft");
+        assert_eq!(ts, 1_250);
+        assert!((meter - 0.65).abs() < 1e-4);
+        assert_eq!(hash, 0xCAFE_BABE);
     }
 }

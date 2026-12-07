@@ -753,6 +753,17 @@ pub struct QueryResidentDataPlaneArgs {
     pub window_attached: Option<bool>,
 }
 
+/// Arguments for `inspect_achievement_constellation`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectAchievementConstellationArgs {
+    /// Target workspace slug (`"minecraft"`, `"w101"`, or `"dodge"`).
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    /// Maximum recommended frontier sub-goals to return (defaults to `8`).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
@@ -2005,6 +2016,16 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<QueryResidentDataPlaneArgs>,
     ) -> String {
         self.query_resident_data_plane_sync(&args)
+    }
+
+    #[tool(
+        description = "Inspect the 212-node Skyrim-style Cross-Game Achievement Constellation DAG (Sight, Stride, Craft, Aegis, Bridge) and ranked frontier sub-goals for a workspace (Observe)"
+    )]
+    async fn inspect_achievement_constellation(
+        &self,
+        Parameters(args): Parameters<InspectAchievementConstellationArgs>,
+    ) -> String {
+        self.inspect_achievement_constellation_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -4480,6 +4501,50 @@ impl MaelstromMcpServer {
             .to_string(),
         }
     }
+
+    /// Queries [`maelstrom_core::achievement_constellation::InspectAchievementConstellation`] (`Observe`).
+    pub fn inspect_achievement_constellation_sync(
+        &self,
+        args: &InspectAchievementConstellationArgs,
+    ) -> String {
+        use maelstrom_core::achievement_constellation::{
+            ConstellationInspector, ConstellationQuery, InspectAchievementConstellation,
+        };
+        if let Err(denied) = self.authorize_tool("inspect_achievement_constellation") {
+            return denied;
+        }
+        let ws = args
+            .workspace_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("minecraft")
+            .to_string();
+        let limit = args.limit.unwrap_or(8).clamp(1, 32);
+
+        let mut master = maelstrom_core::data_service::MasterRegistry::default();
+        if let Err(e) = master.register(maelstrom_core::module_registries::STACK) {
+            return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string();
+        }
+        let inspector = ConstellationInspector;
+        match master.call::<InspectAchievementConstellation, _>(
+            &inspector,
+            ConstellationQuery {
+                workspace_id: ws.clone(),
+                limit,
+            },
+        ) {
+            Ok(Ok((summary, frontier))) => serde_json::json!({
+                "ok": true,
+                "workspace_id": ws,
+                "summary": summary,
+                "recommended_frontier": frontier,
+            })
+            .to_string(),
+            Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+        }
+    }
 }
 
 /// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
@@ -4702,6 +4767,7 @@ impl MaelstromMcpServer {
             "profile_engine_workspace" => call_param!(profile_engine_workspace),
             "evaluate_mc_achievement_corpus" => call_param!(evaluate_mc_achievement_corpus),
             "query_resident_data_plane" => call_param!(query_resident_data_plane),
+            "inspect_achievement_constellation" => call_param!(inspect_achievement_constellation),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4932,7 +4998,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 90);
+        assert_eq!(server.tool_router.list_all().len(), 91);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -5196,13 +5262,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 90);
+        assert_eq!(catalog.len(), 91);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            56
+            57
         );
         assert_eq!(
             catalog
@@ -5472,13 +5538,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 90);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 91);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":90"));
+            .contains("\"tool_count\":91"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -5499,7 +5565,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 90);
+        assert_eq!(tools.len(), 91);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -5776,5 +5842,15 @@ mod tests {
         .unwrap();
         assert_eq!(cat_res["ok"], true, "{cat_res}");
         assert!(cat_res["fact_count"].as_u64().unwrap_or(0) >= 1);
+
+        let const_res: serde_json::Value = serde_json::from_str(
+            &observe.inspect_achievement_constellation_sync(&InspectAchievementConstellationArgs {
+                workspace_id: Some("minecraft".into()),
+                limit: Some(5),
+            }),
+        )
+        .unwrap();
+        assert_eq!(const_res["ok"], true, "{const_res}");
+        assert_eq!(const_res["summary"]["total_nodes"], 212);
     }
 }

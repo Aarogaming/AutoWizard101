@@ -21,6 +21,7 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 pub const STACK: &[&ModuleRegistry] = &[
     &REGISTRY,
     &crate::ach_diagnosis::REGISTRY,
+    &crate::achievement_constellation::REGISTRY,
     #[cfg(feature = "std")]
     &crate::binary_bus::REGISTRY,
     &crate::capability_token::REGISTRY,

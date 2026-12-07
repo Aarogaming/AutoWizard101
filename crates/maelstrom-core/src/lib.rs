@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
 pub mod ach_diagnosis;
+pub mod achievement_constellation;
 pub mod adapter_manifest;
 pub mod anytime_budget;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
