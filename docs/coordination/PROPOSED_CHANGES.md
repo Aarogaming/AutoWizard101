@@ -1145,6 +1145,40 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 - Duplication: Extends `native_lexicon.rs` (`MacroPhase` + `SpaceTimeTopology`) and `attachment_lifecycle.rs`.
 - Status: proposed.
 
+#### `PROP-DIGITAL-TWIN-01` — 3-layer Behavioral Digital Twin (`Twin + Role Mask + Assist Blend`), `ΔTwin` shadow-prediction, & 5 human emulation dimensions (`proposed`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{mimicry.rs, intelligence_ladder.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent:
+  - **3-Layer Identity Stack (`DigitalTwinProfile`):** Layer 0 (`SomaticTwinParams`: Fitts velocity/overshoot, log-normal visual-reaction `mu`/`sigma`, key dwell/overlap, idle restlessness), Layer 1 (`IntentAllocation` Character/Role Mask), and Layer 2 (`cyborg_optimization_blend` `0.0..1.0` dial between pure Twin cadence and frame-perfect deterministic execution).
+  - **Live `CO-PILOT` Shadow-Prediction:** Predicts user's next `250–1000 ms` chunk (`Predicted_User_ActionChunk`) while human holds controls; low `ΔTwin` error folds into running moments and drops redundant frames, while divergence spikes flag 4s Dashcam spans for Socratic micro-pinning (`DPO` preference pairs + `UNLESS` causal rules).
+  - **5 Human Emulation Dimensions:** Simulated Fovea (`150–350 ms` peripheral saccade delay unless acoustic spike), Idle Fidget Kinematics during `TON` waits, Bounded Working Memory decay/refresh prompts, `ValenceState`-correlated tempo/jitter, and Social/Diegetic proximity buffer.
+- Evidence gate: `DigitalTwinProfile` serialization + `cyborg_optimization_blend` interpolation tests, `ΔTwin` divergence flagging test, and Studio Twin Alignment Meter rendering.
+- Duplication: Extends `mimicry.rs`, `mpck_tools.rs`, and `studio_shell.rs`.
+- Status: proposed.
+
+#### `PROP-METABOLIC-REFINERY-01` — single-pass `.mpck` Metabolic Refinery, Reentrant I/O (`SelfEmissionFeedback` / Phantom Retina), & Dual-Speed Think-Space (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/{native_lexicon.rs, multi_radix_frame.rs, vlm_som_compositor.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent:
+  - **Single-Pass Fractional Refinery (`RefineryYield`):** When `.mpck` ring-buffer segments expire, one pass routes (1) repeated causal transitions -> Canonical Quotienting (`Key`/`EntityId` stripped to somatic invariants + `/cortex/universal/` binding), (2) zero-surprise cruising -> `SomaticTwinParams` statistical folding + raw-frame purge, (3) `Pain`/fault spans -> `DPO` negative pairs + `FaultInjector` templates + 2–3s keyframe crop, and (4) unacted background motion -> sparse 64×64 delta/spectrogram invariance samples.
+  - **Reentrant I/O (`ReentrantSignal`):** `SelfEmissionFeedback` feeds emitted actions/cards/monologue tokens back into the forward predictor for 5–10-step counterfactual rollouts; `InputReconstruction` (Phantom Retina) renders believed hazards/affordances back onto the Studio viewport so human corrections recycle straight into the Refinery.
+  - **Dual-Speed Inner Monologue & Think-Space (`ThinkSpaceNode`):** 10–60Hz zero-token sub-vocal symbolic log + sparse deliberative voice on novelty, surfaced on a draggable `egui-snarl` Think-Space scratchpad (`Observation Pin`, `Phantom Reconstruction`, `Draft Primitive Node`).
+- Evidence gate: `RefineryYield` byte-reclamation + canonical quotienting test, counterfactual rollout zero-OS-input test, and `ThinkSpaceNode` pin/GC immunity test.
+- Duplication: Extends `mpck_tools.rs`, `vlm_som_compositor.rs`, and `studio_shell.rs`.
+- Status: proposed.
+
+#### `PROP-TACTICAL-GLASS-01` — Semi-Permeable Tactical Glass (`WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`), `MAELSTROM_INPUT_MAGIC` split, & 4 overlay modes (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/overlay.rs`) + control (`crates/maelstrom-platform/src/{ll_input_hooks.rs, overlay_window.rs, safe_input_actuator.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent: Render an external `egui` Tactical Glass overlay without DLL swapchain injection: `WS_EX_NOACTIVATE` + dynamic `WS_EX_TRANSPARENT` (`WM_NCHITTEST`), `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so WGC/DXGI capture never sees the glass, and `MAELSTROM_LL_EXEMPT_TAG` (`0x4D41_454C` `"MAEL"`) dual-cursor split (`DualCursorTelemetry`) across 4 modes (`PassThroughAr`, `SemiPermeableWidgets`, `TelestratorLaser` modifier-held lasso/pie tagging, `FullGlassIntercept`) and 3 `ActuationChannel` tiers (`VirtualGamepadViGEm`, `BackgroundWindowMsg`, `MultiplexedSendInput`).
+- Evidence gate: Capture-exclusion verification, `MAELSTROM_LL_EXEMPT_TAG` vs human cursor split test, and zero `WM_KILLFOCUS` activation on widget clicks.
+- Duplication: Extends `ll_input_hooks.rs` (`MAELSTROM_LL_EXEMPT_TAG` already implemented) and `overlay_window.rs`.
+- Status: proposed.
+
+#### `PROP-FOCUS-MUX-01` — Preemptive `FocusMux` Context-Switch Multiplexer & Proxy Passthrough (`proposed`)
+- Layer: kernel (`crates/maelstrom-core/src/onboard_packet.rs`) + control (`crates/maelstrom-platform/src/{safe_input_actuator.rs, deck_pipe_server.rs}`).
+- Intent: Formalize `FocusOwner::{GlassSurface, TargetBurst, ProxyPassthrough}`, `SavedHumanContext`, and `FocusMuxConfig` (`prefer_focusless_bridge: true`, `human_quiet_threshold_ms`, `max_burst_window_ms`) under the Single Authoritative Input Owner. Prefers focusless bridges (`ViGEm`/`PostMessage`) and borderless windowed mode first; for `SendInput`-strict targets, snapshots human cursor/caret context, performs `1–4 ms` bursts during `80–150 ms` quiet windows, and preempts in `<1 ms` on any physical HID delta (replaying buffered keystrokes cleanly to the glass). **Boundary constraint:** `WM_KILLFOCUS` suppression hooks remain prohibited at `Detent 0–1` and on anti-cheat clients per `AGENTS.md`.
+- Evidence gate: `<1 ms` hardware preemption + `SavedHumanContext` restore test, buffered keystroke replay test, and zero-input-leakage during `GlassSurface` typing.
+- Duplication: Extends `safe_input_actuator.rs` (`UserInputLease`) and `deck_pipe_server.rs` (`wait_for_foreground_and_countdown`).
+- Status: proposed.
+
 ### 3-Way Reality Audit Table (2026-12-07)
 
 | Proposal | Already Real in Rust / Reviewed in Docs | Exact Missing Delta |
@@ -1156,6 +1190,10 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 | `PROP-EPIGENETIC-TRAITS-01` | `intelligence_ladder.rs`, `ternary_hdc.rs`, `external_prior.rs`, `mpck_tools.rs` | `TraitArtifact` fitness pruning, dynamic GBNF/`NativeLabel` transducer, perceptual embedding cache, and offline consolidation + lineage stamping. |
 | `PROP-VALENCE-GOVERNOR-01` | `intelligence_ladder.rs`, `anytime_budget.rs`, `mpck.rs` | `IntentAllocation` + `ValenceState` -> `GovernorFrame` (`reflex_vs_deliberative_ratio`, `caution_threshold_scale`) and `.mpck` advantage tagging. |
 | `PROP-EGOCENTRIC-UMWELT-01` | `native_lexicon.rs` (`MacroPhase`), `multi_radix_frame.rs`, `attachment_lifecycle.rs` | `EgocentricFrame` (`RealityMode`), body-relative polar `RelativePercept`s, and predictive-coding `agency_discrepancy` efference copy. |
+| `PROP-DIGITAL-TWIN-01` | `mimicry.rs`, `mpck_tools.rs`, `studio_shell.rs` | `DigitalTwinProfile` (`SomaticTwinParams` + `IntentAllocation` + `cyborg_optimization_blend`), `ΔTwin` divergence + Socratic pinning, and 5 human emulation dimensions. |
+| `PROP-METABOLIC-REFINERY-01` | `mpck_tools.rs`, `vlm_som_compositor.rs`, `studio_shell.rs` | Single-pass `RefineryYield` + Canonical Quotienting, `ReentrantSignal` (Phantom Retina), and `ThinkSpaceNode` scratchpad. |
+| `PROP-TACTICAL-GLASS-01` | `ll_input_hooks.rs` (`MAELSTROM_LL_EXEMPT_TAG`), `overlay_window.rs` | `WDA_EXCLUDEFROMCAPTURE`, `WS_EX_NOACTIVATE` + dynamic `WS_EX_TRANSPARENT`, `MembranePermeability` 4 modes, and `DualCursorTelemetry`. |
+| `PROP-FOCUS-MUX-01` | `safe_input_actuator.rs`, `deck_pipe_server.rs` | `FocusOwner` / `SavedHumanContext` / `FocusMuxConfig` preemptive burst multiplexer + proxy passthrough. |
 
 
 
