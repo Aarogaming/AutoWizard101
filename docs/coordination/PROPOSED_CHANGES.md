@@ -1110,6 +1110,16 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 - Duplication: Unifies `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `vlm_som_compositor.rs`, `virtual_patch.rs`, `studio_shell.rs`, and pattern imports from `docs/AARONEOUS_MAELSTROM_REUSE_REVIEW.md` with zero cross-repo Cargo dependency.
 - Status: proposed.
 
+#### `PROP-STUDIO-PROGRESSIVE-UI-01` — 4-ring progressive UI viewport filter (`Player | Tinkerer | Tuner | Architect`), `EnvironmentCapabilities` probe, & Universal Cortex flywheel (`proposed`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{native_lexicon.rs, external_prior.rs, intelligence_ladder.rs}`) + control probe (`crates/maelstrom-platform/src/resident_data_plane.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+- Intent:
+  - **Simplicity as a Viewport Filter (`UserExperienceRing`):** One single `contracts` runtime underneath; `StudioScaleProfile` (`Player = 0`, `Tinkerer = 1`, `Tinkerer -> Tuner = 2`, `Architect = 3`) filters visible Studio panes without maintaining separate codebases. Every workspace boots in `CO-PILOT` (`Observe`) with 3 starter cards (`Dismiss Modal`, `Idle Watchdog`, `Quick Macro`), `● Watch & Draft`, plain-English fault footers linking directly to 3s Dashcam clips + `[Fix Timing]`/`[Re-pick Screen Target]`, and `ArcSwap` `SHADOW` preview + infinite Undo.
+  - **Hardware & Target Elasticity (`EnvironmentCapabilities`):** Startup probe auto-detects `local_gpu_wgpu`, `virtual_display_available`, `remote_teacher_node` (LAN/Tailscale Ollama/faster-whisper), `voice_stt_ready`, and `max_allowed_detent` — collapsing to the Transparent In-Game Mini-HUD on fullscreen laptops or lighting up multi-monitor `egui_dock` tear-offs + `RemoteHost` STT on dual-machine setups. `SemanticKey` conditions degrade seamlessly from `MarionetteDetent >= 1` memory reads to Maelstrom surface pixel/HDC estimators on `MinorDrift` or `0: Surface Only`.
+  - **Self-Compounding Flywheel:** Splits the Vault into `/workspaces/<target>/` and `/cortex/universal/` so verified cross-game mechanics (radial cooldowns, dialog trees, low-friction counter-steer, stuck-recovery) feed Tier-3 zero-shot onboarding, while `CompiledIntelligencePromotion` (`Tier4 -> Tier0`) compiles confirmed spans into deterministic `LogicRung` ASTs.
+- Evidence gate: `StudioScaleProfile` ring-gating tests (`Player` hides `Architect` panes while keeping `CardSpec` + `.mpck` + `MarionetteDetent` active), `SemanticKey` graceful memory-to-surface fallback test, and plain-English fault translator coverage.
+- Duplication: Extends `studio_shell.rs`, `intelligence_ladder.rs`, `external_prior.rs`, and `resident_data_plane.rs` with zero second UI or second runtime.
+- Status: proposed.
+
 ### 3-Way Reality Audit Table (2026-12-07)
 
 | Proposal | Already Real in Rust / Reviewed in Docs | Exact Missing Delta |
@@ -1117,6 +1127,7 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 | `PROP-TRAY-SUPERVISOR-01` | `tray_host.rs` (`TrayHostController`), `runner_main.rs` (`--serve-pipe`), `rust_installer.rs` | Shadow-binary launcher (`maelstrom-runner-live.exe`), SHA-256-verified `"host-reload"` verb, and desktop/Start-Menu 1-click entry. |
 | `PROP-REMOTE-GATEWAY-01` | `LoopbackBroadcastServer` (`--broadcast-port`), `RustJobDeckHost::handle_command`, `McpToolPrivilege` | Authenticated Tailscale/TLS WebSocket gateway, QR/PIN device pairing, and mobile `Observe`/`Propose`/gated-`Actuate` client. |
 | `PROP-STUDIO-STEWARD-01` | `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `virtual_patch.rs`, `studio_shell.rs`, `AARONEOUS_MAELSTROM_REUSE_REVIEW.md` | `StewardContextSnapshot`/`StewardProposal` contracts, 3-locality `IntelligenceEndpointSpec` router (`SameHost`/`RemoteHost`/`RemoteService`), `Ctrl+K` + drawer UI, and Phase 2 `Ctrl+Space` STT tagging. |
+| `PROP-STUDIO-PROGRESSIVE-UI-01` | `studio_shell.rs`, `intelligence_ladder.rs`, `external_prior.rs`, `resident_data_plane.rs` (`ArcSwap`), `memory_plane.rs` | `UserExperienceRing` (`Player..Architect`) viewport filter, `EnvironmentCapabilities` startup probe, plain-English fault translator, and `/cortex/universal/` prior split. |
 
 
 
