@@ -722,6 +722,37 @@ pub struct ProfileEngineWorkspaceArgs {
     pub has_memory_bindings: Option<bool>,
 }
 
+/// Arguments for `evaluate_mc_achievement_corpus`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateMcAchievementCorpusArgs {
+    /// Optional path to `corpus_manifest.json` (defaults to `workspaces/minecraft-achievements/corpus_manifest.json`).
+    #[serde(default)]
+    pub corpus_path: Option<String>,
+}
+
+/// Arguments for `query_resident_data_plane`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryResidentDataPlaneArgs {
+    /// Verb: `"catalog"`, `"wal-topics-latest"`, or `"wal-topics-since"`.
+    #[serde(default)]
+    pub verb: String,
+    /// Optional workspace slug (`"w101"`, `"minecraft"`, `"dodge"`) for `"catalog"`.
+    #[serde(default)]
+    pub slug: Option<String>,
+    /// Optional `<data_root>` containing `resident-observations.sqlite` for `"wal-*"` queries.
+    #[serde(default)]
+    pub data_root: Option<String>,
+    /// Optional topic filter (`"context"`, `"resources"`, `"actions"`, `"governance"`).
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// Optional `after` cursor for `"wal-topics-since"`.
+    #[serde(default)]
+    pub after_seq: Option<i64>,
+    /// Whether a target window is currently attached for `"catalog"` availability grading.
+    #[serde(default)]
+    pub window_attached: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
@@ -1954,6 +1985,26 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<ProfileEngineWorkspaceArgs>,
     ) -> String {
         self.profile_engine_workspace_sync(&args)
+    }
+
+    #[tool(
+        description = "Validate, compile, and run calibration-vs-holdout replay_scorecard grading over the disposable Minecraft achievement corpus (Observe)"
+    )]
+    async fn evaluate_mc_achievement_corpus(
+        &self,
+        Parameters(args): Parameters<EvaluateMcAchievementCorpusArgs>,
+    ) -> String {
+        self.evaluate_mc_achievement_corpus_sync(&args)
+    }
+
+    #[tool(
+        description = "Query the PROP-RESIDENT-RUNTIME-01 collector fact catalog (with explicit unavailability reasons) or read resident-observations.sqlite WAL lock-free (Observe)"
+    )]
+    async fn query_resident_data_plane(
+        &self,
+        Parameters(args): Parameters<QueryResidentDataPlaneArgs>,
+    ) -> String {
+        self.query_resident_data_plane_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -4294,6 +4345,141 @@ impl MaelstromMcpServer {
         })
         .to_string()
     }
+
+    /// Evaluates `PROP-MC-ACHIEVEMENT-OPERATIONS-01` Slices A–D offline (`Observe` privilege).
+    pub fn evaluate_mc_achievement_corpus_sync(
+        &self,
+        args: &EvaluateMcAchievementCorpusArgs,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_mc_achievement_corpus") {
+            return denied;
+        }
+        let resolved_path = match args
+            .corpus_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(p) => PathBuf::from(p),
+            None => self
+                .games_dir
+                .as_ref()
+                .and_then(|g| g.parent())
+                .map(|root| root.join("workspaces/minecraft-achievements/corpus_manifest.json"))
+                .unwrap_or_else(|| {
+                    PathBuf::from("workspaces/minecraft-achievements/corpus_manifest.json")
+                }),
+        };
+        let manifest =
+            match crate::mc_achievement_ops::load_and_validate_corpus_file(&resolved_path) {
+                Ok(m) => m,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            };
+        let eval = match crate::mc_achievement_ops::tune_and_verify_holdout(
+            &manifest,
+            r#"{"schema_version": 1}"#,
+        ) {
+            Ok(ev) => ev,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        serde_json::json!({
+            "ok": true,
+            "workspace_id": manifest.workspace_id,
+            "recipe_count": manifest.recipes.len(),
+            "calibration_entries_used": eval.calibration_entries_used,
+            "held_out_entries_evaluated": eval.held_out_entries_evaluated,
+            "tuned_min_toast_contrast": eval.tuned_min_toast_contrast,
+            "candidate_hunks": eval.candidate_patch.hunks.len(),
+            "scorecard_status": eval.scorecard.status,
+            "holdout_verdicts": eval.holdout_verdicts,
+        })
+        .to_string()
+    }
+
+    /// Queries `PROP-RESIDENT-RUNTIME-01` collector fact catalog or lock-free SQLite WAL (`Observe`).
+    pub fn query_resident_data_plane_sync(&self, args: &QueryResidentDataPlaneArgs) -> String {
+        if let Err(denied) = self.authorize_tool("query_resident_data_plane") {
+            return denied;
+        }
+        match args.verb.trim() {
+            "catalog" => {
+                let mut plane = crate::resident_data_plane::ResidentDataPlane::default();
+                let slugs: Vec<String> = match args
+                    .slug
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(s) => vec![s.to_string()],
+                    None => self.discover_workspaces(),
+                };
+                for slug in &slugs {
+                    if let Ok(manifest) = self.read_workspace_manifest(slug) {
+                        plane.seed_catalog_from_manifest(
+                            &manifest,
+                            &format!("workspace:{slug}"),
+                            args.window_attached.unwrap_or(false),
+                        );
+                    }
+                }
+                let facts = plane.catalog(None);
+                serde_json::json!({
+                    "ok": true,
+                    "verb": "catalog",
+                    "fact_count": facts.len(),
+                    "facts": facts,
+                })
+                .to_string()
+            }
+            "wal-topics-latest" | "wal-topics-since" => {
+                let Some(root) = args
+                    .data_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "data_root is required for wal-topics-latest / wal-topics-since"
+                    })
+                    .to_string();
+                };
+                let cmd = if args.verb.trim() == "wal-topics-latest" {
+                    "topics-latest"
+                } else {
+                    "topics-since"
+                };
+                match crate::resident_data_plane::query_resident_wal_readonly(
+                    std::path::Path::new(root),
+                    cmd,
+                    args.topic.as_deref(),
+                    args.after_seq,
+                ) {
+                    Ok(v) => v.to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "roi-perturbation-self-check" => {
+                match maelstrom_reflex::roi_perturbation::run_synthetic_perturbation_suite() {
+                    Ok(rep) => serde_json::json!({
+                        "ok": true,
+                        "verb": "roi-perturbation-self-check",
+                        "min_mask_iou": rep.min_mask_iou,
+                        "max_hdr_tonemap_channel_delta": rep.max_hdr_tonemap_channel_delta,
+                        "textured_stuck_class": format!("{:?}", rep.textured_stuck_class),
+                        "flat_fog_class": format!("{:?}", rep.flat_fog_class),
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            other => serde_json::json!({
+                "ok": false,
+                "error": format!("unsupported verb '{other}'; expected catalog, wal-topics-latest, wal-topics-since, or roi-perturbation-self-check")
+            })
+            .to_string(),
+        }
+    }
 }
 
 /// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
@@ -4514,6 +4700,8 @@ impl MaelstromMcpServer {
             "inspect_shadow_ecs_skeleton" => call_param!(inspect_shadow_ecs_skeleton),
             "compose_vlm_som_preview" => call_param!(compose_vlm_som_preview),
             "profile_engine_workspace" => call_param!(profile_engine_workspace),
+            "evaluate_mc_achievement_corpus" => call_param!(evaluate_mc_achievement_corpus),
+            "query_resident_data_plane" => call_param!(query_resident_data_plane),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4744,7 +4932,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 88);
+        assert_eq!(server.tool_router.list_all().len(), 90);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -5008,13 +5196,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 88);
+        assert_eq!(catalog.len(), 90);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            54
+            56
         );
         assert_eq!(
             catalog
@@ -5284,13 +5472,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 88);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 90);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":88"));
+            .contains("\"tool_count\":90"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -5311,7 +5499,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 88);
+        assert_eq!(tools.len(), 90);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -5560,5 +5748,33 @@ mod tests {
         assert_eq!(prof["report"]["engine_family"], "unity_il2_cpp");
         assert_eq!(prof["report"]["priming_tier"], "tier2_surface_primed");
         assert_eq!(prof["prior_audit"]["total_priors"], 1);
+
+        let mc_ach: serde_json::Value = serde_json::from_str(
+            &observe.evaluate_mc_achievement_corpus_sync(&EvaluateMcAchievementCorpusArgs {
+                corpus_path: Some(
+                    repo_root
+                        .join("workspaces/minecraft-achievements/corpus_manifest.json")
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            }),
+        )
+        .unwrap();
+        assert_eq!(mc_ach["ok"], true, "{mc_ach}");
+        assert_eq!(mc_ach["scorecard_status"], "Pass");
+
+        let cat_res: serde_json::Value = serde_json::from_str(
+            &observe.query_resident_data_plane_sync(&QueryResidentDataPlaneArgs {
+                verb: "catalog".into(),
+                slug: Some("minecraft".into()),
+                data_root: None,
+                topic: None,
+                after_seq: None,
+                window_attached: Some(false),
+            }),
+        )
+        .unwrap();
+        assert_eq!(cat_res["ok"], true, "{cat_res}");
+        assert!(cat_res["fact_count"].as_u64().unwrap_or(0) >= 1);
     }
 }

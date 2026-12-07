@@ -49,6 +49,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::loop_timing::REGISTRY,
     #[cfg(feature = "w101-builtin")]
     &crate::macro_cli::REGISTRY,
+    &crate::mc_achievement_ops::REGISTRY,
     &crate::mcp_host::REGISTRY,
     &crate::mpck_tools::REGISTRY,
     &crate::offline_game_pack::REGISTRY,
@@ -75,6 +76,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     #[cfg(feature = "w101-builtin")]
     &crate::platform_runner::REGISTRY,
     &crate::replay_index::REGISTRY,
+    &crate::resident_data_plane::REGISTRY,
     &crate::soak_harness::REGISTRY,
     &crate::tray_host::REGISTRY,
     &crate::user_input_lease::REGISTRY,
@@ -96,6 +98,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &maelstrom_reflex::quest_arrow_detector::REGISTRY,
     &maelstrom_reflex::reflex_coordinator::REGISTRY,
     &maelstrom_reflex::replay_ring::REGISTRY,
+    &maelstrom_reflex::roi_perturbation::REGISTRY,
     &maelstrom_reflex::simd_hdc::REGISTRY,
     &maelstrom_reflex::target_tracker::REGISTRY,
     &maelstrom_reflex::visual_reflex::REGISTRY,

@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "max_claimed_lanes": 3,
+  "max_review_lanes": 2,
+  "staleness_threshold_seconds": 86400,
+  "items": [
+    {
+      "task_id": "MC-ACHIEVEMENT-CORPUS-01",
+      "scope": "CORE-DELIVERY",
+      "status": "Done",
+      "owner": "antigravity",
+      "branch": "maelstrom/rust-architecture-v1",
+      "started_unix_s": 1796600000,
+      "updated_unix_s": 1796610000,
+      "owned_paths": [
+        "workspaces/minecraft-achievements",
+        "crates/maelstrom-platform/src/mc_achievement_ops.rs"
+      ],
+      "read_only_inputs": [
+        "games/minecraft/manifest.json"
+      ],
+      "depends_on": [],
+      "verification_gate_command": "cargo test -p maelstrom-platform --lib mc_achievement_ops --locked",
+      "reviewer_seat": "codex",
+      "role": "implementer",
+      "lens": "handoff"
+    },
+    {
+      "task_id": "MC-ACHIEVEMENT-LIVE-OBSERVE-01",
+      "scope": "CORE-DELIVERY",
+      "status": "Ready",
+      "owner": null,
+      "branch": "maelstrom/rust-architecture-v1",
+      "started_unix_s": null,
+      "updated_unix_s": 1796610500,
+      "owned_paths": [
+        "docs/coordination/results/MC-ACHIEVEMENT-LIVE-OBSERVE-01.md"
+      ],
+      "read_only_inputs": [
+        "workspaces/minecraft-achievements/corpus_manifest.json"
+      ],
+      "depends_on": [
+        "MC-ACHIEVEMENT-CORPUS-01"
+      ],
+      "verification_gate_command": "cargo xtask check",
+      "reviewer_seat": "codex",
+      "role": "auditor",
+      "lens": "skeptic"
+    }
+  ],
+  "completed_receipts": [
+    {
+      "task_id": "MC-ACHIEVEMENT-CORPUS-01",
+      "attempt_number": 1,
+      "artifact_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "gate_command": "cargo test -p maelstrom-platform --lib mc_achievement_ops --locked",
+      "exit_code": 0,
+      "reviewer_seat": "codex",
+      "retained_log_path": "docs/coordination/PROPOSED_CHANGES.md"
+    }
+  ],
+  "attempts": [
+    {
+      "task_id": "MC-ACHIEVEMENT-CORPUS-01",
+      "attempt_number": 1,
+      "spec_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "owned_paths": [
+        "workspaces/minecraft-achievements",
+        "crates/maelstrom-platform/src/mc_achievement_ops.rs"
+      ],
+      "gate_command": "cargo test -p maelstrom-platform --lib mc_achievement_ops --locked",
+      "abandoned": false
+    }
+  ]
+}

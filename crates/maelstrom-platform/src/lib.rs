@@ -43,6 +43,7 @@ pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]
 pub mod macro_cli;
 pub mod marionette;
+pub mod mc_achievement_ops;
 pub mod mcp_host;
 pub mod menu_vlm;
 pub mod minecraft_save;
@@ -66,6 +67,7 @@ pub mod overlay_window;
 pub mod platform_runner;
 pub mod replay_harness;
 pub mod replay_index;
+pub mod resident_data_plane;
 pub mod rust_installer;
 pub mod safe_input_actuator;
 pub mod scoped_hook;

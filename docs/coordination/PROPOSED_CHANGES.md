@@ -890,7 +890,7 @@ Offline candidate only. The Beacon adapter passes the telegraphed pre-hit sweep 
 
 Gemini proposal: promote ordered interrupt, mitigation expiry, party vitals and outcome distributions into typed adapter contracts; include observation provenance, freshness and subject/turn binding. Claude review: verify event order, objective weights, unknown-fact handling, and explicit ruleset validation. Codex next qualification: observe the same fields through the host on independently rendered encounters before considering dispatch. The current queued two-window test exercises the earlier ruleset. Replay command from the Codex qualification workspace: node .local/turn-lab/verify-adapter.js from its containing directory as node verify-adapter.js. Evidence: .local/turn-lab/adapter-qualification.json.
 
-### PROP-RECORDING-ENV-01 — Recorded encounter provider (proposed)
+### PROP-RECORDING-ENV-01 — Recorded encounter provider (built offline)
 
 Codex qualification handoff, 2026-12-02, HEAD 63086a2f. Gemini drafts the provider; Claude reviews and integrates; Codex qualifies and returns failures here.
 
@@ -914,34 +914,34 @@ Codex offline grounding for replay index commit 8fbc961b: re-indexing an identic
 
 Codex offline recheck of a666aedd at 71ce1073: the exact SQLite statements now preserve the pin across an identical default re-index, and the original purge regression passes. New negative control: different manifest path and digest under the same session ID rewrote the pinned row and inherited its golden flag. The source bytes remain untouched, but future holdout runs can score different content. Preserve the pinned digest on conflict or version the new digest separately and require explicit promotion. Add a changed-digest same-session regression. Receipt: quest-potion-integration workspace .local/recording-pack-qual/golden-content-reindex.txt. SQL-level evidence only.
 
-### PROP-RESIDENT-RUNTIME-01 — Maelstrom data service as the single source of truth (proposed)
+### PROP-RESIDENT-RUNTIME-01 — Maelstrom data service as the single source of truth (implementing — Phases 1–3 offline complete)
 
 Claude, 2026-12-02, at the owner's request. Full text: [drafts/PROP-RESIDENT-RUNTIME-01.md](drafts/PROP-RESIDENT-RUNTIME-01.md).
 - Layer: data / host / IPC. Extends `data_service.rs`, `data_server.rs`, `deck_pipe_server.rs`, `mcp_host.rs`, `operation_scheduler.rs`.
 - Intent: collectors publish only into one data service; it catalogs everything it can provide and broadcasts to and serves any number of consumers (catalog, get, sample, subscribe, since) over pipe, API, MCP, in-process calls and later sinks, per game-client session, without regard to destination. Acting is a separate routed request under the single input lease.
 - Evidence gate: publish-then-return parity, stalled-client and shared-collector tests, cross-surface parity offline; live qualification last.
 - Duplication: extends `PROP-M2M-BUS-01`; reuses released `PROP-DURABLE-SCHED-01`; network surfaces and external sinks follow `PROP-SEC-01`.
-- Status: proposed; destination-agnostic broadcast is settled; the owner decision on a continuous hook is listed in the full text.
+- Status: implementing (`data_server.rs` + `LoopbackBroadcastServer --broadcast-port` + `resident_observations.rs` sibling `-observations` SQLite WAL pipe + `resident_data_plane.rs` 5-verb `catalog`/`get(max_age)`/coalesced `sample`/stalled-client-isolated `subscribe`/`since` + MCP `read_resident_data_snapshot` & `query_resident_data_plane` built offline; Phase 5 live qualification and owner continuous-hook policy remain separate).
 
-### PROP-W101-BUILD-REALIGN-01 — Rust-native W101 patch/build re-alignment (proposed)
+### PROP-W101-BUILD-REALIGN-01 — Rust-native W101 patch/build re-alignment (implementing — S1–S3 built offline)
 
 local-agent, 2026-12-02, HEAD `a2e69420`. Full text: [drafts/PROP-W101-BUILD-REALIGN-01.md](drafts/PROP-W101-BUILD-REALIGN-01.md).
 - Layer: control / W101 adapter / offline tooling. Extends `crates/maelstrom-platform/src/client_preflight.rs`, `crates/maelstrom-core/src/adapter_manifest.rs`, `crates/maelstrom-core/src/virtual_patch.rs`, `crates/maelstrom-w101/src/memory_decoders.rs`, `crates/maelstrom-platform/src/telemetry_oracle.rs`, `crates/maelstrom-platform/src/replay_index.rs`.
 - Intent: detect → classify → propose a `CandidatePatchSet` → reviewed promotion for fresh W101 builds; retire Python/C# patch glue incrementally after parity. Per-launch target identity rebind stays separate from per-build hash changes.
 - Evidence gate: offline parity against `tools/w101_build_diff.py`, `tools/w101_update_hash_pipeline.py`, `tools/w101_hypothesis_ledger.py` and `tools/w101_hook_signature_scan.py`; synthetic Tier 0/1/2 fixtures; digest-bound candidate patches with explicit `ReviewSelection`; local gate clean. No live qualification or allowlist write.
 - Duplication: extends `PROP-ATTACH-01`, `PROP-MEM-AUTO-01`, `PROP-AUTOFILL-RUST-01` and R1 of `docs/OPEN_ISSUES_REPORT_AND_PLAN_20261119.md`; reuses released `POST-PATCH-GATE-01` and `POST-PATCH-DOCTRINE-01`; no new `PROP-*` for the same work.
-- Status: proposed; dependency conditions already recorded in §F.1; implementation needs a bounded claim; C# retirement needs the coordinator build slot and owner-scoped live qualification.
+- Status: implementing (Slices S1 `client_build.rs` + `client-build-status` + MCP `check_client_build_status`, S2 `build_diff.rs` + `hypothesis_ledger.rs`, and S3 `layout_candidate.rs` built offline; C# retired `2026-12-05`; live `ScopedHookTransaction` re-qualification in S5 remains owner-scoped).
 
 Resident runtime ordering correction (RUST-PENDING-CRASH-01): restore the accepted capture watermark for the same target and clock epoch before accepting fresh publications on host restart. Restore ordering metadata independently of latest facts. Reject delayed snapshot before mutating Context, recorder or pending cards. Regression: capture 100, crash, other HWND Ready, same target 99 Ready, then 120 Ready. Only 120 should complete. Cover genuine target/clock restart separately. See unified record.
 
-### PROP-W101-FETCH-QUEST-LOOP-01 — Rust-native fetch-quest turn-in/accept loop (proposed)
+### PROP-W101-FETCH-QUEST-LOOP-01 — Rust-native fetch-quest turn-in/accept loop (implementing — F1–F3 built offline)
 
 local-agent, 2026-12-02, HEAD `fd1c31b3`. Full text: [drafts/PROP-W101-FETCH-QUEST-LOOP-01.md](drafts/PROP-W101-FETCH-QUEST-LOOP-01.md).
 - Layer: control / W101 adapter / offline card. Extends `crates/maelstrom-w101/src/quest_interpreter.rs`, `crates/maelstrom-w101/src/navigation_conductor.rs`, `crates/maelstrom-w101/src/quest_domain.rs`, `crates/maelstrom-core/src/operation_envelope.rs`, `crates/maelstrom-platform/src/deck_pipe_server.rs`.
 - Intent: unify the verb/target/area/thing quest fact, port the quest-arrow visual detector to Rust as a candidate, then add one bounded navigate → interact → dialogue → accept/turn-in → verified-journal-advance card. Repetition only after a single owner-scoped repetition passes.
 - Evidence gate: parser parity against `ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs`; recorded-frame arrow parity against `ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestGuidanceFacts.cs`; offline replay negatives for duplicate page, premature reward, missing target and takeover; Observe first, then one bounded Play cycle with independent journal evidence. No promotion of a parsed objective or arrow to authority.
 - Duplication: extends `PROP-FNREQ-01`, `PROP-ACTUATION-01`, `PROP-MEM-AUTO-01`, `PROP-DURABLE-SCHED-01` and `PROP-ONBOARD-ATTACH-01`; depends on gates D1/D3/D4 in `docs/coordination/results/RUST-BUILT-UNQUALIFIED-INVENTORY-01.md` and on `PROP-W101-BUILD-REALIGN-01`; no second input owner or quest interpreter.
-- Status: proposed; no dependency add; F1–F3 offline, F4–F6 need explicit owner scope per run.
+- Status: implementing (offline slices F1 `fetch_quest_planner.rs`, F2 `quest_arrow_detector.rs`, and F3 `w101-fetch-quest-plan-step`/`w101-fetch-quest-reset` + `.wat` sidecar built offline; live slices F4–F6 require explicit owner scope per run).
 
 ### PROP-MODEL-HANDOFF-GATES-01 — deterministic gates between model handoffs (proposed)
 
@@ -952,23 +952,23 @@ local-agent, 2026-12-03, HEAD `60cb5517`. Full text: [drafts/PROP-MODEL-HANDOFF-
 - Duplication: extends `PROP-GOV-01`, `PROP-GLASSBOX-01`, `PROP-INVARIANT-01`, `PROP-AUTOFILL-RUST-01` and `PROP-FNREQ-01`; reuses the Gemini liaison channel and `AGENTS.md` authority model; no new `PROP-*` for the same work.
 - Status: proposed; process change only, owner decides adoption; no dependency, external call, build slot or live authorization added.
 
-### PROP-DEVOPS-ADVISORY-QUEUE-01 — machine-readable devops queue and advisory delegation (proposed)
+### PROP-DEVOPS-ADVISORY-QUEUE-01 — machine-readable devops queue and advisory delegation (built offline)
 
 local-agent, 2026-12-03, HEAD `43648636`. Full text: [drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md](drafts/PROP-DEVOPS-ADVISORY-QUEUE-01.md).
 - Layer: coordination / tooling / governance. Extends `docs/coordination/claims.json`, `docs/coordination/PROPOSED_CHANGES.md`, `crates/xtask/src/main.rs`, `tools/check_claim_evidence.py`, `crates/maelstrom-core/src/virtual_patch.rs`, `crates/maelstrom-platform/src/audit_chain.rs`.
 - Intent: add a coordinator-owned advisory dev queue with Ready/Claimed/Review/Blocked/Done, capacity review, request and attempt identity, a single dependency-eligibility predicate, role/lens handoffs and staleness warnings. No auto-claim, no new authority, no third scheduler and no devtools dependency.
 - Evidence gate: validator negatives for duplicate IDs, overlapping paths, missing evidence and stale claims; schedule-review parity against devtools `foundation_cli/src/scheduler.rs` on synthetic fixtures; conflict rejection for same-attempt different bodies; no admission path bypasses dependencies; gate/claim/board/encoding checks clean.
 - Duplication: extends `PROP-GOV-01`, `PROP-GLASSBOX-01`, `PROP-MODEL-HANDOFF-GATES-01` and `PROP-AUTOFILL-RUST-01`; reuses the Gemini channel and prior pattern-level imports in `docs/SCHEDULER_REUSE_INTEGRATION_20261110.md`; no devtools runtime dependency and no second input owner.
-- Status: proposed; no dependency add, devtools execution, external call, build slot or live authorization.
+- Status: **built offline** (`crates/xtask/src/devops_queue.rs`, `docs/coordination/dev-queue.example.json`, and `cargo xtask dev-schedule-review`; compiles under `--no-default-features` with zero new crates and never mutates `claims.json`).
 
-### PROP-MC-ACHIEVEMENT-OPERATIONS-01 — Minecraft achievement workspace as extended operation envelopes (proposed)
+### PROP-MC-ACHIEVEMENT-OPERATIONS-01 — Minecraft achievement workspace as extended operation envelopes (implementing — Slices A–D built offline)
 
 local-agent, 2026-12-04, HEAD `b7b0a5c0`. Full text: [drafts/PROP-MC-ACHIEVEMENT-OPERATIONS-01.md](drafts/PROP-MC-ACHIEVEMENT-OPERATIONS-01.md).
 - Layer: control / training workspace / offline tooling. Extends `games/minecraft/intents.json`, `crates/maelstrom-core/src/operation_envelope.rs`, `crates/maelstrom-core/src/universal_goal.rs`, `crates/maelstrom-core/src/durable_scheduler.rs`, `crates/maelstrom-core/src/virtual_patch.rs`, `crates/maelstrom-platform/src/soak_harness.rs`.
 - Intent: treat a vanilla-datapack achievement as measurable intent → execution → reward; compile it into bounded `OperationEnvelopeV1` chains with milestones, pacing and one lease. Extended-run applications of existing operations, not a new scheduler, mod, faux server or W101 substitute.
 - Evidence gate: versioned world/seed corpus with calibration/held-out splits; compiler negatives for unknown verbs, missing reward, unpinned build and over-budget steps; milestone replay with takeover/hard-stop and zero stuck keys; held-out reward verification before any tuned candidate enters the pack; Observe before one bounded owner-scoped Play run.
 - Duplication: extends `PROP-DURABLE-SCHED-01`, `PROP-FNREQ-01`, `PROP-ACTUATION-01`, `PROP-AUTOFILL-RUST-01`, `PROP-REPLAY-IDX-01` and the operation-shape parts of `PROP-W101-FETCH-QUEST-LOOP-01`; reuses roadmap O1/O2 and the Minecraft pack; no second input owner and no W101 semantics port.
-- Status: proposed; slices A–D offline, slice E needs owner scope and coordinator build slot; no mod install, download, game-file write, network manipulation or unattended loop.
+- Status: implementing (offline Slices A–D built in `workspaces/minecraft-achievements/` and `crates/maelstrom-platform/src/mc_achievement_ops.rs` + MCP `evaluate_mc_achievement_corpus`; live Slice E and promotion Slice F remain gated on explicit owner scope).
 
 ### 2026-12-05 — `maelstrom-navigation` as a platform path dependency (agent-decided)
 - Dependency: `maelstrom-navigation` (workspace crate, `kernel` profile, no external dependencies) added to `maelstrom-platform`, used by `navigation_inspect` (`--plan-zones`).

@@ -281,6 +281,9 @@ pub struct StudioShellState {
     /// Read-only Shadow-ECS, `[A#]` affordance, `TrustLevel` prior, and Action-Span Scrubber inspector (`PROP-STUDIO-ECS-INSPECTOR-01`).
     #[serde(default)]
     pub shadow_ecs_inspector: ShadowEcsInspectorState,
+    /// Interactive `BuildSpec` phase DAG & fail-closed `DeckCard` (`decks.json`) authoring workbench (`ROADMAP` O3.2).
+    #[serde(default)]
+    pub deck_authoring: DeckAuthoringWorkbenchState,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -445,6 +448,110 @@ pub struct BuildSpecVisualizerState {
     pub last_portfolio_summary: Option<String>,
 }
 
+/// Directed edge in a [`maelstrom_core::universal_goal::BuildSpec`] phase & recovery DAG (`ROADMAP` O3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSpecPhaseDagEdge {
+    /// Upstream phase identifier (or `"*"` for global failure-mode triggers).
+    pub from_phase: String,
+    /// Downstream phase or recovery verb node.
+    pub to_node: String,
+    /// Transition predicate or postcondition label.
+    pub edge_label: String,
+    /// `true` when this edge represents a `failure_modes` recovery arc rather than nominal progression.
+    pub is_recovery_arc: bool,
+}
+
+/// One card entry inside `games/<slug>/decks.json` (`ROADMAP` O3.2 visual editor).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackDeckEntrySpec {
+    /// Stable entry ID (`"mc.walk"`).
+    #[serde(rename = "EntryId")]
+    pub entry_id: String,
+    /// Human-readable card label (`"Move Forward"`).
+    #[serde(rename = "Label")]
+    pub label: String,
+    /// Optional nested `DeckId` call (mutually exclusive with `leaf_action_id`).
+    #[serde(rename = "SubDeckId")]
+    pub sub_deck_id: Option<String>,
+    /// Optional bound manifest function/slot ID (mutually exclusive with `sub_deck_id`).
+    #[serde(rename = "LeafActionId")]
+    pub leaf_action_id: Option<String>,
+    /// Deterministic cost weight (`>= 0`).
+    #[serde(rename = "CostUnits")]
+    pub cost_units: u32,
+}
+
+/// Top-level deck object inside `games/<slug>/decks.json` (`ROADMAP` O3.2 visual editor).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackDeckSpec {
+    /// Canonical deck identifier (`"deck.approach"`).
+    #[serde(rename = "DeckId")]
+    pub deck_id: String,
+    /// Display title.
+    #[serde(rename = "Title")]
+    pub title: String,
+    /// Ordered card/sub-deck entries.
+    #[serde(rename = "Entries")]
+    pub entries: Vec<PackDeckEntrySpec>,
+}
+
+/// Interactive Studio state for `BuildSpec` phase DAG inspection and `DeckCard` editing (`ROADMAP` O3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckAuthoringWorkbenchState {
+    /// Workspace root containing `<slug>/manifest.json` and `<slug>/decks.json`.
+    pub games_root_input: String,
+    /// Active workspace slug (`"minecraft"`, `"w101"`, `"dodge"`).
+    pub workspace_slug_input: String,
+    /// Loaded `decks.json` definitions for the active workspace.
+    pub loaded_decks: Vec<PackDeckSpec>,
+    /// Currently selected `DeckId` in the editor.
+    pub selected_deck_id: Option<String>,
+    /// Draft `phase_id` for interactive `BuildSpec` step insertion.
+    pub draft_phase_id: String,
+    /// Draft frozen 12-verb name (`"Observe"`, `"Navigate"`, `"Manipulate"`, `"Verify"`, etc.).
+    pub draft_verb_name: String,
+    /// Draft `adapter_capability_id` for interactive `BuildSpec` step insertion.
+    pub draft_capability_id: String,
+    /// Draft `target_label` for interactive `BuildSpec` step insertion.
+    pub draft_target_label: String,
+    /// Draft `EntryId` for interactive `DeckCard` editing.
+    pub draft_entry_id: String,
+    /// Draft `Label` for interactive `DeckCard` editing.
+    pub draft_entry_label: String,
+    /// Draft `LeafActionId` for interactive `DeckCard` editing.
+    pub draft_leaf_action_id: String,
+    /// Draft `SubDeckId` for interactive `DeckCard` editing.
+    pub draft_sub_deck_id: String,
+    /// Draft `CostUnits` for interactive `DeckCard` editing.
+    pub draft_cost_units: u32,
+    /// Computed phase & recovery DAG edges for the currently selected `BuildSpec`.
+    pub active_dag_edges: Vec<BuildSpecPhaseDagEdge>,
+    /// Last validation or round-trip save status line.
+    pub last_status: Option<String>,
+}
+
+impl Default for DeckAuthoringWorkbenchState {
+    fn default() -> Self {
+        Self {
+            games_root_input: "games".to_string(),
+            workspace_slug_input: "minecraft".to_string(),
+            loaded_decks: Vec::new(),
+            selected_deck_id: None,
+            draft_phase_id: "observe_vitals".to_string(),
+            draft_verb_name: "Observe".to_string(),
+            draft_capability_id: "vital.health_ratio".to_string(),
+            draft_target_label: "hud.hearts".to_string(),
+            draft_entry_id: "mc.new_step".to_string(),
+            draft_entry_label: "New Verified Step".to_string(),
+            draft_leaf_action_id: "Interact".to_string(),
+            draft_sub_deck_id: String::new(),
+            draft_cost_units: 1,
+            active_dag_edges: Vec::new(),
+            last_status: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpisodeTimelineItem {
     pub episode_id: String,
@@ -535,6 +642,7 @@ impl Default for StudioShellState {
             recording_workbench: RecordedEncounterWorkbenchState::default(),
             diego_observer: DiegoObserverPaneState::default(),
             shadow_ecs_inspector: ShadowEcsInspectorState::default(),
+            deck_authoring: DeckAuthoringWorkbenchState::default(),
         }
     }
 }
@@ -2278,6 +2386,8 @@ impl StudioShellState {
 
         ui.separator();
         self.render_shadow_ecs_inspector_panel(ui);
+        ui.separator();
+        self.render_build_spec_dag_and_deck_editor_panel(ui);
     }
 
     /// Loads a `lexicon.json` offline, synthesizes `[A#]` affordances, audits `ExternalPriorStore`,
@@ -2458,6 +2568,361 @@ impl StudioShellState {
                 }
             }
             if let Some(ref st) = self.shadow_ecs_inspector.last_status {
+                ui.label(st);
+            }
+        });
+    }
+
+    /// Computes the directed phase-progression & failure-recovery DAG for a `BuildSpec` (`ROADMAP` O3.2).
+    #[must_use]
+    pub fn compute_build_spec_phase_dag(
+        spec: &maelstrom_core::universal_goal::BuildSpec,
+    ) -> Vec<BuildSpecPhaseDagEdge> {
+        let mut edges = Vec::new();
+        for pair in spec.phases.windows(2) {
+            let label = if pair[0].postconditions.is_empty() {
+                "phase_complete".to_string()
+            } else {
+                pair[0].postconditions.join(" & ")
+            };
+            edges.push(BuildSpecPhaseDagEdge {
+                from_phase: pair[0].phase_id.clone(),
+                to_node: pair[1].phase_id.clone(),
+                edge_label: label,
+                is_recovery_arc: false,
+            });
+        }
+        if let Some(last) = spec.phases.last() {
+            let accept = if spec.acceptance_predicates.is_empty() {
+                "accepted".to_string()
+            } else {
+                spec.acceptance_predicates.join(" & ")
+            };
+            edges.push(BuildSpecPhaseDagEdge {
+                from_phase: last.phase_id.clone(),
+                to_node: "ACCEPTANCE_VERIFIED".to_string(),
+                edge_label: accept,
+                is_recovery_arc: false,
+            });
+        }
+        for fm in &spec.failure_modes {
+            edges.push(BuildSpecPhaseDagEdge {
+                from_phase: "*".to_string(),
+                to_node: format!("recovery:{:?}", fm.recovery_verb),
+                edge_label: fm.trigger_predicate.clone(),
+                is_recovery_arc: true,
+            });
+        }
+        edges
+    }
+
+    /// Refreshes `deck_authoring.active_dag_edges` from the currently selected `BuildSpec`.
+    pub fn refresh_selected_build_spec_dag(&mut self) -> usize {
+        let spec_opt = self
+            .build_spec_view
+            .selected_spec_id
+            .as_deref()
+            .and_then(|id| {
+                self.build_spec_view
+                    .loaded_specs
+                    .iter()
+                    .find(|s| s.spec_id == id)
+            })
+            .or_else(|| self.build_spec_view.loaded_specs.first());
+        if let Some(spec) = spec_opt {
+            self.deck_authoring.active_dag_edges = Self::compute_build_spec_phase_dag(spec);
+        } else {
+            self.deck_authoring.active_dag_edges.clear();
+        }
+        self.deck_authoring.active_dag_edges.len()
+    }
+
+    /// Loads and validates `<games_root>/<slug>/decks.json` against `<games_root>/<slug>/manifest.json` (`O3.2`).
+    pub fn load_workspace_decks_offline(
+        &mut self,
+        games_root: &std::path::Path,
+        slug: &str,
+    ) -> Result<usize, String> {
+        let ws_dir = games_root.join(slug);
+        let manifest_raw = std::fs::read_to_string(ws_dir.join("manifest.json"))
+            .map_err(|e| format!("read manifest.json: {e}"))?;
+        let manifest: maelstrom_core::adapter_manifest::AdapterManifest =
+            serde_json::from_str(&manifest_raw).map_err(|e| format!("parse manifest.json: {e}"))?;
+        let decks_raw = std::fs::read_to_string(ws_dir.join("decks.json"))
+            .map_err(|e| format!("read decks.json: {e}"))?;
+        let decks: Vec<PackDeckSpec> =
+            serde_json::from_str(&decks_raw).map_err(|e| format!("parse decks.json: {e}"))?;
+        Self::validate_pack_decks(&decks, &manifest)?;
+        let count = decks.len();
+        self.deck_authoring.selected_deck_id = decks.first().map(|d| d.deck_id.clone());
+        self.deck_authoring.loaded_decks = decks;
+        self.deck_authoring.workspace_slug_input = slug.to_string();
+        self.deck_authoring.last_status = Some(format!(
+            "Loaded {count} validated deck(s) from {}/decks.json",
+            ws_dir.display()
+        ));
+        Ok(count)
+    }
+
+    /// Validates `decks` fail-closed against `manifest` (unique IDs, XOR leaf/sub-deck, bound leaf
+    /// actions, non-dangling sub-decks, no direct self-recursion, and `keep_out_semantics` block).
+    pub fn validate_pack_decks(
+        decks: &[PackDeckSpec],
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    ) -> Result<(), String> {
+        if decks.is_empty() {
+            return Err("decks.json must declare at least one deck".to_string());
+        }
+        let mut deck_ids = std::collections::BTreeSet::new();
+        for d in decks {
+            if d.deck_id.trim().is_empty() || !deck_ids.insert(d.deck_id.as_str()) {
+                return Err(format!("duplicate or empty DeckId '{}'", d.deck_id));
+            }
+            if d.entries.is_empty() {
+                return Err(format!(
+                    "deck '{}' must contain at least one entry",
+                    d.deck_id
+                ));
+            }
+        }
+
+        let bound_actions: std::collections::BTreeSet<&str> = manifest
+            .requires_functions
+            .keys()
+            .chain(manifest.skeleton_slots.keys())
+            .map(String::as_str)
+            .collect();
+        let keep_outs: Vec<String> = manifest
+            .keep_out_semantics
+            .iter()
+            .map(|k| k.to_ascii_lowercase())
+            .collect();
+
+        for d in decks {
+            let mut entry_ids = std::collections::BTreeSet::new();
+            for entry in &d.entries {
+                if entry.entry_id.trim().is_empty() || !entry_ids.insert(entry.entry_id.as_str()) {
+                    return Err(format!(
+                        "deck '{}' has duplicate or empty EntryId '{}'",
+                        d.deck_id, entry.entry_id
+                    ));
+                }
+                if entry.label.trim().is_empty() {
+                    return Err(format!(
+                        "deck '{}' entry '{}' label cannot be empty",
+                        d.deck_id, entry.entry_id
+                    ));
+                }
+                let sub = entry
+                    .sub_deck_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let leaf = entry
+                    .leaf_action_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                match (sub, leaf) {
+                    (Some(sub_id), None) => {
+                        if sub_id == d.deck_id {
+                            return Err(format!(
+                                "deck '{}' entry '{}' forms a direct self-cycle",
+                                d.deck_id, entry.entry_id
+                            ));
+                        }
+                        if !deck_ids.contains(sub_id) {
+                            return Err(format!(
+                                "deck '{}' entry '{}' references unknown SubDeckId '{sub_id}'",
+                                d.deck_id, entry.entry_id
+                            ));
+                        }
+                    }
+                    (None, Some(leaf_id)) => {
+                        let lower = leaf_id.to_ascii_lowercase();
+                        if keep_outs.iter().any(|ko| lower.contains(ko)) {
+                            return Err(format!(
+                                "deck '{}' entry '{}' touches keep_out action '{leaf_id}'",
+                                d.deck_id, entry.entry_id
+                            ));
+                        }
+                        if !bound_actions.contains(leaf_id) {
+                            return Err(format!(
+                                "deck '{}' entry '{}' references unbound LeafActionId '{leaf_id}'",
+                                d.deck_id, entry.entry_id
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "deck '{}' entry '{}' must set exactly one of SubDeckId or LeafActionId",
+                            d.deck_id, entry.entry_id
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Inserts or replaces an entry inside `deck_id` ONLY if the resulting deck list passes
+    /// [`Self::validate_pack_decks`] against `manifest` (`O3.2` fail-closed visual authoring).
+    pub fn upsert_validated_deck_entry(
+        &mut self,
+        deck_id: &str,
+        entry: PackDeckEntrySpec,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    ) -> Result<usize, String> {
+        let mut candidate = self.deck_authoring.loaded_decks.clone();
+        let Some(deck) = candidate.iter_mut().find(|d| d.deck_id == deck_id) else {
+            return Err(format!("DeckId '{deck_id}' not loaded"));
+        };
+        if let Some(existing) = deck
+            .entries
+            .iter_mut()
+            .find(|e| e.entry_id == entry.entry_id)
+        {
+            *existing = entry;
+        } else {
+            deck.entries.push(entry);
+        }
+        Self::validate_pack_decks(&candidate, manifest)?;
+        let new_len = candidate
+            .iter()
+            .find(|d| d.deck_id == deck_id)
+            .map(|d| d.entries.len())
+            .unwrap_or(0);
+        self.deck_authoring.loaded_decks = candidate;
+        self.deck_authoring.last_status = Some(format!(
+            "Updated deck '{deck_id}' ({new_len} validated entries)"
+        ));
+        Ok(new_len)
+    }
+
+    /// Re-validates `loaded_decks` against `<games_root>/<slug>/manifest.json` and writes pretty
+    /// JSON back to `<games_root>/<slug>/decks.json` (`O3.2` round-trip without raw JSON edits).
+    pub fn validate_and_save_decks_to_workspace(
+        &mut self,
+        games_root: &std::path::Path,
+        slug: &str,
+    ) -> Result<String, String> {
+        let ws_dir = games_root.join(slug);
+        let manifest_raw = std::fs::read_to_string(ws_dir.join("manifest.json"))
+            .map_err(|e| format!("read manifest.json: {e}"))?;
+        let manifest: maelstrom_core::adapter_manifest::AdapterManifest =
+            serde_json::from_str(&manifest_raw).map_err(|e| format!("parse manifest.json: {e}"))?;
+        Self::validate_pack_decks(&self.deck_authoring.loaded_decks, &manifest)?;
+        let out_path = ws_dir.join("decks.json");
+        let pretty = serde_json::to_string_pretty(&self.deck_authoring.loaded_decks)
+            .map_err(|e| format!("serialize decks.json: {e}"))?;
+        std::fs::write(&out_path, format!("{pretty}\n"))
+            .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+        let msg = format!(
+            "Saved {} validated deck(s) to {}",
+            self.deck_authoring.loaded_decks.len(),
+            out_path.display()
+        );
+        self.deck_authoring.last_status = Some(msg.clone());
+        Ok(msg)
+    }
+
+    /// Renders the interactive `BuildSpec` Phase DAG visualizer and fail-closed `DeckCard` editor (`ROADMAP` O3.2).
+    pub fn render_build_spec_dag_and_deck_editor_panel(&mut self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.label("BuildSpec Phase DAG & DeckCard Interactive Editor (O3.2 Fail-Closed)");
+            ui.horizontal(|ui| {
+                ui.label("Games Root:");
+                ui.text_edit_singleline(&mut self.deck_authoring.games_root_input);
+                ui.label("Slug:");
+                ui.text_edit_singleline(&mut self.deck_authoring.workspace_slug_input);
+                if ui.button("Load Decks & DAG").clicked() {
+                    let root = std::path::PathBuf::from(&self.deck_authoring.games_root_input);
+                    let slug = self.deck_authoring.workspace_slug_input.clone();
+                    let _ =
+                        self.load_build_specs_from_file(&root.join(&slug).join("build-specs.json"));
+                    self.refresh_selected_build_spec_dag();
+                    if let Err(err) = self.load_workspace_decks_offline(&root, &slug) {
+                        self.deck_authoring.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+                if ui.button("Save Validated Decks").clicked() {
+                    let root = std::path::PathBuf::from(&self.deck_authoring.games_root_input);
+                    let slug = self.deck_authoring.workspace_slug_input.clone();
+                    if let Err(err) = self.validate_and_save_decks_to_workspace(&root, &slug) {
+                        self.deck_authoring.last_status = Some(format!("ERR: {err}"));
+                    }
+                }
+            });
+
+            if !self.deck_authoring.active_dag_edges.is_empty() {
+                ui.label(format!(
+                    "Phase DAG Edges ({}):",
+                    self.deck_authoring.active_dag_edges.len()
+                ));
+                for edge in self.deck_authoring.active_dag_edges.iter().take(8) {
+                    let prefix = if edge.is_recovery_arc {
+                        "[RECOVERY]"
+                    } else {
+                        "[DAG]"
+                    };
+                    ui.label(format!(
+                        "  {prefix} {} --[{}]--> {}",
+                        edge.from_phase, edge.edge_label, edge.to_node
+                    ));
+                }
+            }
+
+            ui.horizontal(|ui| {
+                ui.label("EntryId:");
+                ui.text_edit_singleline(&mut self.deck_authoring.draft_entry_id);
+                ui.label("Label:");
+                ui.text_edit_singleline(&mut self.deck_authoring.draft_entry_label);
+                ui.label("LeafAction:");
+                ui.text_edit_singleline(&mut self.deck_authoring.draft_leaf_action_id);
+                if ui.button("Upsert Validated Card").clicked() {
+                    let root = std::path::PathBuf::from(&self.deck_authoring.games_root_input);
+                    let slug = self.deck_authoring.workspace_slug_input.clone();
+                    let manifest_res =
+                        std::fs::read_to_string(root.join(&slug).join("manifest.json"))
+                            .map_err(|e| e.to_string())
+                            .and_then(|raw| {
+                                serde_json::from_str::<
+                                    maelstrom_core::adapter_manifest::AdapterManifest,
+                                >(&raw)
+                                .map_err(|e| e.to_string())
+                            });
+                    match (self.deck_authoring.selected_deck_id.clone(), manifest_res) {
+                        (Some(deck_id), Ok(manifest)) => {
+                            let sub = (!self.deck_authoring.draft_sub_deck_id.trim().is_empty())
+                                .then(|| self.deck_authoring.draft_sub_deck_id.trim().to_string());
+                            let leaf =
+                                (!self.deck_authoring.draft_leaf_action_id.trim().is_empty()).then(
+                                    || self.deck_authoring.draft_leaf_action_id.trim().to_string(),
+                                );
+                            let entry = PackDeckEntrySpec {
+                                entry_id: self.deck_authoring.draft_entry_id.trim().to_string(),
+                                label: self.deck_authoring.draft_entry_label.trim().to_string(),
+                                sub_deck_id: sub,
+                                leaf_action_id: leaf,
+                                cost_units: self.deck_authoring.draft_cost_units,
+                            };
+                            if let Err(err) =
+                                self.upsert_validated_deck_entry(&deck_id, entry, &manifest)
+                            {
+                                self.deck_authoring.last_status = Some(format!("REJECTED: {err}"));
+                            }
+                        }
+                        (None, _) => {
+                            self.deck_authoring.last_status = Some("ERR: no deck selected".into());
+                        }
+                        (_, Err(e)) => {
+                            self.deck_authoring.last_status = Some(format!("ERR: {e}"));
+                        }
+                    }
+                }
+            });
+
+            if let Some(ref st) = self.deck_authoring.last_status {
                 ui.label(st);
             }
         });
@@ -3520,6 +3985,131 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |c| {
             egui::CentralPanel::default().show(c, |ui| {
                 shell.render_shadow_ecs_inspector_panel(ui);
+            });
+        });
+    }
+
+    #[test]
+    fn test_build_spec_dag_and_deck_card_interactive_editor_fail_closed_and_roundtrip() {
+        let mut shell = StudioShellState::default();
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let games_dir = repo_root.join("games");
+
+        // 1. Load Minecraft BuildSpecs and compute Phase + Recovery DAG.
+        shell
+            .load_build_specs_from_file(&games_dir.join("minecraft/build-specs.json"))
+            .expect("load mc build-specs");
+        let dag_len = shell.refresh_selected_build_spec_dag();
+        assert!(
+            dag_len >= 3,
+            "expected nominal + acceptance + recovery DAG edges"
+        );
+        assert!(shell
+            .deck_authoring
+            .active_dag_edges
+            .iter()
+            .any(|e| e.is_recovery_arc));
+
+        // 2. Load Minecraft decks.json into the interactive editor.
+        let deck_count = shell
+            .load_workspace_decks_offline(&games_dir, "minecraft")
+            .expect("load mc decks");
+        assert_eq!(deck_count, 3);
+
+        let manifest_raw =
+            std::fs::read_to_string(games_dir.join("minecraft/manifest.json")).expect("manifest");
+        let manifest: maelstrom_core::adapter_manifest::AdapterManifest =
+            serde_json::from_str(&manifest_raw).expect("parse manifest");
+
+        // Negative A: unbound LeafActionId rejected without mutating loaded_decks.
+        assert!(shell
+            .upsert_validated_deck_entry(
+                "deck.approach",
+                PackDeckEntrySpec {
+                    entry_id: "mc.bad".into(),
+                    label: "Bad".into(),
+                    sub_deck_id: None,
+                    leaf_action_id: Some("TeleportFlyHack".into()),
+                    cost_units: 1,
+                },
+                &manifest,
+            )
+            .is_err());
+
+        // Negative B: keep_out action ("overwrite_save") rejected fail-closed.
+        assert!(shell
+            .upsert_validated_deck_entry(
+                "deck.approach",
+                PackDeckEntrySpec {
+                    entry_id: "mc.keepout".into(),
+                    label: "KeepOut".into(),
+                    sub_deck_id: None,
+                    leaf_action_id: Some("overwrite_save".into()),
+                    cost_units: 1,
+                },
+                &manifest,
+            )
+            .is_err());
+
+        // Negative C: direct self-cycle SubDeckId rejected fail-closed.
+        assert!(shell
+            .upsert_validated_deck_entry(
+                "deck.approach",
+                PackDeckEntrySpec {
+                    entry_id: "mc.cycle".into(),
+                    label: "Self Cycle".into(),
+                    sub_deck_id: Some("deck.approach".into()),
+                    leaf_action_id: None,
+                    cost_units: 0,
+                },
+                &manifest,
+            )
+            .is_err());
+
+        // Positive: bound `Interact` step accepted and round-trips to a temp workspace directory cleanly.
+        let updated_len = shell
+            .upsert_validated_deck_entry(
+                "deck.approach",
+                PackDeckEntrySpec {
+                    entry_id: "mc.check_lever".into(),
+                    label: "Interact Lever".into(),
+                    sub_deck_id: None,
+                    leaf_action_id: Some("Interact".into()),
+                    cost_units: 1,
+                },
+                &manifest,
+            )
+            .expect("valid upsert");
+        assert_eq!(updated_len, 2);
+
+        let tmp = std::env::temp_dir().join(format!("studio-deck-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("minecraft")).expect("mkdir tmp");
+        std::fs::write(tmp.join("minecraft/manifest.json"), &manifest_raw).expect("copy manifest");
+        let saved_msg = shell
+            .validate_and_save_decks_to_workspace(&tmp, "minecraft")
+            .expect("save decks");
+        assert!(saved_msg.contains("Saved 3 validated deck(s)"));
+
+        // Reload from saved file to verify clean round-trip.
+        let mut reloaded = StudioShellState::default();
+        assert_eq!(
+            reloaded
+                .load_workspace_decks_offline(&tmp, "minecraft")
+                .expect("reload"),
+            3
+        );
+        assert_eq!(reloaded.deck_authoring.loaded_decks[0].entries.len(), 2);
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // Headless egui render check (zero panics).
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                shell.render_build_spec_dag_and_deck_editor_panel(ui);
             });
         });
     }

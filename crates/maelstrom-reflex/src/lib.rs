@@ -17,6 +17,7 @@ pub mod pane_subscription;
 pub mod quest_arrow_detector;
 pub mod reflex_coordinator;
 pub mod replay_ring;
+pub mod roi_perturbation;
 pub mod simd_hdc;
 pub mod target_tracker;
 pub mod template_finder;

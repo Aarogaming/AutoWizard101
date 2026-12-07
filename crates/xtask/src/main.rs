@@ -34,6 +34,7 @@
 mod board_checks;
 mod capability_checks;
 mod claim_checks;
+mod devops_queue;
 mod doc_ratchet;
 mod gate;
 mod glassbox;
@@ -333,6 +334,14 @@ fn main() {
             .and_then(|(root, [quiet])| run_encoding(&root, quiet)),
         "verify-response" => options(&root, &args[2..], ["--strict"])
             .and_then(|(root, [strict])| run_response(&root, strict)),
+        // ALLOWED_AMBIENT: wall-clock timestamp injected solely at the xtask CLI entrypoint.
+        "dev-schedule-review" => {
+            let now_s = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            devops_queue::run_cli(&root, &args[2..], now_s)
+        }
         // ALLOWED_AMBIENT: the system temporary folder is chosen here, at the entry point.
         "gate" => match gate::run(&root, &std::env::temp_dir(), &args[2..]) {
             Ok(true) => Ok(()),
