@@ -72,6 +72,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::belief_state::REGISTRY,
     &crate::dispatch_supervisor::REGISTRY,
     &crate::durable_scheduler::REGISTRY,
+    &crate::engine_profiler::REGISTRY,
     &crate::external_prior::REGISTRY,
     &crate::folio::REGISTRY,
     &crate::hardware_profile::REGISTRY,
@@ -98,5 +99,6 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::trace_context::REGISTRY,
     &crate::universal_goal::REGISTRY,
     &crate::viewport_grid::REGISTRY,
+    &crate::vlm_som_compositor::REGISTRY,
     &crate::windowed_watchdog::REGISTRY,
 ];

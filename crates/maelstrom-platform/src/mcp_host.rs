@@ -691,6 +691,37 @@ pub struct InspectShadowEcsSkeletonArgs {
     pub query_component: Option<String>,
 }
 
+/// Arguments for `compose_vlm_som_preview`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ComposeVlmSomPreviewArgs {
+    /// Workspace slug (`"w101"`, `"minecraft"`, `"dodge"`) under `games/`.
+    #[serde(default)]
+    pub slug: String,
+    /// Frame width in pixels (`64..=4096`, default `320`).
+    #[serde(default)]
+    pub width: Option<usize>,
+    /// Frame height in pixels (`24..=4096`, default `120`).
+    #[serde(default)]
+    pub height: Option<usize>,
+}
+
+/// Arguments for `profile_engine_workspace`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProfileEngineWorkspaceArgs {
+    /// Target workspace slug (`"new_game"`).
+    #[serde(default)]
+    pub workspace_id: String,
+    /// Relative filenames found in the install/user folders.
+    #[serde(default)]
+    pub entries: Vec<String>,
+    /// Optional `options.txt` / `.ini` config text to parse keybinds from.
+    #[serde(default)]
+    pub config_text: Option<String>,
+    /// Whether `memory-bindings.json` exists.
+    #[serde(default)]
+    pub has_memory_bindings: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
@@ -1903,6 +1934,26 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<InspectShadowEcsSkeletonArgs>,
     ) -> String {
         self.inspect_shadow_ecs_skeleton_sync(&args)
+    }
+
+    #[tool(
+        description = "Render a cold-path 3-layer VLM Set-of-Mark ([A#]) preview over a synthetic BGRA frame for a workspace lexicon (Observe)"
+    )]
+    async fn compose_vlm_som_preview(
+        &self,
+        Parameters(args): Parameters<ComposeVlmSomPreviewArgs>,
+    ) -> String {
+        self.compose_vlm_som_preview_sync(&args)
+    }
+
+    #[tool(
+        description = "Classify an install directory's engine family, priming tier (Tier1..Tier3), and starter GameLexiconPack + ExternalPrior audit (Observe)"
+    )]
+    async fn profile_engine_workspace(
+        &self,
+        Parameters(args): Parameters<ProfileEngineWorkspaceArgs>,
+    ) -> String {
+        self.profile_engine_workspace_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -4110,6 +4161,139 @@ impl MaelstromMcpServer {
         })
         .to_string()
     }
+
+    /// Cold-path 3-layer VLM Set-of-Mark (`[A#]`) BGRA preview via
+    /// [`maelstrom_core::vlm_som_compositor::ComposeVlmSomPreview`].
+    pub fn compose_vlm_som_preview_sync(&self, args: &ComposeVlmSomPreviewArgs) -> String {
+        use maelstrom_core::native_lexicon::{GameLexiconPack, MacroPhase, ShadowEcsWorld};
+        use maelstrom_core::vlm_som_compositor::{
+            ComposeVlmSomPreview, DiagnosticSomProvider, VlmSomComposeRequest,
+        };
+
+        if let Err(denied) = self.authorize_tool("compose_vlm_som_preview") {
+            return denied;
+        }
+        let slug = args.slug.trim();
+        if slug.is_empty() {
+            return serde_json::json!({ "ok": false, "error": "slug is required" }).to_string();
+        }
+        let base = self
+            .games_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("games"));
+        let Ok(raw) = std::fs::read_to_string(base.join(slug).join("lexicon.json")) else {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("unable to read games/{slug}/lexicon.json")
+            })
+            .to_string();
+        };
+        let pack = match GameLexiconPack::from_json(&raw) {
+            Ok(p) => p,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let mut world = match ShadowEcsWorld::from_pack(&pack) {
+            Ok(w) => w,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        world.macro_phase = MacroPhase::ActiveExploration;
+        let affordances = world.synthesize_affordances();
+        let w = args.width.unwrap_or(320).clamp(64, 4096);
+        let h = args.height.unwrap_or(120).clamp(24, 4096);
+        let bgra = vec![0u8; w * h * 4];
+
+        let mut master = maelstrom_core::data_service::MasterRegistry::default();
+        if let Err(e) = master.register(maelstrom_core::module_registries::STACK) {
+            return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string();
+        }
+        let provider = DiagnosticSomProvider;
+        let req = VlmSomComposeRequest {
+            width: w,
+            height: h,
+            src_bgra: &bgra,
+            world: &world,
+            affordances: &affordances,
+        };
+        match master.call::<ComposeVlmSomPreview, _>(&provider, req) {
+            Ok(Ok(summary)) => serde_json::json!({
+                "ok": true,
+                "summary": summary,
+                "affordances": affordances,
+            })
+            .to_string(),
+            Ok(Err(e)) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+        }
+    }
+
+    /// Runs [`maelstrom_core::engine_profiler::ProfileEngineWorkspace`] and audits seeded
+    /// [`maelstrom_core::external_prior::ExternalPrior`]s via `AuditExternalPriors`.
+    pub fn profile_engine_workspace_sync(&self, args: &ProfileEngineWorkspaceArgs) -> String {
+        use maelstrom_core::engine_profiler::{
+            EngineProfileRequest, ProfileEngineWorkspace, WorkspaceEngineProfiler,
+        };
+        use maelstrom_core::external_prior::{
+            AuditExternalPriors, ExternalPriorAuditor, ExternalPriorStore,
+        };
+
+        if let Err(denied) = self.authorize_tool("profile_engine_workspace") {
+            return denied;
+        }
+        let ws = args.workspace_id.trim();
+        if ws.is_empty() {
+            return serde_json::json!({ "ok": false, "error": "workspace_id is required" })
+                .to_string();
+        }
+        let entry_refs: Vec<&str> = args.entries.iter().map(String::as_str).collect();
+        let cfg_buf: Vec<(&str, &str)> = args
+            .config_text
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|body| vec![("config.ini", body)])
+            .unwrap_or_default();
+        let zero_sha = "0000000000000000000000000000000000000000000000000000000000000000";
+
+        let mut master = maelstrom_core::data_service::MasterRegistry::default();
+        if let Err(e) = master.register(maelstrom_core::module_registries::STACK) {
+            return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string();
+        }
+        let profiler = WorkspaceEngineProfiler;
+        let report = match master.call::<ProfileEngineWorkspace, _>(
+            &profiler,
+            EngineProfileRequest {
+                workspace_id: ws,
+                entries: &entry_refs,
+                config_texts: &cfg_buf,
+                has_memory_bindings: args.has_memory_bindings.unwrap_or(false),
+                build_sha256: zero_sha,
+            },
+        ) {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+            }
+        };
+
+        let mut store = ExternalPriorStore::new();
+        for p in &report.seeded_priors {
+            let _ = store.insert(p.clone());
+        }
+        let auditor = ExternalPriorAuditor;
+        let prior_audit = match master.call::<AuditExternalPriors, _>(&auditor, &store) {
+            Ok(sum) => sum,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+            }
+        };
+
+        serde_json::json!({
+            "ok": true,
+            "report": report,
+            "prior_audit": prior_audit,
+        })
+        .to_string()
+    }
 }
 
 /// Maximum single JSON-RPC stdio line accepted by [`MaelstromMcpServer::serve_stdio`] (`4 MiB`).
@@ -4328,6 +4512,8 @@ impl MaelstromMcpServer {
             "decode_minecraft_save_facts" => call_param!(decode_minecraft_save_facts),
             "validate_memory_plane_profile" => call_param!(validate_memory_plane_profile),
             "inspect_shadow_ecs_skeleton" => call_param!(inspect_shadow_ecs_skeleton),
+            "compose_vlm_som_preview" => call_param!(compose_vlm_som_preview),
+            "profile_engine_workspace" => call_param!(profile_engine_workspace),
             "system_introspect" => poll_ready(self.system_introspect()),
             _ => Err((-32602, format!("Unknown tool: '{name}'"))),
         }
@@ -4558,7 +4744,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 86);
+        assert_eq!(server.tool_router.list_all().len(), 88);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -4822,13 +5008,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 86);
+        assert_eq!(catalog.len(), 88);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            52
+            54
         );
         assert_eq!(
             catalog
@@ -5098,13 +5284,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 86);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 88);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":86"));
+            .contains("\"tool_count\":88"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -5125,7 +5311,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 86);
+        assert_eq!(tools.len(), 88);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -5349,5 +5535,30 @@ mod tests {
                 );
             }
         }
+
+        let som: serde_json::Value = serde_json::from_str(&observe.compose_vlm_som_preview_sync(
+            &ComposeVlmSomPreviewArgs {
+                slug: "w101".into(),
+                width: Some(320),
+                height: Some(120),
+            },
+        ))
+        .unwrap();
+        assert_eq!(som["ok"], true, "{som}");
+        assert!(som["summary"]["som_mark_count"].as_u64().unwrap_or(0) >= 1);
+
+        let prof: serde_json::Value = serde_json::from_str(&observe.profile_engine_workspace_sync(
+            &ProfileEngineWorkspaceArgs {
+                workspace_id: "unity_demo".into(),
+                entries: vec!["UnityPlayer.dll".into(), "GameAssembly.dll".into()],
+                config_text: Some("MoveForward=W\n".into()),
+                has_memory_bindings: Some(false),
+            },
+        ))
+        .unwrap();
+        assert_eq!(prof["ok"], true, "{prof}");
+        assert_eq!(prof["report"]["engine_family"], "unity_il2_cpp");
+        assert_eq!(prof["report"]["priming_tier"], "tier2_surface_primed");
+        assert_eq!(prof["prior_audit"]["total_priors"], 1);
     }
 }

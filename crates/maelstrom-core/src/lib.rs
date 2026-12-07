@@ -38,6 +38,7 @@ pub mod delta_vision;
 pub mod differential_lineage;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
+pub mod engine_profiler;
 pub mod external_prior;
 pub mod folio;
 pub mod frame_sensors;
@@ -102,6 +103,7 @@ pub mod ui_transaction;
 pub mod universal_goal;
 pub mod viewport_grid;
 pub mod virtual_patch;
+pub mod vlm_som_compositor;
 #[path = "../../../MaelstromNavigation/rust/core_waypoint_feedback.rs"]
 pub mod waypoint_feedback;
 pub mod windowed_watchdog;

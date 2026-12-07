@@ -214,6 +214,113 @@ fn default_true() -> bool {
     true
 }
 
+/// Read-only wildcard AOB signature specification (`PROP-AOB-SIGNATURE-SCAN-01`) attached to a
+/// [`MemoryBindingSpec`] to recover shifted RVAs after minor client patches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AobSignatureSpec {
+    /// Space-separated hex bytes with `"??"` or `"?"` wildcards (e.g. `"48 8B 05 ?? ?? ?? ??"`).
+    pub pattern: String,
+    /// Optional byte offset from match start to a signed 32-bit RIP-relative displacement.
+    #[serde(default)]
+    pub rip_disp_offset: Option<usize>,
+    /// Instruction byte length from match start used for RIP-relative target calculation.
+    #[serde(default)]
+    pub rip_insn_len: Option<usize>,
+}
+
+/// Outcome of scanning mapped module `.text` bytes for an [`AobSignatureSpec`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AobRecoveryCandidate {
+    /// Binding key being recovered.
+    pub binding_key: LogicalKey,
+    /// Recovered module RVA (always tagged `Candidate`, never auto-promoted to `Verified`).
+    pub recovered_rva: u64,
+    /// Qualification status (always [`BindingStatus::Candidate`]).
+    pub status: BindingStatus,
+}
+
+impl AobSignatureSpec {
+    /// Parses an IDA-style wildcard byte pattern into `Vec<Option<u8>>`, failing closed on empty
+    /// or malformed tokens.
+    pub fn parse_tokens(&self) -> Result<Vec<Option<u8>>, String> {
+        let mut out = Vec::new();
+        for tok in self.pattern.split_whitespace() {
+            if tok == "?" || tok == "??" {
+                out.push(None);
+            } else if tok.len() == 2 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let b = u8::from_str_radix(tok, 16)
+                    .map_err(|e| format!("invalid hex byte '{tok}': {e}"))?;
+                out.push(Some(b));
+            } else {
+                return Err(format!("invalid AOB token '{tok}'"));
+            }
+        }
+        if out.is_empty() || out.iter().all(Option::is_none) {
+            return Err("AOB pattern must contain at least one non-wildcard byte".into());
+        }
+        if let (Some(off), Some(len)) = (self.rip_disp_offset, self.rip_insn_len) {
+            if off.saturating_add(4) > len || len > out.len() {
+                return Err("AOB rip_disp_offset/rip_insn_len out of pattern bounds".into());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Scans `module_bytes` (starting at RVA `section_rva_base`) strictly read-only.
+    ///
+    /// Fails closed on 0 matches or `>= 2` ambiguous matches, and resolves RIP-relative RVAs when
+    /// `rip_disp_offset` and `rip_insn_len` are configured.
+    pub fn scan_unique_rva(
+        &self,
+        section_rva_base: u64,
+        module_bytes: &[u8],
+    ) -> Result<u64, String> {
+        let pat = self.parse_tokens()?;
+        if module_bytes.len() < pat.len() {
+            return Err("module_bytes shorter than AOB pattern".into());
+        }
+        let mut matches = Vec::new();
+        for idx in 0..=module_bytes.len() - pat.len() {
+            let window = &module_bytes[idx..idx + pat.len()];
+            if pat
+                .iter()
+                .zip(window.iter())
+                .all(|(p, &b)| p.is_none_or(|exact| exact == b))
+            {
+                matches.push(idx);
+                if matches.len() > 1 {
+                    return Err("ambiguous AOB signature: multiple matches found".into());
+                }
+            }
+        }
+        let Some(&hit_idx) = matches.first() else {
+            return Err("AOB signature not found in module bytes".into());
+        };
+        let hit_rva = section_rva_base
+            .checked_add(hit_idx as u64)
+            .ok_or_else(|| "AOB hit_rva overflow".to_string())?;
+        if let (Some(disp_off), Some(insn_len)) = (self.rip_disp_offset, self.rip_insn_len) {
+            let disp_bytes: [u8; 4] = module_bytes[hit_idx + disp_off..hit_idx + disp_off + 4]
+                .try_into()
+                .map_err(|_| "short RIP displacement slice".to_string())?;
+            let disp = i32::from_le_bytes(disp_bytes) as i64;
+            let next_rip = (hit_rva as i64)
+                .checked_add(insn_len as i64)
+                .ok_or_else(|| "RIP overflow".to_string())?;
+            let target = next_rip
+                .checked_add(disp)
+                .ok_or_else(|| "RIP target overflow".to_string())?;
+            if target < 0 {
+                return Err("negative RIP-relative target RVA".into());
+            }
+            Ok(target as u64)
+        } else {
+            Ok(hit_rva)
+        }
+    }
+}
+
 /// One read-only pointer-chain binding inside a [`MemoryPlaneProfile`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -235,6 +342,9 @@ pub struct MemoryBindingSpec {
     /// Re-reads the root slot and terminal bytes to reject mid-frame torn reads (`true` by default).
     #[serde(default = "default_true")]
     pub equality_fence: bool,
+    /// Optional read-only AOB pattern for recovering shifted RVAs after a client patch.
+    #[serde(default)]
+    pub aob_signature: Option<AobSignatureSpec>,
 }
 
 impl MemoryBindingSpec {
@@ -256,6 +366,9 @@ impl MemoryBindingSpec {
         self.value_type.root_footprint_bytes()?;
         if let Some(ref b) = self.bounds {
             b.validate()?;
+        }
+        if let Some(ref aob) = self.aob_signature {
+            aob.parse_tokens()?;
         }
         Ok(())
     }
@@ -815,6 +928,7 @@ mod tests {
             guard: None,
             bounds: None,
             equality_fence: true,
+            aob_signature: None,
         };
         let mut modules = BTreeMap::new();
         modules.insert(
@@ -836,5 +950,28 @@ mod tests {
           "bindings": {}
         }"#;
         assert!(MemoryPlaneProfile::from_json(auto_json).is_err());
+    }
+
+    #[test]
+    fn aob_signature_scanner_resolves_rip_relative_rva_and_rejects_ambiguous_hits() {
+        let sig = AobSignatureSpec {
+            pattern: "48 8B 05 ?? ?? ?? ?? 48 85 C0".into(),
+            rip_disp_offset: Some(3),
+            rip_insn_len: Some(7),
+        };
+        // Text section starts at RVA 0x1000; match is at offset 2 -> hit RVA 0x1002.
+        // Next RIP = 0x1002 + 7 = 0x1009; disp = +0x0020_0000 -> target RVA = 0x0020_1009.
+        let mut text = alloc::vec![0x90, 0x90, 0x48, 0x8B, 0x05];
+        text.extend_from_slice(&0x0020_0000i32.to_le_bytes());
+        text.extend_from_slice(&[0x48, 0x85, 0xC0, 0xC3]);
+
+        let recovered = sig.scan_unique_rva(0x1000, &text).expect("unique hit");
+        assert_eq!(recovered, 0x0020_1009);
+
+        // Duplicate signature -> ambiguous fail-closed refusal.
+        let mut dup = text.clone();
+        dup.extend_from_slice(&text);
+        let err = sig.scan_unique_rva(0x1000, &dup).unwrap_err();
+        assert!(err.contains("ambiguous"), "got: {err}");
     }
 }
