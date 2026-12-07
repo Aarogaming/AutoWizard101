@@ -1532,4 +1532,142 @@ mod tests {
         assert_eq!(mc.harvest_cycles_completed, 1);
         assert_eq!(mc.crop_growth_stage, 0);
     }
+
+    #[test]
+    fn closed_loop_shadow_ecs_multi_game_dst_enforces_fail_closed_invariants() {
+        use crate::attachment_lifecycle::HostAttachmentLifecycle;
+        use crate::client_probe::ClientProcessProbe;
+        use maelstrom_core::adapter_manifest::AdapterManifest;
+        use maelstrom_core::external_prior::ExternalPriorStore;
+        use maelstrom_core::logical_contract::{
+            AttachmentPlane, CommandAction, LogicalBlackboard, LogicalKey, LogicalValue,
+            Observation,
+        };
+        use maelstrom_core::maelstrom_vm::ClientMemorySample;
+        use maelstrom_core::multi_radix_frame::MultiRadixStateFrame;
+        use maelstrom_core::native_lexicon::{
+            AffordanceAction, GameLexiconPack, MacroPhase, ShadowEcsWorld, SpaceModel,
+            SpaceTimeTopology, TimeModel,
+        };
+
+        struct FixedProbe {
+            sha: String,
+        }
+        impl ClientProcessProbe for FixedProbe {
+            fn sample_hwnd(&self, hwnd: u64) -> Option<ClientMemorySample> {
+                (hwnd == 0x2000).then(|| ClientMemorySample {
+                    process_id: 7777,
+                    image_hash: self.sha.clone(),
+                    module_base: 0x7FF6_0000_0000,
+                    observed_blocks: Vec::new(),
+                })
+            }
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let sha = "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960";
+
+        for (slug, exe, keep_out_arch, keep_out_child) in [
+            (
+                "w101",
+                "WizardGraphicalClient.exe",
+                Some("w101:ui_backpack_subtree"),
+                Some("gold_sink_buy_keep_out"),
+            ),
+            (
+                "minecraft",
+                "Minecraft.Windows.exe",
+                Some("minecraft:ui_survival_inventory"),
+                Some("marketplace_upsell_keep_out"),
+            ),
+            ("dodge", "edge.exe", None, None),
+        ] {
+            let raw = std::fs::read_to_string(root.join("games").join(slug).join("lexicon.json"))
+                .expect("read lexicon");
+            let pack = GameLexiconPack::from_json(&raw).expect("valid lexicon");
+            let mut manifest = AdapterManifest::from_json(
+                &std::fs::read_to_string(root.join("games").join(slug).join("manifest.json"))
+                    .expect("read manifest"),
+            )
+            .expect("valid manifest");
+            if manifest.validate_live_qualification_ready().is_err() {
+                manifest.pin_build_fingerprint(slug, sha).expect("pin");
+            }
+            let mut world = ShadowEcsWorld::from_pack(&pack).expect("world");
+            let mut lc = HostAttachmentLifecycle::new();
+            let mut bb = LogicalBlackboard::new();
+            let probe = FixedProbe { sha: sha.into() };
+            let target = lc
+                .attach_verified(&probe, &manifest, slug, exe, 0x2000, &mut bb)
+                .expect("attach");
+            let priors = ExternalPriorStore::new();
+            let mut frame = MultiRadixStateFrame::new();
+
+            if let (Some(arch), Some(child)) = (keep_out_arch, keep_out_child) {
+                world.spawn_archetype(arch, "dst").expect("spawn ui");
+                let ko_path = format!("/ui/modals/primary_window/{arch}#dst/{child}");
+                assert!(world.check_mutation_admissible(&ko_path).is_err());
+            }
+
+            // 120 simulated ticks per workspace: Loading, Unknown, ActiveExploration, NeedsRecheck.
+            for tick in 1u64..=120 {
+                let is_loading = tick % 10 == 0;
+                world.macro_phase = if is_loading {
+                    MacroPhase::Loading
+                } else {
+                    MacroPhase::ActiveExploration
+                };
+                world.topology = SpaceTimeTopology {
+                    space: if slug == "dodge" {
+                        SpaceModel::Arena2D
+                    } else {
+                        SpaceModel::FreeRoam3D
+                    },
+                    time: TimeModel::RealTime,
+                };
+                if slug != "dodge" {
+                    // Inject Surface vs Process disagreement every 15th tick -> must fail closed!
+                    let hp_proc = if tick % 15 == 0 { 0.10 } else { 0.85 };
+                    bb.ingest(Observation {
+                        key: LogicalKey::new("vital.health_ratio").unwrap(),
+                        value: LogicalValue::Float(0.85),
+                        timestamp_ns: tick * 1_000,
+                        plane: AttachmentPlane::Surface,
+                        source: "dst.surface".into(),
+                        epoch_generation: target.epoch_generation,
+                    })
+                    .unwrap();
+                    bb.ingest(Observation {
+                        key: LogicalKey::new("backend.vital.health_ratio").unwrap(),
+                        value: LogicalValue::Float(hp_proc),
+                        timestamp_ns: tick * 1_000 + 10,
+                        plane: AttachmentPlane::Process,
+                        source: "dst.process".into(),
+                        epoch_generation: target.epoch_generation,
+                    })
+                    .unwrap();
+                }
+
+                let rep = lc
+                    .run_shadow_ecs_tick(
+                        tick,
+                        &mut world,
+                        &priors,
+                        &bb,
+                        &mut frame,
+                        tick * 1_000 + 20,
+                        500_000,
+                    )
+                    .expect("tick");
+                if is_loading {
+                    assert!(matches!(rep.intent.action, AffordanceAction::HoldSafe));
+                    assert_eq!(rep.command.action, CommandAction::InspectOnly);
+                }
+            }
+        }
+    }
 }

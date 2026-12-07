@@ -20,14 +20,21 @@ use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::data_service::{
     CallSpec, Capability, CapabilityProvider, DataTopic, MasterRegistry, ModuleRegistry,
 };
+use maelstrom_core::external_prior::ExternalPriorStore;
 use maelstrom_core::logical_contract::{
-    IngestLogicalObservations, LogicalBlackboard, LogicalIngestRequest, TargetDescriptor,
+    AttachmentPlane, Command, IngestLogicalObservations, LogicalBlackboard, LogicalIngestRequest,
+    TargetDescriptor,
 };
 use maelstrom_core::memory_plane::{
-    evaluate_memory_profile, MemoryEvaluationContext, MemoryPlaneProfile, MemoryPlaneReadReport,
-    ModuleRegion,
+    evaluate_memory_profile, AobRecoveryCandidate, MemoryEvaluationContext, MemoryPlaneProfile,
+    MemoryPlaneReadReport, ModuleRegion,
 };
 use maelstrom_core::memory_reader::MemoryReader;
+use maelstrom_core::mimicry::BindingStatus;
+use maelstrom_core::multi_radix_frame::MultiRadixStateFrame;
+use maelstrom_core::native_lexicon::{
+    AbstractIntent, EmulatorBrain, LegalAffordance, ShadowEcsWorld,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::client_probe::{
@@ -283,6 +290,125 @@ impl HostAttachmentLifecycle {
         }
         Ok(report)
     }
+
+    /// Runs one deterministic 5-Domain Shadow-ECS tick over `blackboard`, reconciling Surface +
+    /// Process planes, seeding non-clobber [`ExternalPriorStore`] entries, synthesizing
+    /// [`LegalAffordance`]s, selecting an [`AbstractIntent`] via [`EmulatorBrain`], lowering it
+    /// to a bounded [`Command`], and projecting directly into [`MultiRadixStateFrame`].
+    ///
+    /// Fails closed if the host lifecycle is not [`AttachmentLifecycleState::Attached`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_shadow_ecs_tick(
+        &self,
+        tick_seq: u64,
+        world: &mut ShadowEcsWorld,
+        priors: &ExternalPriorStore,
+        blackboard: &LogicalBlackboard,
+        frame: &mut MultiRadixStateFrame,
+        now_ns: u64,
+        max_age_ns: u64,
+    ) -> Result<ShadowEcsTickReport, String> {
+        let Some(target) = self.active_target() else {
+            return Err("cannot run shadow-ecs tick while detached".into());
+        };
+        if blackboard.target().map(|t| t.epoch_generation) != Some(target.epoch_generation) {
+            return Err("blackboard epoch mismatch with HostAttachmentLifecycle".into());
+        }
+
+        let mut ingested_observations = 0usize;
+        for obs in blackboard
+            .observations_for_plane(AttachmentPlane::Surface)
+            .into_iter()
+            .chain(blackboard.observations_for_plane(AttachmentPlane::Process))
+        {
+            ingested_observations += world.ingest_observation(&obs)?;
+        }
+
+        world.reconcile_planes(now_ns, max_age_ns);
+        world.sync_economy_from_hud();
+        let seeded_priors = world.apply_external_priors(priors);
+        let affordances = world.synthesize_affordances();
+        let intent = EmulatorBrain::select_intent(world, &affordances);
+        let command = world.lower_intent_to_command(&intent, &affordances)?;
+        world.project_to_multiradix(tick_seq, &affordances, frame);
+
+        Ok(ShadowEcsTickReport {
+            epoch_generation: target.epoch_generation,
+            ingested_observations,
+            seeded_priors,
+            affordances,
+            intent,
+            command,
+            dirty_multiradix_cells: frame.popcnt_dirty_ro_cells(),
+        })
+    }
+
+    /// Handles binary SHA-256 drift read-only: demotes verified [`ExternalPriorStore`] entries to
+    /// `StaleVerified` and scans `profile` bindings carrying `aob_signature` over `module_text_bytes`
+    /// to emit `Candidate`-status [`AobRecoveryCandidate`]s.
+    pub fn recover_profile_bindings_on_drift(
+        profile: &MemoryPlaneProfile,
+        section_rva_base: u64,
+        module_text_bytes: &[u8],
+        priors: &mut ExternalPriorStore,
+        new_sha256: &str,
+    ) -> DriftRecoveryReport {
+        let demoted_priors = priors.on_binary_hash_changed(new_sha256);
+        let mut recovered = Vec::new();
+        let mut failures = BTreeMap::new();
+
+        for (key, spec) in &profile.bindings {
+            let Some(ref aob) = spec.aob_signature else {
+                continue;
+            };
+            match aob.scan_unique_rva(section_rva_base, module_text_bytes) {
+                Ok(recovered_rva) => recovered.push(AobRecoveryCandidate {
+                    binding_key: key.clone(),
+                    recovered_rva,
+                    status: BindingStatus::Candidate,
+                }),
+                Err(why) => {
+                    failures.insert(key.to_string(), why);
+                }
+            }
+        }
+
+        DriftRecoveryReport {
+            demoted_priors,
+            recovered,
+            failures,
+        }
+    }
+}
+
+/// Output produced by [`HostAttachmentLifecycle::run_shadow_ecs_tick`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShadowEcsTickReport {
+    /// Active host attach epoch generation.
+    pub epoch_generation: u64,
+    /// Number of blackboard observations routed into `ShadowEcsWorld`.
+    pub ingested_observations: usize,
+    /// Number of unobserved archetype slots seeded from `ExternalPriorStore`.
+    pub seeded_priors: usize,
+    /// Vetted Domain 5 legal affordances synthesized for this tick.
+    pub affordances: Vec<LegalAffordance>,
+    /// Game-agnostic intent chosen by [`EmulatorBrain`].
+    pub intent: AbstractIntent,
+    /// Lowered [`Command`] ready for `GameInputLease` (or `InspectOnly` when `HoldSafe`).
+    pub command: Command,
+    /// Changed cells recorded in `MultiRadixStateFrame`.
+    pub dirty_multiradix_cells: u32,
+}
+
+/// Read-only recovery report emitted on binary SHA-256 drift.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriftRecoveryReport {
+    /// Number of verified priors demoted to `StaleVerified`.
+    pub demoted_priors: usize,
+    /// Candidate RVAs recovered via read-only AOB signature scans.
+    pub recovered: Vec<AobRecoveryCandidate>,
+    /// Per-binding failure diagnostics when AOB scan missed or was ambiguous.
+    pub failures: BTreeMap<String, String>,
 }
 
 /// Snapshot summary returned by [`InspectAttachmentLifecycle`].
@@ -556,5 +682,171 @@ mod tests {
                 .map(|o| &o.value),
             Some(&LogicalValue::Int(2450))
         );
+    }
+
+    #[test]
+    fn host_lifecycle_runs_shadow_ecs_tick_and_recovers_aob_on_drift() {
+        use maelstrom_core::external_prior::{
+            ExternalPrior, PriorKind, PriorProvenance, PriorSourceKind, TrustLevel,
+        };
+        use maelstrom_core::logical_contract::{CommandAction, Observation};
+        use maelstrom_core::memory_plane::{
+            AobSignatureSpec, MemoryBindingSpec, MemoryValueType, OffsetSpec,
+        };
+        use maelstrom_core::native_lexicon::{
+            AffordanceAction, GameLexiconPack, MacroPhase, NativeLabel, SpaceModel,
+            SpaceTimeTopology, TimeModel,
+        };
+
+        let mut lc = HostAttachmentLifecycle::new();
+        let mut bb = LogicalBlackboard::new();
+        let manifest = pinned_manifest();
+        let probe = MutableMockProbe {
+            sample: Some(ClientMemorySample {
+                process_id: 4242,
+                image_hash: SHA.into(),
+                module_base: 0x7FF6_0000_0000,
+                observed_blocks: Vec::new(),
+            }),
+        };
+        let target = lc
+            .attach_verified(
+                &probe,
+                &manifest,
+                "w101",
+                "WizardGraphicalClient.exe",
+                0x10020,
+                &mut bb,
+            )
+            .expect("attach");
+
+        let pack = GameLexiconPack::from_json(
+            r#"{
+              "schema_version": 1,
+              "workspace_id": "w101",
+              "pack_revision": "w101-v1.0.0",
+              "game_build_fingerprint": "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960",
+              "presets": ["vital_hud", "spatial_3d_zone"],
+              "maelstrom_surface": {
+                "ui_mounts": [
+                  {
+                    "mount_id": "w101.hud.interact",
+                    "skeleton_path": "/ui/prompts/interact",
+                    "widget_kind": "prompt",
+                    "sensor_ref": "hud.prompt_text",
+                    "obs_label": "obs.ui.prompt_text"
+                  }
+                ],
+                "action_mounts": [
+                  {
+                    "binding_ref": "Interact",
+                    "verb": "Manipulate",
+                    "act_label": "act.manipulate.interact",
+                    "target_skeleton_path": "/ui/prompts/interact",
+                    "status": "Verified",
+                    "provenance": "ManualSeed"
+                  }
+                ]
+              },
+              "marionette_process": { "mode": "unsupported", "backend_mounts": [] },
+              "archetypes": {},
+              "verb_bindings": {}
+            }"#,
+        )
+        .unwrap();
+        let mut world = ShadowEcsWorld::from_pack(&pack).unwrap();
+        world.macro_phase = MacroPhase::ActiveExploration;
+        world.topology = SpaceTimeTopology {
+            space: SpaceModel::FreeRoam3D,
+            time: TimeModel::RealTime,
+        };
+        bb.ingest(Observation {
+            key: LogicalKey::new("hud.prompt_text").unwrap(),
+            value: LogicalValue::Text("Press X".into()),
+            timestamp_ns: 2_000,
+            plane: AttachmentPlane::Surface,
+            source: "surface.ocr".into(),
+            epoch_generation: target.epoch_generation,
+        })
+        .unwrap();
+
+        let mut priors = ExternalPriorStore::new();
+        priors
+            .insert(ExternalPrior {
+                id: 1,
+                trust: TrustLevel::VerifiedMemory,
+                provenance: PriorProvenance {
+                    source_id: 9,
+                    source_uri: "https://wiki.example/w101".into(),
+                    source_kind: PriorSourceKind::WikiCatalog,
+                    app_version_sha256: SHA.into(),
+                    confirmations: 2,
+                    contradictions: 0,
+                    ingested_at_ms: 100,
+                },
+                kind: PriorKind::StaticFact {
+                    target_archetype: "w101:high_loremagus".into(),
+                    component: Some(NativeLabel::parse("reality.tier.boss").unwrap()),
+                    property_key: None,
+                    property_value: None,
+                },
+            })
+            .unwrap();
+
+        let mut frame = MultiRadixStateFrame::new();
+        let rep = lc
+            .run_shadow_ecs_tick(1, &mut world, &priors, &bb, &mut frame, 2_500, 500_000)
+            .expect("shadow tick");
+        assert_eq!(rep.ingested_observations, 1);
+        assert!(matches!(
+            rep.intent.action,
+            AffordanceAction::InteractTarget
+        ));
+        assert!(matches!(rep.command.action, CommandAction::TapKey { .. }));
+        assert!(rep.dirty_multiradix_cells > 0);
+
+        // Drift recovery demotes Verified prior to StaleVerified & recovers Candidate AOB RVA.
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            LogicalKey::new("world.player.hp").unwrap(),
+            MemoryBindingSpec {
+                module: "WizardGraphicalClient.exe".into(),
+                offsets: vec![OffsetSpec::Unsigned(0x100)],
+                value_type: MemoryValueType::I32Le,
+                status: BindingStatus::Verified,
+                guard: None,
+                bounds: None,
+                equality_fence: true,
+                aob_signature: Some(AobSignatureSpec {
+                    pattern: "48 8B 05 ?? ?? ?? ?? 48 85 C0".into(),
+                    rip_disp_offset: Some(3),
+                    rip_insn_len: Some(7),
+                }),
+            },
+        );
+        let drifted_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let profile = MemoryPlaneProfile {
+            schema_version: 1,
+            game_id: "w101".into(),
+            pinned_build_fingerprint: format!("w101-sha256:{SHA}"),
+            pointer_width_bytes: 8,
+            bindings,
+        };
+        let mut text = vec![0x90, 0x48, 0x8B, 0x05];
+        text.extend_from_slice(&0x0010_0000i32.to_le_bytes());
+        text.extend_from_slice(&[0x48, 0x85, 0xC0]);
+
+        let drift = HostAttachmentLifecycle::recover_profile_bindings_on_drift(
+            &profile,
+            0x1000,
+            &text,
+            &mut priors,
+            drifted_sha,
+        );
+        assert_eq!(drift.demoted_priors, 1);
+        assert_eq!(drift.recovered.len(), 1);
+        assert_eq!(drift.recovered[0].status, BindingStatus::Candidate);
+        assert_eq!(drift.recovered[0].recovered_rva, 0x0010_1008);
+        assert_eq!(priors.get(1).unwrap().trust, TrustLevel::StaleVerified);
     }
 }

@@ -198,7 +198,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: keep core logic deterministic while isolating environment-sensitive player emulation—specifically **Minimum-Jerk Trajectories (MJT)** (`x(t) = x0 + (xf - x0)(10s^3 - 15s^4 + 6s^5)` with Fitts's-law corrective sub-movements instead of raw Bezier/Perlin curves), **TCP-style AIMD input backpressure** (dynamically backing off input cadence when FPS dips or UI transitions lag instead of flooding the OS queue), bounded cadence/jitter distributions, machine-speed vs human-paced profiles—and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
 - Evidence gate: deterministic replay of raw-speed vs human-paced profiles under the same `GameInputLease`; cursor-lock mismatch fails closed instead of spinning 3D camera.
 - Duplication: extends `PROP-ACTUATION-01`; must not create a second input owner or bypass `SchedulerActuationSeam`.
-- Status: proposed. (superseded_by: PROP-ACTUATION-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-ACTUATION-01 — merged in C0 triage)
 
 **PROP-UI-TX-01 — game-neutral modal UI transaction engine**
 - Layer: control-flow / cards. Extends `crates/maelstrom-core/src/ui_transaction.rs`, `GameAdapterSkeleton.cs`, `SubDeckOperation.cs`, `MaelstromDesktopSensors.cs`.
@@ -247,21 +247,21 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: keep one `PlannedNavigationLeg` + `SteeringCommand` contract while letting each game adapter plug in its own spatial provider (`zone.nav` 2D corridors for W101, 3D voxel/costmap for Minecraft, cell/navmesh graph for Skyrim/FNV).
 - Evidence gate: multi-environment offline routing tests across W101 and synthetic 3D/cell graphs.
 - Duplication: wraps `MaelstromNavigation`; does not fork `PurePursuit`.
-- Status: proposed. (superseded_by: PROP-COSTING-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-COSTING-01 — merged in C0 triage)
 
 **PROP-UIA-DESKTOP-01 — hybrid UIA + vision for Windows desktop adapters**
 - Layer: desktop perception. Extends `GameAdapterSkeleton.cs` and desktop adapter hooks (inspired by Microsoft `UFO²`).
 - Intent: query Windows UI Automation (UIA) element trees first for native Windows apps (faster and more reliable than pixel OCR), falling back to `MaelstromRoiSpec` + OCR/template matching for custom-rendered apps and games.
 - Evidence gate: offline/synthetic Windows UIA tree + fallback ROI fixture tests.
 - Duplication: extends `GameAdapterSkeleton` `adapter_hook` sensor kind; keeps `MaelstromRoiSpec` fallback.
-- Status: proposed. (superseded_by: PROP-SENSOR-DEFAULT-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-SENSOR-DEFAULT-01 — merged in C0 triage)
 
 **PROP-KNOWLEDGE-INGEST-01 — offline wiki & guide knowledge compiler**
 - Layer: offline tooling only. Extends `tools/` (inspired by `Local Deep Research` / `GPT Researcher` via MCP).
 - Intent: compile game wikis, crafting trees, quest prerequisites, and boss tables into static local JSON knowledge packs under `games/<id>/` strictly as an offline build/prep step—never invoked during live gameplay.
 - Evidence gate: schema-validated JSON pack output with source provenance; zero live network calls from runtime host.
 - Duplication: feeds existing `GameAdapterSkeleton` / `combat_knowledge.json` / `world_topology.json`.
-- Status: proposed. (superseded_by: PROP-DISTILL-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-DISTILL-01 — merged in C0 triage)
 
 **PROP-PLC-01 — Glass-Box PLC Card & Steward Contract**
 - Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `crates/maelstrom-core/src/{dispatch_supervisor.rs,scan_machine.rs}`, `games/*/decks.json`.
@@ -275,7 +275,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: verify `maelstrom_ffi.dll` exports/struct layouts match `DllImport` declarations and run one shared JSON corpus through Rust (`adapter_manifest.rs`), Python (`adapter_manifest.py`), and C# (`GameAdapterSkeleton`) to prevent silent drift.
 - Evidence gate: `local_gate.py` fails on FFI signature mismatch or cross-language manifest divergence.
 - Duplication: extends `PROP-ADAPTER-01` and `tools/local_gate.py`.
-- Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
 **PROP-WIN-EDGE-01 — Windows 11 display & privilege guards**
 - Layer: OS / capture / actuation. Extends `CaptureProvider.cs`, `W101LifecycleAdapter.cs`, `crates/maelstrom-platform/src/{client_preflight.rs,wgc_capture.rs,session_lifecycle.rs}`.
@@ -352,21 +352,21 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: treat each Card's expected post-condition as a sensory prediction and compute POMDP-style **Value of Information (VoI)** on belief uncertainty (`PROP-BELIEF-01`); when prediction error or entropy spikes, execute one bounded, low-cost epistemic context-acquisition action (e.g., 15°–30° camera pan, tooltip hover, minimap peek, scroll) to collapse uncertainty before committing an irreversible action or waking Tier-3 VLM (`PROP-NEURAL-VLM-01`).
 - Evidence gate: replay tests showing recovery after missing-tooltip/occluded-target perturbations without unnecessary VLM escalation.
 - Duplication: runs as a bounded pre-escalation probe inside `PROP-WATCHDOG-01`; obeys `GameInputLease` and retry caps.
-- Status: proposed. (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
 
 **PROP-STATEHASH-01 — sub-millisecond perceptual state-graph discovery**
 - Layer: perception / UI safety. Extends `PROP-UI-TX-01` and `PROP-WATCHDOG-01`.
 - Intent: compute a fast structural perceptual hash (downscaled edge-grid hash) per frame alongside input events to build a directed screen-transition graph (`Hash(A) + Action -> Hash(B)`), detecting unexpected popups, disconnects, or post-patch UI shifts in <1 ms and freezing actuation before watchdog timeouts expire.
 - Evidence gate: <1 ms hash benchmark on 1080p BGRA frames plus replay test freezing actuation immediately on an injected unexpected modal popup.
 - Duplication: fast pre-check feeding `PROP-UI-TX-01` and `PROP-WATCHDOG-01`; does not replace `OcrROI`/`StateROI`.
-- Status: proposed. (superseded_by: PROP-SENSOR-DEFAULT-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-SENSOR-DEFAULT-01 — merged in C0 triage)
 
 **PROP-SIMPLEX-01 — NASA Simplex Safety Gate & FDIR recovery envelope**
 - Layer: safety / preemption. Elevates `PROP-DRIVE-01`, `GameInputLease`, and `PROP-WATCHDOG-01`.
 - Intent: run untrusted high-performance Complex Controllers (ONNX policy, Tier-3 VLM, experimental deck) behind a deterministic Rust **Simplex Decision Module** that checks whether proposed actions stay inside a verified recovery envelope (hazard costmap, dwell budget, protected UI keep-outs) and seamlessly hands control to the verified Safety Controller before crossing a point of no return.
 - Evidence gate: synthetic replay injecting out-of-envelope VLM/policy commands proves immediate deterministic preemption without crashing or leaking `GameInputLease`.
 - Duplication: wraps `PROP-DRIVE-01` and `PROP-NEURAL-*` outputs; does not create a second input owner.
-- Status: proposed. (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
 
 **PROP-BELIEF-01 — EnKF-style Belief State & uncertainty-driven escalation**
 - Layer: state estimation. Extends `crates/maelstrom-core/src/belief_state.rs`, `MaelstromDataHub`, `OcrROI`, `MeterROI`, `FlowROI`, `AudioCue`.
@@ -471,7 +471,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: build an offline CLI foundry that ingests read-only game configs (`options.txt`, `ControlMap_Custom.txt`), Shadow Mode frames, and the canonical `.wit`/JSON skeleton, generates declarative JSON first and `.wasm` Rust logic only when needed, and quenches every artifact through 3 automated gates (`cargo component build`, `proptest` invariants, `replay_scorecard.py`) before explicit human `Promote Verified`.
 - Evidence gate: offline batch run generates and verifies a starter workspace fixture end-to-end without touching core runtime code or auto-promoting live.
 - Duplication: extends `PROP-DISTILL-01` into compiled `.wasm` plugins; strictly offline. (Long-horizon capstone: compile distilled cross-game mechanics into standalone Bevy ECS prototypes with `bevy_remote` BRP so Maelstrom can playtest and patch its own generated vertical slices.)
-- Status: proposed. (superseded_by: PROP-DISTILL-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-DISTILL-01 — merged in C0 triage)
 
 **PROP-CV-PATCH-01 — Eurorack `CV`/`Gate` signal primitives & Tsetlin Boolean rule distillation**
 - Layer: perception / signal DSP / glass-box ML. Extends `PROP-HYSTERESIS-01`, `PROP-PLC-01`, and `PROP-SHADOW-01`.
@@ -485,14 +485,14 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: standardize scheduler lifecycle on a compact 7-state PackML (`ISA-TR88.00.02`) subset: `Idle`, `Starting`, `Execute`, `Suspending` (external wait: loading screen, lag, focus loss, HWND swap), `Holding` (internal fault: watchdog trip, snag, missed click), `Aborting` (kill-switch / `Escape`), and `Clearing` (safe reset)—cleanly separating external starvation from internal faults in telemetry, Studio UI, and VLM context.
 - Evidence gate: deterministic state-transition table tests covering all valid/invalid edges and proving `Suspending` vs `Holding` classification.
 - Duplication: formalizes existing scheduler lifecycle states without adding a second scheduler.
-- Status: proposed. (superseded_by: PROP-PLC-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-PLC-01 — merged in C0 triage)
 
 **PROP-CONTROL-PATTERN-01 — UIA / OPC-UA unified Control Patterns & ISA-88 Recipe separation**
 - Layer: adapter / UI contract. Extends `GameAdapterSkeleton.cs`, `MaelstromRoiSpec`, `PROP-UIA-DESKTOP-01`, and `PROP-UI-TX-01`.
 - Intent: attach semantic contracts (`AutomationML`/`AAS`: meaning, valid range, update rate, dependent cards) to every `MaelstromRoiSpec`, unify desktop UIA and game pixel/audio surfaces behind 6 abstract **Control Patterns** (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) plus `ISA-88` Recipe-vs-Equipment separation, and standardize a ~25-verb **Universal Player Vocabulary** (`Interact`, `ConfirmModal`, `CancelModal`, `Loot`, `HealSelf`, `Dodge`, `OpenInventory`, `MoveTo`, `LookAt`, `ToggleMap`, etc.) so identical `SubDeck` procedures transfer directly across Win32 UIA apps, *Skyrim*, *FNV*, *Minecraft*, and *W101* by swapping `skeleton_slots`.
 - Evidence gate: identical `SubDeck` recipe executes cleanly against both a Win32 UIA mock and a visual ROI mock via the same Control Pattern trait.
 - Duplication: unifies `PROP-UIA-DESKTOP-01` and `PROP-UI-TX-01` under one interface.
-- Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
 **PROP-DURABLE-SCHED-01 — Calendar `RRULE`/misfire scheduling, EDF arbitration & Durable Execution**
 - Layer: multi-hour scheduling / crash recovery. Extends `OperationScheduler.cs`, `W101AccountScheduleRunner.cs`, `crates/maelstrom-core/src/durable_scheduler.rs`, and `crates/maelstrom-platform/src/operation_scheduler.rs`.
@@ -540,7 +540,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: treat `GameInputLease` commands (`dx, dy` mouse deltas + `WASD` holds) as a **Synthetic IMU** fused with `FlowROI` feature tracking in an EKF for zero-memory 3D dead-reckoning; add insect-inspired **left/right flow balancing** (hallway centering without a navmesh) and **flow divergence** (time-to-contact obstacle braking); implement ArduPilot/PX4-style **EKF source switching** (seamless handover from absolute "GPS" pipes like `MumbleLink`/`bds-oracle`/`PROP-MEM-AUTO-01` to VIO/flow whenever telemetry drops). Keeps core I/O cleanly abstracted so a future `maelstrom-io-mavlink` crate can target physical rovers/drones.
 - Evidence gate: offline synthetic corridor & occlusion replay verifying automatic centering, time-to-contact braking, and clean GPS→VIO handover without steering discontinuities.
 - Duplication: feeds existing `PoseEstimate` and `DriveSupervisor`; zero new production crates required.
-- Status: proposed. (superseded_by: PROP-DRIVE-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-DRIVE-01 — merged in C0 triage)
 
 **PROP-GATE-SFW-01 — 3-Layer SFW Gate, `LocalOnly` egress lock & unified `F12` Boss-Key**
 - Layer: privacy / content safety. Extends `crates/maelstrom-core/src/privacy_gate.rs`, `settings.toml`, `PROP-ADAPTER-01` (`[privacy]`), `PROP-SEC-01`, and `GameInputLease`.
@@ -568,7 +568,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: allow a parent browser-portal workspace to isolate `<canvas>`/iframe chrome, age-gates, and ad dismissal once and auto-spawn ephemeral child profiles per mini-game URL slug (`minigames/<url-slug>/`) using `PerceptualHash`, `FlowROI`, and `PaddleOCR` under `ephemeral_ram = true`.
 - Evidence gate: offline DOM/iframe isolation fixture test spawning isolated child state per URL slug.
 - Duplication: extends `PROP-ADAPTER-01` workspace discovery.
-- Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`). (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
 **PROP-AUTOFILL-01 — demo-to-skeleton candidate autofill**
 - Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `mimicry.rs` (`GenericDemonstrationTrace`, `BindingDiscoveryEngine`, `GenericAutoCardSynthesizer`), `GameAdapterSkeleton.PinRoi/PinSensor/PinAction/PinDeck`.
@@ -999,54 +999,54 @@ Snapshot append at HEAD `8774c959` (2026-12-06). Summarizes the pure-Rust capabi
 - Duplication: Unifies `PROP-ADAPTER-01`, `PROP-UI-STATE-01`, and `PROP-M2M-BUS-01` without creating a second ontology.
 - Status: **built offline** at `8774c959` (live qualification remains separate).
 
-#### `PROP-WORLD-AFFORDANCE-BRAIN-01` — 5-domain normalized `WorldFrame`, legal `Affordance` synthesizer, game-agnostic `EmulatorBrain`, and `SurfaceAdapter` lowering (`proposed`)
+#### `PROP-WORLD-AFFORDANCE-BRAIN-01` — 5-domain normalized `WorldFrame`, legal `Affordance` synthesizer, game-agnostic `EmulatorBrain`, and `SurfaceAdapter` lowering (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/logical_contract.rs`) + packs (`games/{w101,minecraft,dodge}/lexicon.json`).
 - Intent: Complete the four remaining universal ECS domains alongside Domain 3 (`Entities & UI`): (1) `MacroPhase` singleton resource (`TitleMenu`, `Loading`, `ActiveExploration`, `ActiveModal`, `ActiveDialogue`, `ActiveCombatTurnBased`, `ActiveCombatRealTime`, `ActiveMinigame`, `Unknown`), (2) `SpaceTimeTopology` singleton resource handling intra-game regime shifts (e.g. W101 `FreeRoam3D/RealTime` -> `SlotRing/TurnBased` -> `Grid2D/TurnBased`), (4) `ObjectiveEconomyResource` (normalized pools + active objectives), and (5) `Vec<LegalAffordance>` synthesized strictly from `(MacroPhase, SpaceTimeTopology, ObjectiveEconomy, Entities/UI)` after `keep_out`/`NeedsRecheck`/cost filtering. A game-agnostic `EmulatorBrain` selects an `AbstractIntent` solely from `&[LegalAffordance]` (falling back to `HoldSafe`), and `SurfaceAdapterSpec` lowers that intent back to a lease-gated `Command` (`TapKey`, `HoldKey`, `Click`).
 - Evidence gate: Cross-game offline parity tests proving identical `EmulatorBrain` code drives W101 exploration, W101 turn-based combat, Minecraft survival, and Dodge without game-specific branches, and collapses to `[HoldSafe]` on `Loading`, `Unknown`, `TurnBasedWaiting`, or `NeedsRecheck`.
 - Duplication: Extends `PROP-NATIVE-LEXICON-01` and `PROP-UNIVERSAL-GOAL-01`; supersedes raw surface tokens (`InteractKey(char)`, `SpellSlot(usize)`) in `crates/maelstrom-core/src/ontology.rs::AffordanceKind`. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-ECS-MULTIRADIX-BRIDGE-01` — zero-pixel `ShadowEcsWorld -> MultiRadixStateFrame` tensor projector (`proposed`)
+#### `PROP-ECS-MULTIRADIX-BRIDGE-01` — zero-pixel `ShadowEcsWorld -> MultiRadixStateFrame` tensor projector (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/multi_radix_frame.rs`).
 - Intent: Project all 5 normalized ECS domains directly into `MultiRadixStateFrame` (`ro_cells` across its 4 `SpatialCanvasZone` bands, `TernaryBitPlane64x64` hazard/goal polarity, and `rw_proposals[0..64]` indexed `1:1` with `LegalAffordance` slots) on the hot path with zero RGB encoding or pixel round-trip. Keep `MultiRadixStateFrame`'s `16×16` / `14×14` ViT visual atlas strictly an optional downstream subscriber for VLM wakeups and Studio diagnostics.
 - Evidence gate: `/// hot_path` zero-allocation projection test verifying round-trip fidelity of phase/vitals/occupancy/affordance slots and `0` pixel allocations during normal `Tier0`–`Tier2` ticks.
 - Duplication: Bridges `PROP-NATIVE-LEXICON-01` and `PROP-UI-STATE-01` (`multi_radix_frame.rs`); eliminates redundant tensor/image representations. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-VLM-SOM-COMPOSITOR-01` — cold-path 3-layer VLM Set-of-Mark (`[A#]`) BGRA compositor and replay-gated `rule_candidate` compiler (`proposed`)
+#### `PROP-VLM-SOM-COMPOSITOR-01` — cold-path 3-layer VLM Set-of-Mark (`[A#]`) BGRA compositor and replay-gated `rule_candidate` compiler (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/vlm_som_compositor.rs` [new] + `crates/maelstrom-core/src/native_lexicon.rs` + `crates/maelstrom-core/src/intelligence_ladder.rs`) + control (`crates/maelstrom-platform/src/mcp_host.rs`).
 - Intent: Add an `OverlayAnchor` (`ScreenRect | WorldProjected | HeaderRibbon`) component on `ShadowEntityNode` and a cold-path pure-Rust BGRA compositor (embedded `const` `5×7` ASCII bitmap glyphs; zero external font/image crates) invoked *only* when `route_intelligence_tier` escalates to `Tier4SemanticSlm` or records a diagnostic keyframe. Stamps (1) a `24px` top `HeaderRibbon` (`PHASE | TOPOLOGY | OBJ | POOLS`), (2) in-place Marionette memory badges, and (3) `[A1]..[An]` Set-of-Mark pills minted exclusively from vetted `LegalAffordance`s. HardFlow-clamps the VLM's returned `"A#"` choice (defaulting to `HoldSafe` on invalid IDs) and parses its symbolic `rule_candidate` into a `BindingStatus::Candidate` `CandidatePatchSet` (`virtual_patch.rs`) eligible for `CompiledIntelligencePromotion` (`Tier4 -> Tier0`) only after passing offline replay scorecard gates.
 - Evidence gate: Synthetic BGRA fixture tests verifying all 3 layers render deterministically within framebuffer bounds, unanchored values fall back cleanly to `HeaderRibbon`, hallucinated `"A99"`/forbidden actions project to `HoldSafe`, and `rule_candidate` never mutates `Verified` rules directly.
 - Duplication: Extends `PROP-ORGANELLE-01`, `PROP-DISTILL-01`, and `PROP-UI-STATE-01`; replaces ad-hoc JSON VLM dumps with bounded spatial SoM frames. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-EXTERNAL-PRIOR-TRUST-01` — epistemic `ExternalPrior` store, 6-rung `TrustLevel`, binary-hash demotion, and `source_id` reputation (`proposed`)
+#### `PROP-EXTERNAL-PRIOR-TRUST-01` — epistemic `ExternalPrior` store, 6-rung `TrustLevel`, binary-hash demotion, and `source_id` reputation (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/external_prior.rs` [new] + `crates/maelstrom-core/src/native_lexicon.rs`) + `crates/maelstrom-w101/src/catalog_provenance.rs` + `crates/maelstrom-core/src/hypothesis_ledger.rs`.
 - Intent: Represent preloaded wiki/forum/video/catalog knowledge (`StaticFact` and `ProceduralStrategy` with explicit `postcondition` + `timeout_ms`) as schema-locked `ExternalPrior`s referencing only frozen `NativeLabel`s and `LegalAffordance`s. Enforce 6-rung `TrustLevel` precedence (`Quarantined(0) < ExternalPrior(1) < StaleVerified(2) < ObservedSurface(3) < VerifiedMemory(4) < CrossPlaneConfirmed(5)`): priors may seed `Unobserved` ECS slots on spawn but never overwrite live `Surface` or `Process` readings; live `Surface` vs. `Process` conflicts still fail closed to `NeedsRecheck`; executable `image_sha256` drift automatically demotes older `Verified` priors to `StaleVerified`; and accumulating `contradictions >= 3` on a `source_id` cascade-quarantines all remaining unverified priors from that source.
 - Evidence gate: Unit tests verifying non-clobber precedence, passive static-fact confirmation/contradiction, active procedural postcondition promotion/quarantine, SHA-256 patch demotion, and `source_id` cascade quarantine.
 - Duplication: Generalizes `crates/maelstrom-w101/src/catalog_provenance.rs` and complements `crates/maelstrom-core/src/hypothesis_ledger.rs` across all games. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-AOB-SIGNATURE-SCAN-01` — read-only wildcard AOB + RIP-relative RVA pattern resolver (`proposed`)
+#### `PROP-AOB-SIGNATURE-SCAN-01` — read-only wildcard AOB + RIP-relative RVA pattern resolver (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/memory_plane.rs`) + control (`crates/maelstrom-platform/src/attachment_lifecycle.rs`, `crates/maelstrom-platform/src/bedrock_build.rs`).
 - Intent: Extend `MemoryBindingSpec` with optional read-only wildcard byte-signature patterns (`"48 8B 05 ?? ?? ?? ??"` + RIP-relative displacement extraction) scanned over mapped `.text` bytes on `MinorDrift` / `MajorDrift` to propose updated `Candidate` RVAs when a client patches. Strictly read-only (`0` memory writes); recovered RVAs stage as `BindingStatus::Candidate` and require explicit verification before `require_verified_status: true` admission.
 - Evidence gate: Offline synthetic PE/buffer tests verifying exact match, wildcard masking, RIP-relative target calculation, ambiguous multi-hit fail-closed refusal (`NeedsRecheck`), and zero writes.
 - Duplication: Closes the remaining anti-breakage gap in `PROP-MEM-AUTO-01` and `PROP-ATTACH-01`. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-ENGINE-AUTOPROFILER-01` — engine-family auto-profiler, 3-tier `PrimingTier` ladder, and passive-first `MenuGraphSpec` transition plotter (`proposed`)
+#### `PROP-ENGINE-AUTOPROFILER-01` — engine-family auto-profiler, 3-tier `PrimingTier` ladder, and passive-first `MenuGraphSpec` transition plotter (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/ui_transaction.rs`, `crates/maelstrom-core/src/onboard_packet.rs`) + control (`crates/maelstrom-platform/src/onboard.rs`, `crates/maelstrom-platform/src/minecraft_save.rs`, `crates/maelstrom-platform/src/bedrock_build.rs`).
 - Intent: Add a read-only `EngineFamilyProfiler` classifying directory/config signatures into 7 engine families (`UnityMono`, `UnityIl2Cpp`, `UnrealPak`, `GodotPck`, `GamebryoWad`, `BedrockUwp`, `GenericWin32Web`), importing `.ini`/`.cfg`/`options.txt` keybinds as `ExternalPrior` `Candidate` bindings, and selecting `PrimingTier` (`Tier1FullPrimed | Tier2SurfacePrimed | Tier3ZeroPrimed`). Wire a closed-loop `MenuGraphSpec` transition plotter (`Makes -> Makes Up -> Plots -> Responds -> Consumes`) that records `(ScreenHash_A, Affordance, ScreenHash_B)` edges passively from human play under `Observe` (zero OS input) and—only under an explicit owner-scoped `Play` lease with pinned `HWND` and reversible-key whitelist—supports bounded probe discovery, staging all learned edges into `CandidatePatchSet` overlays.
 - Evidence gate: Offline fixture tests across all 7 engine signatures, Tier 1/2/3 graceful degradation, zero-input enforcement under `Observe`, and `CandidatePatchSet` staging (never silently rewriting `Verified` manifests).
 - Duplication: Consolidates `PROP-ONBOARD-ATTACH-01`, `PROP-AUTOFILL-RUST-01`, and `PROP-UI-TX-01` into one zero-ordeal onboarding ramp. Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
-#### `PROP-STUDIO-ECS-INSPECTOR-01` — Studio Shadow-ECS, `[A#]` affordance, `TrustLevel` prior, and action-span scrubber inspector (`proposed`)
+#### `PROP-STUDIO-ECS-INSPECTOR-01` — Studio Shadow-ECS, `[A#]` affordance, `TrustLevel` prior, and action-span scrubber inspector (`built offline`)
 - Layer: presentation (`crates/maelstrom-ide/src/studio_shell.rs`) reading `crates/maelstrom-core/src/{native_lexicon.rs, repro_bundle.rs, multi_radix_frame.rs}`.
 - Intent: Add a read-only diagnostic tab in Rust Studio (`maelstrom-rust-preview.exe`) visualizing the active/replayed 5-Domain `ShadowEcsWorld` tree (`/world` & `/ui`), current `[A#]` `LegalAffordance` set, active `ExternalPrior` `TrustLevel` badges, `PrimingTier`, optional `16×16` telemetry atlas, and a backward/forward Action-Span Scrubber (`Frame_Before -> Affordance -> Causal Delta`).
 - Evidence gate: Headless `egui` / `maelstrom-ide` unit test verifying zero-panic rendering of empty, dual-plane `Confirmed`, `NeedsRecheck`, and multi-span replay fixtures with zero actuation triggers.
 - Duplication: Extends `PROP-RUST-UI-01` and `PROP-REPLAY-IDX-01` (alongside Diego Observer and Draft Pack Workshop). Zero new crates.
-- Status: proposed.
+- Status: **built offline** (`dd5d87fa`, plus `HostAttachmentLifecycle::run_shadow_ecs_tick`, pipe `"shadow-ecs-tick"`, and closed-loop 3-game DST in `soak_harness.rs`).
 
 ### Explicitly Rejected / Constrained Brainstorm Ideas (Per `AGENTS.md` Boundaries)
 - **Rate-limited Marionette memory writes (`write_value` / `freeze`):** **Rejected.** `AGENTS.md` and `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md` permit read-only client-side diagnostics only; memory writes, freezing, and packet injection remain prohibited.

@@ -2465,6 +2465,7 @@ impl RustJobDeckHost {
                     "recording-env-publish",
                     "recording-env-dispatch",
                     "mpck-invoke-wasm",
+                    "shadow-ecs-tick",
                 ];
                 serde_json::json!({
                     "schemaVersion": WIRE_SCHEMA_VERSION,
@@ -6489,6 +6490,55 @@ impl RustJobDeckHost {
                     "ok": true,
                     "topic_mask": mask.0,
                     "snapshot": snapshot,
+                })
+                .to_string()
+            }
+            "shadow-ecs-tick" => {
+                use maelstrom_core::multi_radix_frame::MultiRadixStateFrame;
+                use maelstrom_core::native_lexicon::{
+                    EmulatorBrain, GameLexiconPack, MacroPhase, ShadowEcsWorld, SpaceModel,
+                    SpaceTimeTopology, TimeModel,
+                };
+
+                let Some(lexicon_json) = parsed.get("lexicon_json").and_then(|v| v.as_str()) else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "lexicon_json string required"
+                    })
+                    .to_string();
+                };
+                let pack = match GameLexiconPack::from_json(lexicon_json) {
+                    Ok(p) => p,
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                let mut world = match ShadowEcsWorld::from_pack(&pack) {
+                    Ok(w) => w,
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                if parsed
+                    .get("active_exploration")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    world.macro_phase = MacroPhase::ActiveExploration;
+                    world.topology = SpaceTimeTopology {
+                        space: SpaceModel::FreeRoam3D,
+                        time: TimeModel::RealTime,
+                    };
+                }
+                let affordances = world.synthesize_affordances();
+                let intent = EmulatorBrain::select_intent(&world, &affordances);
+                let lowered = world.lower_intent_to_command(&intent, &affordances);
+                let mut frame = MultiRadixStateFrame::new();
+                world.project_to_multiradix(1, &affordances, &mut frame);
+                serde_json::json!({
+                    "ok": true,
+                    "workspace_id": world.workspace_id,
+                    "entity_count": world.entity_count(),
+                    "affordance_count": affordances.len(),
+                    "intent": intent,
+                    "command_ok": lowered.is_ok(),
+                    "dirty_multiradix_cells": frame.popcnt_dirty_ro_cells(),
                 })
                 .to_string()
             }
@@ -14406,5 +14456,28 @@ mod tests {
                 .expect("json");
         assert_eq!(snap["ok"], true, "{snap}");
         assert!(snap.get("snapshot").is_some(), "{snap}");
+
+        // 6. Read-only `shadow-ecs-tick` evaluates GameLexiconPack -> EmulatorBrain -> MultiRadixStateFrame.
+        let w101_lex = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("games/w101/lexicon.json"),
+        )
+        .expect("read w101 lexicon");
+        let cmd = serde_json::json!({
+            "command": "shadow-ecs-tick",
+            "lexicon_json": w101_lex,
+            "active_exploration": true,
+        })
+        .to_string();
+        let ecs_rep: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&cmd, 270)).expect("json");
+        assert_eq!(ecs_rep["ok"], true, "{ecs_rep}");
+        assert_eq!(ecs_rep["workspace_id"], "w101", "{ecs_rep}");
+        assert_eq!(ecs_rep["command_ok"], true, "{ecs_rep}");
+        assert!(ecs_rep["dirty_multiradix_cells"].as_u64().unwrap_or(0) > 0);
     }
 }
