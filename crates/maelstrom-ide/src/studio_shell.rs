@@ -382,19 +382,32 @@ pub fn translate_fault_plain_english(fault_code: &str) -> String {
     }
 }
 
-/// Non-blocking `Ctrl+K` AI Steward proposal drawer state (`PROP-STUDIO-STEWARD-01`).
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Non-blocking `Ctrl+K` / `Ctrl+Space` AI Steward & Clip-and-Talk Vibe-Compiler drawer state
+/// (`PROP-STUDIO-STEWARD-01`, `PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StewardDrawerState {
-    /// Whether the `Ctrl+K` Steward drawer is currently expanded.
+    /// Whether the `Ctrl+K` / `Ctrl+Space` Steward drawer is currently expanded.
     pub is_open: bool,
     /// Monotonic attempt counter; replies with `< active_attempt_seq` are dropped as stale.
     pub active_attempt_seq: u64,
-    /// Operator question or fault-explanation prompt.
+    /// Operator question, plain-English vibe directive, or fault-explanation prompt.
     pub prompt_input: String,
     /// Currently pending `Candidate`-only Steward proposal awaiting operator Preview or Discard.
     pub pending_proposal: Option<maelstrom_platform::steward_provider::StewardProposal>,
     /// Last routing or refusal-fallback status message.
     pub status_banner: Option<String>,
+    /// Auto-attached `.mpck` Dashcam or Co-Pilot recording tick span (`[ 📼 Last 15s Clip ]`).
+    pub attached_recording_span: Option<(u64, u64)>,
+    /// Auto-attached replay playhead / `Alt`-lasso region chip (`[ 📍 Frame #... · 🎯 Region ]`).
+    pub pinned_observation: Option<maelstrom_core::executive_state::ObservationPin>,
+    /// Compiled `Candidate` Job Card currently staged or active in the composer.
+    pub active_job_card: Option<maelstrom_core::executive_state::JobCardSpec>,
+    /// Live bidirectional 4-line Plain-English readback (`GambitReceipt`).
+    pub latest_gambit_receipt: Option<maelstrom_core::executive_state::GambitReceipt>,
+    /// Pending `"Show-Me"` grounding micro-prompts requiring 1-click operator binding.
+    pub pending_ambiguity_pins: Vec<maelstrom_core::executive_state::AmbiguityPin>,
+    /// Fourth-wall conversational turns (intent clarifications, costly NPC branches, player whispers).
+    pub fourth_wall_feed: Vec<maelstrom_core::executive_state::FourthWallTurn>,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -1401,6 +1414,113 @@ impl StudioShellState {
     pub fn discard_steward_proposal(&mut self) {
         self.steward_drawer.pending_proposal = None;
         self.steward_drawer.status_banner = Some(String::from("Discarded Steward draft."));
+    }
+
+    /// Opens the `Ctrl+Space` "Clip & Talk" composer with auto-attached Dashcam clip and playhead
+    /// observation chips (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+    pub fn open_clip_and_talk_composer(
+        &mut self,
+        dashcam_span: Option<(u64, u64)>,
+        observation_pin: Option<maelstrom_core::executive_state::ObservationPin>,
+    ) {
+        self.steward_drawer.is_open = true;
+        self.steward_drawer.attached_recording_span = dashcam_span;
+        self.steward_drawer.pinned_observation = observation_pin;
+    }
+
+    /// Compiles the operator's plain-English prompt + attached recording/observation chips into a
+    /// `Candidate` [`maelstrom_core::executive_state::JobCardSpec`] and 4-line `GambitReceipt`.
+    pub fn compile_vibe_prompt_in_drawer(
+        &mut self,
+        natural_intent: impl Into<String>,
+        known_tags: &[String],
+        max_allowed_detent: u8,
+        requested_detent: u8,
+        shadow_frames: &[std::collections::BTreeMap<String, f64>],
+    ) -> maelstrom_core::executive_state::GambitReceipt {
+        let intent_str = natural_intent.into();
+        let seq = self.begin_steward_attempt(intent_str.clone());
+        let ws = self
+            .active_workspace
+            .clone()
+            .unwrap_or_else(|| String::from("default"));
+        let directive = maelstrom_core::executive_state::VibeDirective {
+            directive_id: seq,
+            workspace_id: ws,
+            natural_intent: intent_str,
+            attached_recording_span: self.steward_drawer.attached_recording_span,
+            player_report_pin: self.steward_drawer.pinned_observation.clone(),
+        };
+        let (spec, receipt, pins) = maelstrom_core::executive_state::compile_vibe_directive(
+            &directive,
+            known_tags,
+            max_allowed_detent,
+            requested_detent,
+            shadow_frames,
+        );
+        self.steward_drawer.active_job_card = Some(spec);
+        self.steward_drawer.latest_gambit_receipt = Some(receipt.clone());
+        self.steward_drawer.pending_ambiguity_pins = pins;
+        receipt
+    }
+
+    /// Resolves a `"Show-Me"` 1-click [`maelstrom_core::executive_state::AmbiguityPin`] inside the
+    /// drawer and refreshes the 4-line Plain-English `GambitReceipt`.
+    pub fn resolve_drawer_ambiguity_pin(
+        &mut self,
+        pin_id: u64,
+        bound_tag: &str,
+    ) -> Result<maelstrom_core::executive_state::GambitReceipt, String> {
+        let Some(ref mut spec) = self.steward_drawer.active_job_card else {
+            return Err(String::from("no active JobCardSpec in Steward drawer"));
+        };
+        let receipt = maelstrom_core::executive_state::resolve_ambiguity_pin_on_job_card(
+            spec,
+            &mut self.steward_drawer.pending_ambiguity_pins,
+            pin_id,
+            bound_tag,
+        )?;
+        self.steward_drawer.latest_gambit_receipt = Some(receipt.clone());
+        Ok(receipt)
+    }
+
+    /// Applies an iterative mid-run plain-English adjustment (*"Too timid, push faster"*) onto the
+    /// active `JobCardSpec` and updates the `GambitReceipt` live (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+    pub fn refine_active_job_card_mid_run(
+        &mut self,
+        refinement_text: &str,
+        known_tags: &[String],
+    ) -> Result<maelstrom_core::executive_state::GambitReceipt, String> {
+        let Some(ref mut spec) = self.steward_drawer.active_job_card else {
+            return Err(String::from("no active JobCardSpec to refine"));
+        };
+        let (receipt, new_pins) = maelstrom_core::executive_state::apply_vibe_refinement_delta(
+            spec,
+            refinement_text,
+            known_tags,
+        )?;
+        self.steward_drawer.pending_ambiguity_pins.extend(new_pins);
+        self.steward_drawer.latest_gambit_receipt = Some(receipt.clone());
+        Ok(receipt)
+    }
+
+    /// Reverse Vibe-Coding: synchronizes a manual PLC rung/timer or stance edit made in View B/C
+    /// back into the composer's 4-line Plain-English `GambitReceipt` so code, cards, and prose
+    /// never drift apart (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+    pub fn sync_reverse_vibe_receipt_from_card_edit(
+        &mut self,
+        edited_spec: maelstrom_core::executive_state::JobCardSpec,
+    ) -> maelstrom_core::executive_state::GambitReceipt {
+        let receipt = maelstrom_core::executive_state::describe_job_card_in_plain_english(
+            &edited_spec,
+            0,
+            0,
+            None,
+            Vec::new(),
+        );
+        self.steward_drawer.active_job_card = Some(edited_spec);
+        self.steward_drawer.latest_gambit_receipt = Some(receipt.clone());
+        receipt
     }
 
     /// Populates `episode_timeline` and computes Ghost A/B divergence diffs (O3.3).
@@ -4318,5 +4438,71 @@ mod tests {
         );
         shell.discard_steward_proposal();
         assert!(shell.steward_drawer.pending_proposal.is_none());
+    }
+
+    #[test]
+    fn clip_and_talk_vibe_composer_ambiguity_pin_mid_run_refinement_and_reverse_vibe_sync_work() {
+        let mut shell = StudioShellState::default();
+        shell.active_workspace = Some("skyrim".into());
+        shell.open_clip_and_talk_composer(
+            Some((900, 1_800)),
+            Some(maelstrom_core::executive_state::ObservationPin {
+                tick_id: 14_209,
+                spatial_roi_norm: Some((0.2, 0.3, 0.1, 0.1)),
+                set_of_mark_anchor: Some("[A7]".into()),
+                operator_note: "bridge jump turn-in".into(),
+            }),
+        );
+        let known = vec![
+            String::from("sys.health_pct"),
+            String::from("item.iron_armor"),
+            String::from("item.urn_small"),
+        ];
+        let r1 = shell.compile_vibe_prompt_in_drawer(
+            "Keep health above half, grab alchemy herbs, don't touch mystical crystal",
+            &known,
+            2,
+            2,
+            &[],
+        );
+        assert!(r1.stance_line.contains("TON(180ms)"));
+        assert_eq!(shell.steward_drawer.pending_ambiguity_pins.len(), 2);
+
+        // Bind ungrounded inhibit pin -> receipt updates immediately.
+        let inhibit_pin_id = shell
+            .steward_drawer
+            .pending_ambiguity_pins
+            .iter()
+            .find(|p| p.unresolved_symbol == "mystical crystal")
+            .unwrap()
+            .pin_id;
+        let r2 = shell
+            .resolve_drawer_ambiguity_pin(inhibit_pin_id, "item.soul_gem_trap")
+            .unwrap();
+        assert!(r2.inhibit_line.contains("item.soul_gem_trap"));
+
+        // Mid-run refinement bumps speed & adds urn_small inhibit.
+        let r3 = shell
+            .refine_active_job_card_mid_run(
+                "Too timid, push faster and stop checking urn small",
+                &known,
+            )
+            .unwrap();
+        assert!(r3.stance_line.contains("Speed 82%"));
+        assert!(r3.inhibit_line.contains("item.urn_small"));
+
+        // Reverse Vibe-Coding: operator manually drags TON timer from 180ms -> 320ms in View B PLC editor;
+        // plain-English GambitReceipt updates automatically!
+        let mut edited = shell.steward_drawer.active_job_card.clone().unwrap();
+        for coil in &mut edited.stages[0].attached_draft_rungs[1].coils {
+            if let maelstrom_core::ladder_logic::LadderCoil::Ton {
+                ref mut preset_ms, ..
+            } = *coil
+            {
+                *preset_ms = 320.0;
+            }
+        }
+        let r4 = shell.sync_reverse_vibe_receipt_from_card_edit(edited);
+        assert!(r4.stance_line.contains("TON(320ms)"));
     }
 }

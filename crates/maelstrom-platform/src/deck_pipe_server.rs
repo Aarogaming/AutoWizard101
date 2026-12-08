@@ -9370,10 +9370,92 @@ impl RustJobDeckHost {
                 } else {
                     None
                 };
+
+                let mut vibe_preview = None;
+                if let Some(dir_val) = parsed.get("preview_vibe_directive") {
+                    match serde_json::from_value::<maelstrom_core::executive_state::VibeDirective>(
+                        dir_val.clone(),
+                    ) {
+                        Ok(directive) => {
+                            let known_tags: Vec<String> = parsed
+                                .get("known_tags")
+                                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                                .unwrap_or_default();
+                            let max_detent = parsed
+                                .get("max_allowed_detent")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(2) as u8;
+                            let req_detent = parsed
+                                .get("requested_detent")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(u64::from(max_detent))
+                                as u8;
+                            let (spec, receipt, pins) =
+                                maelstrom_core::executive_state::compile_vibe_directive(
+                                    &directive,
+                                    &known_tags,
+                                    max_detent,
+                                    req_detent,
+                                    &[],
+                                );
+                            let tag_refs: Vec<&str> =
+                                known_tags.iter().map(String::as_str).collect();
+                            let gbnf = crate::steward_provider::build_job_card_gbnf_grammar(
+                                &tag_refs, max_detent,
+                            );
+                            vibe_preview = Some(serde_json::json!({
+                                "job_card": spec,
+                                "gambit_receipt": receipt,
+                                "ambiguity_pins": pins,
+                                "gbnf_grammar": gbnf,
+                            }));
+                        }
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid preview_vibe_directive: {e}")
+                            })
+                            .to_string()
+                        }
+                    }
+                }
+
+                let mut reverse_receipt = None;
+                if let Some(card_val) = parsed.get("reverse_describe_job_card") {
+                    match serde_json::from_value::<maelstrom_core::executive_state::JobCardSpec>(
+                        card_val.clone(),
+                    ) {
+                        Ok(spec) => {
+                            reverse_receipt = Some(
+                                maelstrom_core::executive_state::describe_job_card_in_plain_english(
+                                    &spec,
+                                    0,
+                                    0,
+                                    None,
+                                    Vec::new(),
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid reverse_describe_job_card: {e}")
+                            })
+                            .to_string()
+                        }
+                    }
+                }
+
                 serde_json::json!({
                     "ok": true,
                     "epoch": epoch,
                     "frame": self.executive.frame,
+                    "active_job_card": self.executive.active_job_card,
+                    "latest_gambit_receipt": self.executive.latest_gambit_receipt,
+                    "pending_ambiguity_pins": self.executive.pending_ambiguity_pins,
+                    "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    "vibe_preview": vibe_preview,
+                    "reverse_receipt": reverse_receipt,
                     "realtime_qos": qos,
                 })
                 .to_string()
@@ -9476,6 +9558,190 @@ impl RustJobDeckHost {
                             return serde_json::json!({ "ok": false, "error": e }).to_string()
                         }
                     }
+                }
+
+                if let Some(dir_val) = parsed.get("load_vibe_directive") {
+                    let directive: maelstrom_core::executive_state::VibeDirective =
+                        match serde_json::from_value(dir_val.clone()) {
+                            Ok(d) => d,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid load_vibe_directive: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let known_tags: Vec<String> = parsed
+                        .get("known_tags")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                    let max_detent = parsed
+                        .get("max_allowed_detent")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(2) as u8;
+                    let req_detent = parsed
+                        .get("requested_detent")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(u64::from(max_detent))
+                        as u8;
+                    let (receipt, pins) = self.executive.load_vibe_directive(
+                        &directive,
+                        &known_tags,
+                        max_detent,
+                        req_detent,
+                        &[],
+                    );
+                    if let Some(spec) = self.executive.active_job_card.clone() {
+                        if let Ok((clamped, extra_pins)) =
+                            crate::steward_provider::validate_and_clamp_steward_job_card(
+                                spec,
+                                &known_tags,
+                                max_detent,
+                            )
+                        {
+                            self.executive.active_job_card = Some(clamped);
+                            for ep in extra_pins {
+                                if !self
+                                    .executive
+                                    .pending_ambiguity_pins
+                                    .iter()
+                                    .any(|p| p.unresolved_symbol == ep.unresolved_symbol)
+                                {
+                                    self.executive.pending_ambiguity_pins.push(ep);
+                                }
+                            }
+                        }
+                    }
+                    return serde_json::json!({
+                        "ok": true,
+                        "job_card": self.executive.active_job_card,
+                        "gambit_receipt": receipt,
+                        "ambiguity_pins": pins,
+                        "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    })
+                    .to_string();
+                }
+
+                if let Some(pin_obj) = parsed.get("resolve_ambiguity_pin") {
+                    let pin_id = pin_obj.get("pin_id").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let bound_tag = pin_obj
+                        .get("bound_tag")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let Some(mut job) = self.executive.active_job_card.take() else {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "no active_job_card loaded on HostExecutive"
+                        })
+                        .to_string();
+                    };
+                    let res = maelstrom_core::executive_state::resolve_ambiguity_pin_on_job_card(
+                        &mut job,
+                        &mut self.executive.pending_ambiguity_pins,
+                        pin_id,
+                        bound_tag,
+                    );
+                    self.executive.active_job_card = Some(job);
+                    return match res {
+                        Ok(receipt) => {
+                            self.executive.latest_gambit_receipt = Some(receipt.clone());
+                            serde_json::json!({
+                                "ok": true,
+                                "gambit_receipt": receipt,
+                                "pending_ambiguity_pins": self.executive.pending_ambiguity_pins,
+                            })
+                            .to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    };
+                }
+
+                if let Some(refine_txt) =
+                    parsed.get("refine_vibe_directive").and_then(|v| v.as_str())
+                {
+                    let known_tags: Vec<String> = parsed
+                        .get("known_tags")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                    let Some(mut job) = self.executive.active_job_card.take() else {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "no active_job_card loaded to refine"
+                        })
+                        .to_string();
+                    };
+                    let res = maelstrom_core::executive_state::apply_vibe_refinement_delta(
+                        &mut job,
+                        refine_txt,
+                        &known_tags,
+                    );
+                    self.executive.active_job_card = Some(job);
+                    return match res {
+                        Ok((receipt, new_pins)) => {
+                            self.executive.pending_ambiguity_pins.extend(new_pins);
+                            self.executive.latest_gambit_receipt = Some(receipt.clone());
+                            serde_json::json!({
+                                "ok": true,
+                                "gambit_receipt": receipt,
+                                "job_card": self.executive.active_job_card,
+                            })
+                            .to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    };
+                }
+
+                if let Some(npc_val) = parsed.get("evaluate_npc_dialogue") {
+                    let obs: maelstrom_core::executive_state::NpcDialogueObservation =
+                        match serde_json::from_value(npc_val.clone()) {
+                            Ok(o) => o,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid NpcDialogueObservation: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let decision = self.executive.evaluate_npc_dialogue_turn(&obs);
+                    return serde_json::json!({
+                        "ok": true,
+                        "decision": decision,
+                        "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    })
+                    .to_string();
+                }
+
+                if let Some(soc_val) = parsed.get("evaluate_peer_social") {
+                    let obs: maelstrom_core::executive_state::SocialObservation =
+                        match serde_json::from_value(soc_val.clone()) {
+                            Ok(o) => o,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid SocialObservation: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let decision = self.executive.evaluate_peer_social_turn(&obs);
+                    if matches!(
+                        decision,
+                        maelstrom_core::executive_state::SocialTurnDecision::HardPauseForHumanVerification(_)
+                            | maelstrom_core::executive_state::SocialTurnDecision::ImmediatePauseAndNotify(_)
+                    ) {
+                        self.paused = true;
+                        self.emergency_release_live_inputs();
+                        self.dispatch_supervisor.explicit_pause(now_ms as f64);
+                    }
+                    return serde_json::json!({
+                        "ok": true,
+                        "decision": decision,
+                        "host_paused": self.paused,
+                        "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    })
+                    .to_string();
                 }
 
                 let Some(req_val) = parsed.get("request") else {
@@ -17419,6 +17685,55 @@ mod tests {
         )
         .expect("valid_exec");
         assert_eq!(valid_exec["ok"], true, "{valid_exec}");
-        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 307);
+
+        // 10. Vibe-Compiler + Tri-Plane Dialogue (`load_vibe_directive`, `evaluate_npc_dialogue`,
+        //     `evaluate_peer_social` pausing host cleanly on direct whisper / GM human check).
+        let vibe_load: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "known_tags": ["sys.health_pct", "item.iron_armor"],
+                    "max_allowed_detent": 0,
+                    "requested_detent": 2,
+                    "load_vibe_directive": {
+                        "directive_id": 501,
+                        "workspace_id": "minecraft",
+                        "natural_intent": "Keep health above half, grab diamond ore, don't touch iron armor, whisper-pause for 20 min",
+                        "attached_recording_span": [100, 300],
+                        "player_report_pin": null
+                    }
+                })
+                .to_string(),
+                307,
+            ),
+        )
+        .expect("vibe_load");
+        assert_eq!(vibe_load["ok"], true, "{vibe_load}");
+        assert_eq!(vibe_load["job_card"]["requested_detent"], 0);
+        assert_eq!(
+            vibe_load["ambiguity_pins"].as_array().expect("pins").len(),
+            1
+        );
+
+        let social_whisper: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "evaluate_peer_social": {
+                        "sender_display_name": "CoopPlayer",
+                        "kind": "DirectWhisper",
+                        "message_text": "ready for the stronghold?",
+                        "currently_in_lethal_combat": false
+                    }
+                })
+                .to_string(),
+                308,
+            ),
+        )
+        .expect("social_whisper");
+        assert_eq!(social_whisper["ok"], true, "{social_whisper}");
+        assert_eq!(social_whisper["host_paused"], true);
+        let _ = host.handle_command(r#"{"command":"resume"}"#, 309);
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 310);
     }
 }

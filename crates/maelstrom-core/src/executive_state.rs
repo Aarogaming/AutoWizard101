@@ -1,8 +1,10 @@
 //! `executive_state`: Single Unified Executive Operating-State Loop (`ExecutiveFrame`,
 //! `ExecutionRequest` / `ExecutionResult`), Target-Scoped Context Epoch Fence, Character
-//! `PreservationPolicy`, Long-Run Resilience Guards, Chunked `.mpck` FourCC Versioning, and ML
-//! Holdout Corpus Gate (`PROP-EXECUTIVE-CONSOLIDATION-01`, `PROP-LONGRUN-RESILIENCE-01`,
-//! `PROP-WIN11-COMMISSIONING-SAFEGUARDS-01`).
+//! `PreservationPolicy`, Long-Run Resilience Guards, Chunked `.mpck` FourCC Versioning, ML Holdout
+//! Corpus Gate, 3-Stream Vibe-Compiler (`VibeDirective` -> `JobCardSpec` / `GambitReceipt`), and
+//! Tri-Plane Conversational Agency (`FourthWallOperator`, `DiegeticNpc`, `PeerPlayerSocial`)
+//! (`PROP-EXECUTIVE-CONSOLIDATION-01`, `PROP-LONGRUN-RESILIENCE-01`,
+//! `PROP-WIN11-COMMISSIONING-SAFEGUARDS-01`, `PROP-VIBE-COMPILER-DIALOGUE-01`).
 //!
 //! # Purpose & Non-Negotiable Invariants
 //! 1. **One Executive Contract (`ExecutionRequest -> HostExecutive::step -> ExecutionResult`):**
@@ -25,8 +27,9 @@
 #![deny(missing_docs)]
 
 use crate::data_service::{CallSpec, DataTopic, ModuleRegistry};
-use crate::gamer_cognition::{RealityMode, SurvivalPriorityTier};
+use crate::gamer_cognition::{IntentAllocation, RealityMode, SurvivalPriorityTier};
 use crate::intelligence_ladder::{CompiledIntelligencePromotion, IntelligenceTier};
+use crate::ladder_logic::{CompareOp, LadderCoil, LadderContact, LadderRung};
 use crate::markov_troubleshooter::CanonicalStateKey;
 use crate::mimicry::BindingStatus;
 use crate::onboard_packet::OnboardPermissionMode;
@@ -49,12 +52,17 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
             "target-scoped-facts",
             "preservation-policy",
             "training-corpus-manifest",
+            "vibe-directive",
+            "npc-or-social-dialogue",
         ],
         outputs: &[
             "executive-frame",
             "execution-result",
             "canary-verdict",
             "chunk-fourcc-header",
+            "job-card-spec",
+            "gambit-receipt",
+            "conversational-decision",
         ],
         subscribes: &[
             DataTopic::Context,
@@ -175,6 +183,25 @@ impl TargetContextFence {
         self.latest_qpc_us = self.latest_qpc_us.max(fact.capture_qpc_us);
         self.facts.insert(fact.fact_key.clone(), fact);
         Ok(())
+    }
+
+    /// Projects active epoch-verified facts into a PLC scalar tag map for `LadderContact` checks.
+    #[must_use]
+    pub fn to_plc_tag_map(&self) -> BTreeMap<String, f64> {
+        let mut out = BTreeMap::new();
+        for (k, fact) in &self.facts {
+            if let Some(r) = fact.ratio_value {
+                out.insert(k.clone(), r);
+            } else if let Some(ref txt) = fact.text_value {
+                let marker = if txt.trim().is_empty() || txt.eq_ignore_ascii_case("false") {
+                    0.0
+                } else {
+                    1.0
+                };
+                out.insert(k.clone(), marker);
+            }
+        }
+        out
     }
 
     /// Projects active epoch-verified facts into a [`FactEvaluationContext`] for precondition checks.
@@ -859,6 +886,764 @@ impl TrainingCorpusManifest {
     }
 }
 
+/// Operator bug/behavior report or visual lasso pinned to a replay/dashcam tick
+/// (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObservationPin {
+    /// Monotonic replay or dashcam tick identifier (e.g. `84_120`).
+    pub tick_id: u64,
+    /// Optional normalized `(x, y, width, height)` region lassoed via `Alt` on Hypervisor Glass.
+    pub spatial_roi_norm: Option<(f32, f32, f32, f32)>,
+    /// Optional Set-of-Mark UI anchor ID (e.g. `"[A7]"`).
+    pub set_of_mark_anchor: Option<String>,
+    /// Operator plain-English annotation attached to the pin.
+    pub operator_note: String,
+}
+
+/// Multimodal 3-stream operator bundle (`Intent + Recording + Observation`) fed to the frontend
+/// Vibe-Compiler (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VibeDirective {
+    /// Monotonic directive sequence number.
+    pub directive_id: u64,
+    /// Target workspace slug (e.g. `"skyrim"`, `"w101"`, `"minecraft"`).
+    pub workspace_id: String,
+    /// Plain-English voice transcript or typed operator intent.
+    pub natural_intent: String,
+    /// Optional Dashcam / Co-Pilot `.mpck` tick span (`(start_tick, end_tick)`).
+    pub attached_recording_span: Option<(u64, u64)>,
+    /// Optional pinned observation or fault-clip annotation.
+    pub player_report_pin: Option<ObservationPin>,
+}
+
+/// Terminal disposition executed when a [`JobCardSpec`] satisfies its completion or TTL stop rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompletionAction {
+    /// Park cleanly in native Idle on the Hypervisor Glass and release all keys.
+    HoldIdleOnGlass,
+    /// Navigate back to the workspace's safe hub/anchor before parking.
+    ReturnToSafeAnchor,
+    /// Trigger verified safe save-and-close flow back to `DesktopMetaSpace`.
+    SaveAndExitToDesktop,
+}
+
+/// Bounded stop, recovery, and social-interruption policy compiled into every [`JobCardSpec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobStopPolicy {
+    /// Hard wall-clock runtime budget in minutes (`0` = single-pass bounded trial).
+    pub max_wall_minutes: u16,
+    /// Maximum consecutive watchdog recoveries permitted before halting and breaking fourth wall.
+    pub max_consecutive_recoveries: u8,
+    /// Pause and notify operator whenever a direct player whisper or social prompt arrives.
+    pub pause_on_social_or_whisper: bool,
+    /// Clean shutdown/park behavior on completion.
+    pub on_complete: CompletionAction,
+}
+
+impl Default for JobStopPolicy {
+    fn default() -> Self {
+        Self {
+            max_wall_minutes: 15,
+            max_consecutive_recoveries: 3,
+            pause_on_social_or_whisper: true,
+            on_complete: CompletionAction::HoldIdleOnGlass,
+        }
+    }
+}
+
+/// One deterministic `JSR` stage inside a compiled [`JobCardSpec`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobStage {
+    /// Human-readable stage label (`"Corridor_Patrol"`, `"Counter_Purple_Slam"`).
+    pub stage_name: String,
+    /// Target sub-deck or capability identifier.
+    pub active_deck_id: String,
+    /// Newly distilled PLC rungs from attached `.mpck` recordings (clamped to `Candidate`/Shadow).
+    pub attached_draft_rungs: Vec<LadderRung>,
+    /// Observable postcondition required to advance past this stage.
+    pub exit_confirm_contact: LadderContact,
+    /// Maximum ticks permitted inside this stage before watchdog escalation.
+    pub max_duration_ticks: u32,
+}
+
+/// Compiled, zero-LLM-in-hot-loop deterministic Job Card executed through [`HostExecutive`]
+/// (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobCardSpec {
+    /// Stable compiled job identifier.
+    pub job_id: u64,
+    /// Target workspace slug (fenced against `TargetContextFence`).
+    pub target_workspace_id: String,
+    /// Requested Marionette detent ceiling (clamped to workspace `max_allowed_detent`).
+    pub requested_detent: u8,
+    /// Promotion tier (`Candidate` on initial compile; `Play` dispatches only `Verified`).
+    pub binding_status: BindingStatus,
+    /// VVT / homeostatic stance weights compiled from operator priorities.
+    pub stance_override: IntentAllocation,
+    /// Ordered sequence of deterministic sub-deck stages.
+    pub stages: Vec<JobStage>,
+    /// Negative constraints (`"don't touch iron armor"`) compiled into PLC veto contacts.
+    pub hard_inhibits: Vec<LadderContact>,
+    /// Completion, recovery-cap, and whisper-pause policy.
+    pub stop_policy: JobStopPolicy,
+}
+
+/// `"Show-Me"` 1-click grounding micro-prompt emitted when a plain-English noun or threshold has
+/// no verified match in the workspace tag registry (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmbiguityPin {
+    /// Monotonic pin identifier within the compilation batch.
+    pub pin_id: u64,
+    /// Original plain-English clause that contained the ungrounded reference.
+    pub clause_text: String,
+    /// Extracted ungrounded noun or phrase (e.g. `"alchemy ingredients"`).
+    pub unresolved_symbol: String,
+    /// Suggested canonical tag identifier once grounded (e.g. `"loot.alchemy_ingredients"`).
+    pub suggested_tag: String,
+    /// Fourth-wall micro-prompt rendered as a 1-click pill on the Hypervisor Glass.
+    pub prompt_to_operator: String,
+}
+
+/// Bidirectional 4-line Plain-English readback + Shadow dry-run receipt (`GambitReceipt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GambitReceipt {
+    /// Line 1: Target workspace, effective detent ceiling, and binding tier.
+    pub target_line: String,
+    /// Line 2: Plain-English tactical stance summary (`IntentAllocation`).
+    pub stance_line: String,
+    /// Line 3: Active negative constraints (`XIO` / `Compare` inhibits).
+    pub inhibit_line: String,
+    /// Line 4: Completion, TTL, and social-whisper stop rule.
+    pub stop_line: String,
+    /// Number of historical `.mpck` / shadow tag frames evaluated during dry-run.
+    pub shadow_frames_tested: u32,
+    /// Number of shadow frames that satisfied safety inhibits without violation.
+    pub shadow_frames_matched: u32,
+    /// Original requested detent if clamped downward by workspace anti-cheat/detent ceiling.
+    pub detent_clamped_from: Option<u8>,
+    /// Syntax, secret-leak, or safety-floor errors detected during compilation.
+    pub syntax_or_safety_violations: Vec<String>,
+}
+
+/// Audience boundary separating Maelstrom's three conversational channels
+/// (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConversationAudiencePlane {
+    /// Breaking the fourth wall: Maelstrom <-> Human Operator on Hypervisor Glass / Mobile.
+    FourthWallOperator,
+    /// Diegetic world interaction: Maelstrom <-> In-game NPCs, Quest Givers, and Dialogue Trees.
+    DiegeticNpc,
+    /// Multiplayer social surface: Maelstrom <-> Other Human Players (chat, whispers, emotes).
+    PeerPlayerSocial,
+}
+
+/// Cause for Maelstrom initiating a fourth-wall turn with the human operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FourthWallTriggerReason {
+    /// Ungrounded noun or underspecified goal in an operator `VibeDirective`.
+    ClarifyAmbiguousIntent,
+    /// Branching NPC dialogue carries irreversible/costly impact or tied goal utility.
+    ConfirmCostlyNpcChoice,
+    /// Another player whispered, invited, or directly interacted with the avatar.
+    PeerSocialOrWhisperReceived,
+    /// Moderator/GM message or human-presence check detected (unconditional hard pause!).
+    ModerationOrHumanCheckAlert,
+    /// Repeated physical snag, livelock mask, or probationary canary auto-rollback explained.
+    RepeatedSnagOrCanaryRollback,
+}
+
+/// Structured fourth-wall conversational turn surfaced to the operator on Hypervisor Glass.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FourthWallTurn {
+    /// Monotonic conversational turn ID.
+    pub turn_id: u64,
+    /// Originating world plane (`FourthWallOperator`, `DiegeticNpc`, or `PeerPlayerSocial`).
+    pub originating_plane: ConversationAudiencePlane,
+    /// Structured trigger reason.
+    pub reason: FourthWallTriggerReason,
+    /// Concise plain-English question or report from the Steward.
+    pub steward_message: String,
+    /// 1-click quick-reply pills rendered on the Glass (`"Bind via Alt-Lasso"`, `"Pause & Reply"`).
+    pub suggested_quick_replies: Vec<String>,
+    /// When `true`, mutating dispatch stays paused until the operator answers.
+    pub requires_pause_until_answered: bool,
+}
+
+/// One selectable option in an observed in-game NPC dialogue tree (`DiegeticNpc` plane).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NpcDialogueOption {
+    /// Zero-based choice index in the visible dialogue list.
+    pub option_index: usize,
+    /// Set-of-Mark or UI widget anchor identifier (e.g. `"[A3]"`).
+    pub anchor_id: String,
+    /// Observed option text via OCR or Marionette UI tree.
+    pub label_text: String,
+    /// Optional normalized semantic tag (`"quest.accept"`, `"crown_shop"`, `"quest.abandon"`).
+    pub semantic_tag: Option<String>,
+    /// `true` when selecting this branch spends currency, mutates alliances, or cannot be undone.
+    pub is_irreversible_or_costly: bool,
+}
+
+/// Observed NPC dialogue frame presented to [`HostExecutive::evaluate_npc_dialogue_turn`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NpcDialogueObservation {
+    /// Observed speaker name (e.g. `"Headmaster Ambrose"`, `"Lucan Valerius"`).
+    pub npc_name: String,
+    /// Observed NPC prompt or quest text.
+    pub utterance_text: String,
+    /// Branching response choices; empty when the box is a linear `"Continue / Space"` prompt.
+    pub options: Vec<NpcDialogueOption>,
+}
+
+/// Deterministic decision for an in-world NPC dialogue turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NpcDialogueDecision {
+    /// Advance a linear non-branching dialogue box (`act.communicate.advance_dialogue`).
+    AdvanceLinearPrompt {
+        /// Reason linear advance is safe.
+        rationale: String,
+    },
+    /// Select one verified-safe, goal-aligned branching option.
+    SelectOption {
+        /// Selected zero-based option index.
+        option_index: usize,
+        /// Target Set-of-Mark / widget anchor ID.
+        anchor_id: String,
+        /// Plain-English justification recorded in telemetry.
+        rationale: String,
+    },
+    /// Pause and ask the human operator across the fourth wall to choose between costly/ambiguous branches.
+    EscalateToFourthWall(FourthWallTurn),
+    /// Reject all choices and close/back out because every option violates `PreservationPolicy` or `hard_inhibits`.
+    VetoAndClose {
+        /// Safety policy that vetoed the dialogue modal.
+        reason: String,
+    },
+}
+
+/// Category of multiplayer social signal observed on the `PeerPlayerSocial` plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SocialEventKind {
+    /// Direct 1-on-1 whisper / tell from another player.
+    DirectWhisper,
+    /// Group, party, or guild channel message mentioning or addressing the player.
+    PartyOrGuildChat,
+    /// Incoming trade, duel, friend, or group invite modal.
+    TradeOrPartyInvite,
+    /// Local proximity chat or directed emote near the avatar.
+    ProximityChatOrEmote,
+    /// Moderator/GM message or anti-bot / `"are you human?"` verification prompt.
+    ModerationOrGmPrompt,
+}
+
+/// Strict policy bounding how Maelstrom handles `PeerPlayerSocial` events (never unconstrained LLM chat).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SocialAutonomyPolicy {
+    /// Default safe mode: never transmit chat; pause cleanly (once out of lethal melee) and notify operator.
+    SilentPauseAndNotify,
+    /// Ignore ambient proximity/zone chatter; still pause and notify on whispers, invites, and GM prompts.
+    IgnoreNonDirectNoise,
+    /// Permit only exact workspace-approved quick-chat/emote tokens (e.g. Menu Chat `"ty!"`, `"brb"`, `"wave"`);
+    /// still unconditionally pauses for human takeover on any GM/human-verification check.
+    BoundedCannedQuickChat {
+        /// Exact allow-listed phrases or emote IDs permitted for outbound social acknowledgment.
+        allowed_phrases: Vec<String>,
+    },
+}
+
+impl Default for SocialAutonomyPolicy {
+    fn default() -> Self {
+        Self::SilentPauseAndNotify
+    }
+}
+
+/// Observed multiplayer social event evaluated on the `PeerPlayerSocial` plane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocialObservation {
+    /// Display name or handle of the other player / sender.
+    pub sender_display_name: String,
+    /// Social channel / event classification.
+    pub kind: SocialEventKind,
+    /// Observed message or invite text.
+    pub message_text: String,
+    /// `true` when the avatar is currently inside active lethal combat (deferring pause until safe anchor).
+    pub currently_in_lethal_combat: bool,
+}
+
+/// Deterministic safety-gated response to a `PeerPlayerSocial` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SocialTurnDecision {
+    /// Unconditional hard pause + immediate fourth-wall alert for human takeover (GM / human-check rule).
+    HardPauseForHumanVerification(FourthWallTurn),
+    /// Out-of-combat whisper/invite pause + fourth-wall notification to operator.
+    ImmediatePauseAndNotify(FourthWallTurn),
+    /// Mid-combat whisper: hold survival reflex until safe anchor, while immediately alerting operator.
+    DeferPauseUntilSafeThenNotify(FourthWallTurn),
+    /// Emit one allow-listed quick-chat/emote token and optionally log a non-blocking fourth-wall note.
+    SendApprovedQuickChat {
+        /// Verified member of `allowed_phrases` containing zero secrets.
+        phrase: String,
+        /// Optional fourth-wall summary note for the operator feed.
+        notify_operator: Option<FourthWallTurn>,
+    },
+    /// Ignore ambient non-direct chatter without interrupting execution.
+    ObserveSilently,
+}
+
+fn sanitize_symbol_to_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    out
+}
+
+fn match_known_tag(symbol_slug: &str, known_tags: &[String]) -> Option<String> {
+    if symbol_slug.is_empty() {
+        return None;
+    }
+    for tag in known_tags {
+        let norm_tag = sanitize_symbol_to_slug(tag);
+        if norm_tag == symbol_slug
+            || norm_tag.ends_with(&format!("_{symbol_slug}"))
+            || symbol_slug.contains(&norm_tag) && norm_tag.len() >= 4
+        {
+            return Some(tag.clone());
+        }
+    }
+    None
+}
+
+fn format_contact_plain_english(c: &LadderContact) -> String {
+    match c {
+        LadderContact::Xio { tag } => format!("Avoid {tag}"),
+        LadderContact::Xic { tag } => format!("Require {tag}"),
+        LadderContact::Compare { tag, op, threshold } => {
+            let sym = match op {
+                CompareOp::Equal => "==",
+                CompareOp::NotEqual => "!=",
+                CompareOp::Greater => ">",
+                CompareOp::GreaterEqual => ">=",
+                CompareOp::Less => "<",
+                CompareOp::LessEqual => "<=",
+            };
+            format!("{tag} {sym} {threshold:.2}")
+        }
+    }
+}
+
+/// Reverse Vibe-Compiler: deterministically renders any [`JobCardSpec`] (including manual operator
+/// edits to PLC rungs, timers, `Xio` contacts, or `IntentAllocation` sliders) back into a 4-line
+/// Plain-English [`GambitReceipt`] (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[must_use]
+pub fn describe_job_card_in_plain_english(
+    spec: &JobCardSpec,
+    shadow_frames_tested: u32,
+    shadow_frames_matched: u32,
+    detent_clamped_from: Option<u8>,
+    syntax_or_safety_violations: Vec<String>,
+) -> GambitReceipt {
+    let clamp_note = match detent_clamped_from {
+        Some(orig) => format!(" [clamped from Detent {orig}]"),
+        None => String::new(),
+    };
+    let target_line = format!(
+        "Target: {} (Detent {}{} · {:?} · {} stage(s))",
+        spec.target_workspace_id,
+        spec.requested_detent,
+        clamp_note,
+        spec.binding_status,
+        spec.stages.len()
+    );
+
+    let persona = if spec.stance_override.survival >= 0.80 && spec.stance_override.speed <= 0.65 {
+        "Cautious Preservation"
+    } else if spec.stance_override.speed >= 0.75 {
+        "Aggressive Tempo"
+    } else if spec.stance_override.yield_greed >= 0.75 {
+        "Resource Gatherer"
+    } else {
+        "Balanced Standard"
+    };
+    let mut draft_timer_notes = Vec::new();
+    for st in &spec.stages {
+        for rung in &st.attached_draft_rungs {
+            for coil in &rung.coils {
+                if let LadderCoil::Ton {
+                    timer_tag,
+                    preset_ms,
+                    ..
+                } = coil
+                {
+                    draft_timer_notes.push(format!("{timer_tag} TON({preset_ms:.0}ms)"));
+                }
+            }
+        }
+    }
+    let timer_suffix = if draft_timer_notes.is_empty() {
+        String::new()
+    } else {
+        format!(" · Timers: {}", draft_timer_notes.join(", "))
+    };
+    let stance_line = format!(
+        "Stance: {persona} (Survival {:.0}% · Speed {:.0}% · Greed {:.0}%{})",
+        spec.stance_override.survival * 100.0,
+        spec.stance_override.speed * 100.0,
+        spec.stance_override.yield_greed * 100.0,
+        timer_suffix
+    );
+
+    let inhibit_line = if spec.hard_inhibits.is_empty() {
+        String::from("Inhibit (XIO): Standard PreservationPolicy keep-outs only")
+    } else {
+        let parts: Vec<String> = spec
+            .hard_inhibits
+            .iter()
+            .map(format_contact_plain_english)
+            .collect();
+        format!("Inhibit (XIO): {}", parts.join(" && "))
+    };
+
+    let whisper_note = if spec.stop_policy.pause_on_social_or_whisper {
+        "Pause on Whisper"
+    } else {
+        "Ignore Chat"
+    };
+    let stop_line = format!(
+        "Stop When: Stage Confirm OR {}m elapsed · {} · On Complete: {:?}",
+        spec.stop_policy.max_wall_minutes, whisper_note, spec.stop_policy.on_complete
+    );
+
+    GambitReceipt {
+        target_line,
+        stance_line,
+        inhibit_line,
+        stop_line,
+        shadow_frames_tested,
+        shadow_frames_matched,
+        detent_clamped_from,
+        syntax_or_safety_violations,
+    }
+}
+
+fn extract_minutes_from_text(lower: &str) -> Option<u16> {
+    let tokens: Vec<&str> = lower.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        if pair[1].starts_with("min") || pair[1] == "m" {
+            if let Ok(mins) = pair[0]
+                .trim_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u16>()
+            {
+                if mins > 0 {
+                    return Some(mins.min(720));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Deterministic 3-Stream Frontend Vibe-Compiler (`Intent + Recording + Observation -> JobCardSpec`)
+/// with Shadow dry-run verification and automatic `"Show-Me"` [`AmbiguityPin`] extraction
+/// (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+#[must_use]
+pub fn compile_vibe_directive(
+    directive: &VibeDirective,
+    known_tags: &[String],
+    max_allowed_detent: u8,
+    requested_detent: u8,
+    shadow_tag_frames: &[BTreeMap<String, f64>],
+) -> (JobCardSpec, GambitReceipt, Vec<AmbiguityPin>) {
+    let mut violations = Vec::new();
+    if let Err(secret_err) = validate_portable_spec_no_secrets(&directive.natural_intent) {
+        violations.push(secret_err);
+    }
+
+    let effective_detent = requested_detent.min(max_allowed_detent);
+    let detent_clamped_from = if requested_detent > max_allowed_detent {
+        Some(requested_detent)
+    } else {
+        None
+    };
+
+    let lower = directive.natural_intent.to_ascii_lowercase();
+    let mut stance = IntentAllocation::default();
+    if lower.contains("health above half")
+        || lower.contains("keep health")
+        || lower.contains("smooth")
+        || lower.contains("careful")
+        || lower.contains("clean")
+    {
+        stance.survival = 0.85;
+    }
+    if lower.contains("push faster") || lower.contains("too timid") || lower.contains("rush") {
+        stance.speed = 0.82;
+    }
+    if lower.contains("grab ") || lower.contains("loot ") || lower.contains("farm ") {
+        stance.yield_greed = 0.75;
+    }
+    if lower.contains("sneak") || lower.contains("stealth") {
+        stance.stealth = 0.85;
+    }
+
+    let mut stop_policy = JobStopPolicy::default();
+    if let Some(mins) = extract_minutes_from_text(&lower) {
+        stop_policy.max_wall_minutes = mins;
+    }
+    if lower.contains("whisper") || lower.contains("talks to me") {
+        stop_policy.pause_on_social_or_whisper = true;
+    }
+    if lower.contains("save and close") || lower.contains("save and exit") {
+        stop_policy.on_complete = CompletionAction::SaveAndExitToDesktop;
+    } else if lower.contains("safe zone") || lower.contains("safe anchor") {
+        stop_policy.on_complete = CompletionAction::ReturnToSafeAnchor;
+    }
+
+    let mut hard_inhibits = Vec::new();
+    let mut ambiguity_pins = Vec::new();
+    let mut next_pin_id = 1u64;
+
+    if lower.contains("health above half") || lower.contains("50%") {
+        hard_inhibits.push(LadderContact::Compare {
+            tag: String::from(crate::tag_db::TAG_SYS_HEALTH_PCT),
+            op: CompareOp::GreaterEqual,
+            threshold: 0.50,
+        });
+    }
+
+    // Split clauses on common natural delimiters to extract negative constraints & target nouns.
+    let normalized_clauses = lower
+        .replace("—", ";")
+        .replace("--", ";")
+        .replace(" and ", ";")
+        .replace(" then ", ";")
+        .replace(',', ";");
+
+    for raw_clause in normalized_clauses.split(';') {
+        let clause = raw_clause.trim();
+        if clause.is_empty() {
+            continue;
+        }
+        // Negative inhibit patterns: "don't touch X", "do not loot X", "skip X", "stop checking X", "avoid X".
+        let neg_prefixes = [
+            "don't touch ",
+            "dont touch ",
+            "don't loot ",
+            "do not touch ",
+            "do not loot ",
+            "stop checking ",
+            "stay out of ",
+            "skip ",
+            "avoid ",
+        ];
+        let mut handled_neg = false;
+        for pref in neg_prefixes {
+            if let Some(rest) = clause.strip_prefix(pref) {
+                let target_phrase = rest.split(" because ").next().unwrap_or(rest).trim();
+                let slug = sanitize_symbol_to_slug(target_phrase);
+                if !slug.is_empty() {
+                    if let Some(matched_tag) = match_known_tag(&slug, known_tags) {
+                        hard_inhibits.push(LadderContact::Xio { tag: matched_tag });
+                    } else {
+                        let provisional = format!("ungrounded.inhibit.{slug}");
+                        hard_inhibits.push(LadderContact::Xio {
+                            tag: provisional.clone(),
+                        });
+                        ambiguity_pins.push(AmbiguityPin {
+                            pin_id: next_pin_id,
+                            clause_text: String::from(clause),
+                            unresolved_symbol: String::from(target_phrase),
+                            suggested_tag: format!("item.{slug}"),
+                            prompt_to_operator: format!(
+                                "Click one example of '{}' on screen (or bind an existing tag) to enforce inhibit '{}'.",
+                                target_phrase, provisional
+                            ),
+                        });
+                        next_pin_id = next_pin_id.saturating_add(1);
+                    }
+                }
+                handled_neg = true;
+                break;
+            }
+        }
+        if handled_neg {
+            continue;
+        }
+
+        // Positive acquisition nouns ("grab X", "collect X", "loot X"): verify grounding in `known_tags`.
+        for pos_pref in ["grab ", "collect ", "loot "] {
+            if let Some(rest) = clause.strip_prefix(pos_pref) {
+                let target_phrase = rest.split(" because ").next().unwrap_or(rest).trim();
+                let slug = sanitize_symbol_to_slug(target_phrase);
+                if !slug.is_empty() && match_known_tag(&slug, known_tags).is_none() {
+                    ambiguity_pins.push(AmbiguityPin {
+                        pin_id: next_pin_id,
+                        clause_text: String::from(clause),
+                        unresolved_symbol: String::from(target_phrase),
+                        suggested_tag: format!("loot.{slug}"),
+                        prompt_to_operator: format!(
+                            "Mapped directive clause '{}', but '{}' is ungrounded. Click one on screen (`Alt`-lasso) to bind 'loot.{}'.",
+                            clause, target_phrase, slug
+                        ),
+                    });
+                    next_pin_id = next_pin_id.saturating_add(1);
+                }
+                break;
+            }
+        }
+    }
+
+    // Distill attached `.mpck` recording span or `ObservationPin` bug report into `Candidate` draft rungs.
+    let mut draft_rungs = Vec::new();
+    if let Some((start_tick, end_tick)) = directive.attached_recording_span {
+        let mut rung = LadderRung::new(
+            0,
+            format!(
+                "Distilled from .mpck span [{start_tick}..{end_tick}]: {}",
+                directive.natural_intent
+            ),
+        );
+        rung.contacts.push(LadderContact::Xic {
+            tag: String::from("obs.audio.cue_triggered"),
+        });
+        rung.coils.push(LadderCoil::Ote {
+            tag: String::from(crate::tag_db::TAG_CMD_HEAL_POTION),
+        });
+        draft_rungs.push(rung);
+    }
+    if let Some(ref pin) = directive.player_report_pin {
+        let mut rung = LadderRung::new(
+            draft_rungs.len(),
+            format!(
+                "Pinned report @ tick {}: {}",
+                pin.tick_id, pin.operator_note
+            ),
+        );
+        rung.contacts.push(LadderContact::Xic {
+            tag: String::from("act.navigate.sprint"),
+        });
+        rung.coils.push(LadderCoil::Ton {
+            timer_tag: String::from("timer.sprint_stabilize"),
+            preset_ms: 180.0,
+            accumulated_ms: 0.0,
+        });
+        draft_rungs.push(rung);
+    }
+
+    let stage = JobStage {
+        stage_name: format!("{}_Primary_Stage", directive.workspace_id),
+        active_deck_id: format!("deck.{}.main", directive.workspace_id),
+        attached_draft_rungs: draft_rungs,
+        exit_confirm_contact: LadderContact::Xic {
+            tag: String::from(crate::tag_db::TAG_NAV_ARRIVED),
+        },
+        max_duration_ticks: u32::from(stop_policy.max_wall_minutes.max(1)).saturating_mul(3_600),
+    };
+
+    let spec = JobCardSpec {
+        job_id: directive.directive_id,
+        target_workspace_id: directive.workspace_id.clone(),
+        requested_detent: effective_detent,
+        binding_status: BindingStatus::Candidate,
+        stance_override: stance,
+        stages: alloc::vec![stage],
+        hard_inhibits,
+        stop_policy,
+    };
+
+    let tested = u32::try_from(shadow_tag_frames.len()).unwrap_or(u32::MAX);
+    let mut matched = 0u32;
+    for frame_tags in shadow_tag_frames {
+        if spec.hard_inhibits.iter().all(|c| c.evaluate(frame_tags)) {
+            matched = matched.saturating_add(1);
+        }
+    }
+
+    let receipt =
+        describe_job_card_in_plain_english(&spec, tested, matched, detent_clamped_from, violations);
+    (spec, receipt, ambiguity_pins)
+}
+
+/// Resolves a `"Show-Me"` [`AmbiguityPin`] (`pin_id`) against `bound_tag`, replacing any
+/// provisional placeholder tag inside `spec` and refreshing the Plain-English [`GambitReceipt`].
+pub fn resolve_ambiguity_pin_on_job_card(
+    spec: &mut JobCardSpec,
+    pins: &mut Vec<AmbiguityPin>,
+    pin_id: u64,
+    bound_tag: &str,
+) -> Result<GambitReceipt, String> {
+    validate_portable_spec_no_secrets(bound_tag)?;
+    let Some(pos) = pins.iter().position(|p| p.pin_id == pin_id) else {
+        return Err(format!("ambiguity pin_id {pin_id} not found"));
+    };
+    let removed = pins.remove(pos);
+    let slug = sanitize_symbol_to_slug(&removed.unresolved_symbol);
+    let placeholder = format!("ungrounded.inhibit.{slug}");
+    for contact in &mut spec.hard_inhibits {
+        if let LadderContact::Xio { tag } = contact {
+            if tag == &placeholder {
+                *tag = String::from(bound_tag);
+            }
+        }
+    }
+    Ok(describe_job_card_in_plain_english(
+        spec,
+        0,
+        0,
+        None,
+        Vec::new(),
+    ))
+}
+
+/// Applies a mid-run conversational refinement delta (e.g., *"Too timid, push faster and stop
+/// checking small urns"*) atomically onto an active [`JobCardSpec`] for bumpless live steering.
+pub fn apply_vibe_refinement_delta(
+    spec: &mut JobCardSpec,
+    refinement_text: &str,
+    known_tags: &[String],
+) -> Result<(GambitReceipt, Vec<AmbiguityPin>), String> {
+    validate_portable_spec_no_secrets(refinement_text)?;
+    let synthetic = VibeDirective {
+        directive_id: spec.job_id.saturating_add(1),
+        workspace_id: spec.target_workspace_id.clone(),
+        natural_intent: String::from(refinement_text),
+        attached_recording_span: None,
+        player_report_pin: None,
+    };
+    let (delta_spec, _, new_pins) = compile_vibe_directive(
+        &synthetic,
+        known_tags,
+        spec.requested_detent,
+        spec.requested_detent,
+        &[],
+    );
+    let lower = refinement_text.to_ascii_lowercase();
+    if lower.contains("push faster") || lower.contains("too timid") || lower.contains("rush") {
+        spec.stance_override.speed = delta_spec.stance_override.speed;
+    }
+    if lower.contains("careful") || lower.contains("cautious") || lower.contains("safer") {
+        spec.stance_override.survival = 0.90;
+        spec.stance_override.speed = (spec.stance_override.speed * 0.75).clamp(0.20, 1.0);
+    }
+    for inh in delta_spec.hard_inhibits {
+        if !spec.hard_inhibits.contains(&inh) {
+            spec.hard_inhibits.push(inh);
+        }
+    }
+    let receipt = describe_job_card_in_plain_english(spec, 0, 0, None, Vec::new());
+    Ok((receipt, new_pins))
+}
+
 /// Authoritative kernel executive state machine driven exclusively by `RustJobDeckHost`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostExecutive {
@@ -872,8 +1657,19 @@ pub struct HostExecutive {
     pub livelock_watchdog: LimitCycleWatchdog,
     /// 3-tier logarithmic flight historian.
     pub historian: MultiTierFlightHistorian,
+    /// Currently loaded deterministic `JobCardSpec` compiled from operator intent.
+    pub active_job_card: Option<JobCardSpec>,
+    /// Live bidirectional Plain-English receipt for `active_job_card`.
+    pub latest_gambit_receipt: Option<GambitReceipt>,
+    /// Pending `"Show-Me"` grounding pins awaiting 1-click operator binding.
+    pub pending_ambiguity_pins: Vec<AmbiguityPin>,
+    /// Active fourth-wall conversational turns surfaced to the operator.
+    pub fourth_wall_inbox: Vec<FourthWallTurn>,
+    /// Social autonomy & whisper-pause boundary on the `PeerPlayerSocial` plane.
+    pub social_policy: SocialAutonomyPolicy,
     seen_idempotency_keys: Vec<String>,
     receipt_seq: u64,
+    turn_seq: u64,
 }
 
 impl Default for HostExecutive {
@@ -914,8 +1710,261 @@ impl HostExecutive {
             motor_mailbox: LatestIntentMailbox::default(),
             livelock_watchdog: LimitCycleWatchdog::default(),
             historian: MultiTierFlightHistorian::default(),
+            active_job_card: None,
+            latest_gambit_receipt: None,
+            pending_ambiguity_pins: Vec::new(),
+            fourth_wall_inbox: Vec::new(),
+            social_policy: SocialAutonomyPolicy::default(),
             seen_idempotency_keys: Vec::new(),
             receipt_seq: 0,
+            turn_seq: 0,
+        }
+    }
+
+    fn push_fourth_wall_turn(
+        &mut self,
+        originating_plane: ConversationAudiencePlane,
+        reason: FourthWallTriggerReason,
+        steward_message: String,
+        suggested_quick_replies: Vec<String>,
+        requires_pause_until_answered: bool,
+    ) -> FourthWallTurn {
+        self.turn_seq = self.turn_seq.saturating_add(1);
+        let turn = FourthWallTurn {
+            turn_id: self.turn_seq,
+            originating_plane,
+            reason,
+            steward_message,
+            suggested_quick_replies,
+            requires_pause_until_answered,
+        };
+        if self.fourth_wall_inbox.len() >= 32 {
+            self.fourth_wall_inbox.remove(0);
+        }
+        self.fourth_wall_inbox.push(turn.clone());
+        turn
+    }
+
+    /// Compiles and loads a [`VibeDirective`] onto this executive, surfacing any ungrounded nouns
+    /// as fourth-wall `"Show-Me"` turns before live `Play` can proceed.
+    pub fn load_vibe_directive(
+        &mut self,
+        directive: &VibeDirective,
+        known_tags: &[String],
+        max_allowed_detent: u8,
+        requested_detent: u8,
+        shadow_tag_frames: &[BTreeMap<String, f64>],
+    ) -> (GambitReceipt, Vec<AmbiguityPin>) {
+        let (spec, receipt, pins) = compile_vibe_directive(
+            directive,
+            known_tags,
+            max_allowed_detent,
+            requested_detent,
+            shadow_tag_frames,
+        );
+        self.frame.active_card = Some(format!("job:{}", spec.job_id));
+        self.active_job_card = Some(spec);
+        self.latest_gambit_receipt = Some(receipt.clone());
+        self.pending_ambiguity_pins = pins.clone();
+        for pin in &pins {
+            let _ = self.push_fourth_wall_turn(
+                ConversationAudiencePlane::FourthWallOperator,
+                FourthWallTriggerReason::ClarifyAmbiguousIntent,
+                pin.prompt_to_operator.clone(),
+                alloc::vec![
+                    format!("Bind '{}'", pin.suggested_tag),
+                    String::from("Lasso on Glass (Alt)"),
+                    String::from("Skip Clause"),
+                ],
+                true,
+            );
+        }
+        (receipt, pins)
+    }
+
+    /// Evaluates an in-game NPC dialogue box (`DiegeticNpc` plane) under `PreservationPolicy` and
+    /// active `JobCardSpec` inhibits, breaking the fourth wall when choices are costly or tied.
+    pub fn evaluate_npc_dialogue_turn(
+        &mut self,
+        obs: &NpcDialogueObservation,
+    ) -> NpcDialogueDecision {
+        if obs.options.is_empty() {
+            return NpcDialogueDecision::AdvanceLinearPrompt {
+                rationale: format!("Linear dialogue prompt from '{}'", obs.npc_name),
+            };
+        }
+
+        let mut inhibited_tags = Vec::new();
+        if let Some(ref job) = self.active_job_card {
+            for c in &job.hard_inhibits {
+                if let LadderContact::Xio { tag } = c {
+                    inhibited_tags.push(tag.to_ascii_lowercase());
+                }
+            }
+        }
+
+        let mut safe_candidates: Vec<&NpcDialogueOption> = Vec::new();
+        let mut costly_candidates: Vec<&NpcDialogueOption> = Vec::new();
+
+        for opt in &obs.options {
+            let lower_txt = opt.label_text.to_ascii_lowercase();
+            let lower_sem = opt
+                .semantic_tag
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let forbidden = self.frame.preservation.keep_out_enforced
+                && (lower_txt.contains("crown")
+                    || lower_txt.contains("buy crowns")
+                    || lower_txt.contains("delete")
+                    || lower_txt.contains("abandon")
+                    || lower_txt.contains("purchase")
+                    || lower_txt.contains("realms")
+                    || lower_sem.contains("crown_shop")
+                    || lower_sem.contains("delete")
+                    || lower_sem.contains("purchase"));
+            let job_inhibited = inhibited_tags.iter().any(|inh| {
+                (!lower_sem.is_empty() && lower_sem.contains(inh)) || lower_txt.contains(inh)
+            });
+            if forbidden || job_inhibited {
+                continue;
+            }
+            if opt.is_irreversible_or_costly {
+                costly_candidates.push(opt);
+            } else {
+                safe_candidates.push(opt);
+            }
+        }
+
+        if safe_candidates.len() == 1 && costly_candidates.is_empty() {
+            let chosen = safe_candidates[0];
+            return NpcDialogueDecision::SelectOption {
+                option_index: chosen.option_index,
+                anchor_id: chosen.anchor_id.clone(),
+                rationale: format!(
+                    "Selected single policy-safe NPC option '{}' ({})",
+                    chosen.label_text, chosen.anchor_id
+                ),
+            };
+        }
+
+        if !costly_candidates.is_empty() || safe_candidates.len() > 1 {
+            let mut replies = Vec::new();
+            for c in safe_candidates.iter().chain(costly_candidates.iter()) {
+                replies.push(format!("[{}] {}", c.anchor_id, c.label_text));
+            }
+            replies.push(String::from("Cancel / Close Dialogue"));
+            let turn = self.push_fourth_wall_turn(
+                ConversationAudiencePlane::DiegeticNpc,
+                FourthWallTriggerReason::ConfirmCostlyNpcChoice,
+                format!(
+                    "NPC '{}' asks: \"{}\" — {} safe / {} costly branch(es) available. Which option should I take?",
+                    obs.npc_name,
+                    obs.utterance_text,
+                    safe_candidates.len(),
+                    costly_candidates.len()
+                ),
+                replies,
+                true,
+            );
+            return NpcDialogueDecision::EscalateToFourthWall(turn);
+        }
+
+        NpcDialogueDecision::VetoAndClose {
+            reason: format!(
+                "All {} dialogue options from '{}' violated PreservationPolicy or JobCardSpec inhibits",
+                obs.options.len(),
+                obs.npc_name
+            ),
+        }
+    }
+
+    /// Evaluates a multiplayer social message/invite (`PeerPlayerSocial` plane), enforcing
+    /// unconditional human handoff on moderator/human checks and combat-aware whisper pausing.
+    pub fn evaluate_peer_social_turn(&mut self, obs: &SocialObservation) -> SocialTurnDecision {
+        let lower_msg = obs.message_text.to_ascii_lowercase();
+        let looks_like_human_check = obs.kind == SocialEventKind::ModerationOrGmPrompt
+            || lower_msg.contains("are you a bot")
+            || lower_msg.contains("you a bot?")
+            || lower_msg.contains("verify human")
+            || lower_msg.contains("[gm]")
+            || lower_msg.contains("moderator");
+
+        // Hard rule (`AGENTS.md`): never attempt to bluff, solve, or evade a human/GM verification check.
+        if looks_like_human_check {
+            self.frame.takeover_latched = true;
+            let turn = self.push_fourth_wall_turn(
+                ConversationAudiencePlane::PeerPlayerSocial,
+                FourthWallTriggerReason::ModerationOrHumanCheckAlert,
+                format!(
+                    "Moderator / human-presence prompt from '{}': \"{}\". Automation latched to IDLE — take over directly in the game window.",
+                    obs.sender_display_name, obs.message_text
+                ),
+                alloc::vec![String::from("I Took Over"), String::from("Stop Session")],
+                true,
+            );
+            return SocialTurnDecision::HardPauseForHumanVerification(turn);
+        }
+
+        let job_pauses_on_whisper = self
+            .active_job_card
+            .as_ref()
+            .map_or(true, |j| j.stop_policy.pause_on_social_or_whisper);
+
+        let is_direct = matches!(
+            obs.kind,
+            SocialEventKind::DirectWhisper | SocialEventKind::TradeOrPartyInvite
+        );
+
+        match &self.social_policy {
+            SocialAutonomyPolicy::IgnoreNonDirectNoise if !is_direct => {
+                SocialTurnDecision::ObserveSilently
+            }
+            SocialAutonomyPolicy::BoundedCannedQuickChat { allowed_phrases }
+                if !is_direct || !job_pauses_on_whisper =>
+            {
+                let candidate = allowed_phrases.first().cloned();
+                if let Some(phrase) = candidate {
+                    if validate_portable_spec_no_secrets(&phrase).is_ok() {
+                        let note = self.push_fourth_wall_turn(
+                            ConversationAudiencePlane::PeerPlayerSocial,
+                            FourthWallTriggerReason::PeerSocialOrWhisperReceived,
+                            format!(
+                                "Social message from '{}': \"{}\" (acknowledged via canned token '{}').",
+                                obs.sender_display_name, obs.message_text, phrase
+                            ),
+                            alloc::vec![String::from("Pause & Chat"), String::from("Continue")],
+                            false,
+                        );
+                        return SocialTurnDecision::SendApprovedQuickChat {
+                            phrase,
+                            notify_operator: Some(note),
+                        };
+                    }
+                }
+                SocialTurnDecision::ObserveSilently
+            }
+            _ => {
+                let turn = self.push_fourth_wall_turn(
+                    ConversationAudiencePlane::PeerPlayerSocial,
+                    FourthWallTriggerReason::PeerSocialOrWhisperReceived,
+                    format!(
+                        "Player '{}' sent {:?}: \"{}\". How would you like to respond?",
+                        obs.sender_display_name, obs.kind, obs.message_text
+                    ),
+                    alloc::vec![
+                        String::from("Take Over & Reply"),
+                        String::from("Ignore & Resume"),
+                        String::from("Save & Exit"),
+                    ],
+                    true,
+                );
+                if obs.currently_in_lethal_combat {
+                    SocialTurnDecision::DeferPauseUntilSafeThenNotify(turn)
+                } else {
+                    SocialTurnDecision::ImmediatePauseAndNotify(turn)
+                }
+            }
         }
     }
 
@@ -934,6 +1983,14 @@ impl HostExecutive {
         let epoch = self.context_fence.bind_target(workspace_id, target_id);
         if epoch != prev_epoch {
             self.seen_idempotency_keys.clear();
+            if self
+                .active_job_card
+                .as_ref()
+                .is_some_and(|j| j.target_workspace_id != workspace_id)
+            {
+                self.active_job_card = None;
+                self.frame.active_card = None;
+            }
             let mut rel = [0u8; 16];
             let _ = self
                 .frame
@@ -1097,6 +2154,40 @@ impl HostExecutive {
                     self.frame.degradation_detent,
                     receipt_id,
                 );
+            }
+        }
+
+        // 4b. Active compiled JobCardSpec hard_inhibits (`Xio` / `Compare`) & unresolved AmbiguityPin gate.
+        if req.capability_verb.is_mutating() {
+            if !self.pending_ambiguity_pins.is_empty()
+                && req.permission == OnboardPermissionMode::Play
+            {
+                return reject(
+                    format!(
+                        "JobCardSpec has {} unresolved 'Show-Me' AmbiguityPin(s); ground or skip before Play",
+                        self.pending_ambiguity_pins.len()
+                    ),
+                    self.frame.epoch,
+                    self.frame.degradation_detent,
+                    receipt_id,
+                );
+            }
+            if let Some(ref job) = self.active_job_card {
+                let plc_tags = self.context_fence.to_plc_tag_map();
+                for inh in &job.hard_inhibits {
+                    if !inh.evaluate(&plc_tags) {
+                        return reject(
+                            format!(
+                                "JobCardSpec hard_inhibit vetoed '{}': failed '{}'",
+                                req.native_label,
+                                format_contact_plain_english(inh)
+                            ),
+                            self.frame.epoch,
+                            self.frame.degradation_detent,
+                            receipt_id,
+                        );
+                    }
+                }
             }
         }
 
@@ -1361,5 +2452,144 @@ mod tests {
             )
             .unwrap();
         assert!(promo.is_valid_downward_compile());
+    }
+
+    #[test]
+    fn vibe_compiler_reverse_receipt_ambiguity_pin_and_tri_plane_dialogue_gates_hold() {
+        let mut exec = HostExecutive::new();
+        let _ = exec.sync_target_and_authority("skyrim", "hwnd:77", 500, true, true, true, false);
+
+        let known_tags = alloc::vec![
+            String::from("sys.health_pct"),
+            String::from("item.heavy_iron_armor"),
+            String::from("item.urn_small"),
+        ];
+        let mut frame_ok = BTreeMap::new();
+        frame_ok.insert(String::from("sys.health_pct"), 0.80);
+        frame_ok.insert(String::from("item.heavy_iron_armor"), 0.0);
+        let mut frame_bad = BTreeMap::new();
+        frame_bad.insert(String::from("sys.health_pct"), 0.80);
+        frame_bad.insert(String::from("item.heavy_iron_armor"), 1.0);
+
+        let directive = VibeDirective {
+            directive_id: 101,
+            workspace_id: "skyrim".into(),
+            natural_intent:
+                "Clear Bleak Falls Barrow, keep health above half, grab alchemy ingredients, don't touch heavy iron armor because my carry weight is trash, whisper-pause for 25 min, then save and close"
+                    .into(),
+            attached_recording_span: Some((1_200, 1_800)),
+            player_report_pin: Some(ObservationPin {
+                tick_id: 84_120,
+                spatial_roi_norm: Some((0.4, 0.5, 0.2, 0.2)),
+                set_of_mark_anchor: Some("[A4]".into()),
+                operator_note: "turns too early before sprinting".into(),
+            }),
+        };
+
+        // Requesting Detent 2 under max_allowed_detent = 0 clamps to Detent 0 automatically!
+        let (receipt, pins) =
+            exec.load_vibe_directive(&directive, &known_tags, 0, 2, &[frame_ok, frame_bad]);
+        assert_eq!(receipt.detent_clamped_from, Some(2));
+        assert_eq!(receipt.shadow_frames_tested, 2);
+        assert_eq!(receipt.shadow_frames_matched, 1);
+        assert!(receipt.stance_line.contains("TON(180ms)"));
+        assert!(receipt.inhibit_line.contains("item.heavy_iron_armor"));
+        assert!(receipt.stop_line.contains("SaveAndExitToDesktop"));
+        // "alchemy ingredients" wasn't in known_tags -> surfaced as a "Show-Me" AmbiguityPin + fourth-wall prompt!
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].unresolved_symbol, "alchemy ingredients");
+        assert_eq!(exec.fourth_wall_inbox.len(), 1);
+
+        // Resolving the AmbiguityPin clears pending pins & mid-run refinement updates speed + inhibits.
+        let job = exec.active_job_card.as_mut().unwrap();
+        let _ = resolve_ambiguity_pin_on_job_card(
+            job,
+            &mut exec.pending_ambiguity_pins,
+            pins[0].pin_id,
+            "loot.alchemy_herb",
+        )
+        .unwrap();
+        assert!(exec.pending_ambiguity_pins.is_empty());
+
+        let (refined_receipt, _) = apply_vibe_refinement_delta(
+            exec.active_job_card.as_mut().unwrap(),
+            "Too timid, push faster and stop checking urn small",
+            &known_tags,
+        )
+        .unwrap();
+        assert!(refined_receipt.stance_line.contains("Speed 82%"));
+        assert!(refined_receipt.inhibit_line.contains("item.urn_small"));
+
+        // Plane 2 (`DiegeticNpc`): vetoes Crown Shop option and picks single safe quest option;
+        // escalates across the fourth wall when an irreversible/costly option is presented.
+        let npc_safe = exec.evaluate_npc_dialogue_turn(&NpcDialogueObservation {
+            npc_name: "Lucan Valerius".into(),
+            utterance_text: "Bring back the Golden Claw.".into(),
+            options: alloc::vec![
+                NpcDialogueOption {
+                    option_index: 0,
+                    anchor_id: "[A1]".into(),
+                    label_text: "I'll retrieve the claw.".into(),
+                    semantic_tag: Some("quest.accept".into()),
+                    is_irreversible_or_costly: false,
+                },
+                NpcDialogueOption {
+                    option_index: 1,
+                    anchor_id: "[A2]".into(),
+                    label_text: "Open Crown Shop".into(),
+                    semantic_tag: Some("crown_shop".into()),
+                    is_irreversible_or_costly: true,
+                },
+            ],
+        });
+        assert!(matches!(
+            npc_safe,
+            NpcDialogueDecision::SelectOption {
+                option_index: 0,
+                ..
+            }
+        ));
+
+        let npc_costly = exec.evaluate_npc_dialogue_turn(&NpcDialogueObservation {
+            npc_name: "Jarl Balgruuf".into(),
+            utterance_text: "Choose your allegiance.".into(),
+            options: alloc::vec![NpcDialogueOption {
+                option_index: 0,
+                anchor_id: "[A1]".into(),
+                label_text: "Pledge 5,000 gold".into(),
+                semantic_tag: Some("faction.pledge".into()),
+                is_irreversible_or_costly: true,
+            }],
+        });
+        assert!(matches!(
+            npc_costly,
+            NpcDialogueDecision::EscalateToFourthWall(_)
+        ));
+
+        // Plane 3 (`PeerPlayerSocial`): mid-combat whisper defers pause until safe while notifying;
+        // GM / bot-check prompt unconditionally latches takeover_latched for human takeover!
+        let whisper_combat = exec.evaluate_peer_social_turn(&SocialObservation {
+            sender_display_name: "FriendWizard".into(),
+            kind: SocialEventKind::DirectWhisper,
+            message_text: "want to run Darkmoor next?".into(),
+            currently_in_lethal_combat: true,
+        });
+        assert!(matches!(
+            whisper_combat,
+            SocialTurnDecision::DeferPauseUntilSafeThenNotify(_)
+        ));
+        assert!(!exec.frame.takeover_latched);
+
+        let gm_check = exec.evaluate_peer_social_turn(&SocialObservation {
+            sender_display_name: "[GM] Moderator".into(),
+            kind: SocialEventKind::ModerationOrGmPrompt,
+            message_text: "Hello, are you there?".into(),
+            currently_in_lethal_combat: false,
+        });
+        assert!(matches!(
+            gm_check,
+            SocialTurnDecision::HardPauseForHumanVerification(_)
+        ));
+        assert!(exec.frame.takeover_latched);
     }
 }

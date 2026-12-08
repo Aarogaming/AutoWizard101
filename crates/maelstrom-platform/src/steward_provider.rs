@@ -1,5 +1,6 @@
 //! `steward_provider`: Provider-agnostic Studio AI Steward router, egress/VRAM policy gate,
-//! refusal-trap detector, and `Candidate`-only proposal envelope (`PROP-STUDIO-STEWARD-01`).
+//! refusal-trap detector, dynamic GBNF / `JobCardSpec` grammar clamp, and `Candidate`-only
+//! proposal envelope (`PROP-STUDIO-STEWARD-01`, `PROP-VIBE-COMPILER-DIALOGUE-01`).
 //!
 //! # Safety & Architectural Invariants
 //! 1. **Never in the 60 Hz Reflex Loop:** Steward endpoints are consulted exclusively for
@@ -18,6 +19,12 @@
 //!    parsing so refusal prose never crashes or loops the Studio drawer.
 
 use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
+use maelstrom_core::executive_state::{
+    validate_portable_spec_no_secrets, AmbiguityPin, JobCardSpec,
+};
+use maelstrom_core::ladder_logic::LadderContact;
+use maelstrom_core::mimicry::BindingStatus;
+use maelstrom_core::native_lexicon::FROZEN_NATIVE_LEXICON;
 use maelstrom_core::privacy_gate::EgressPolicy;
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +87,10 @@ pub enum StewardTaskKind {
     TagReplaySpan,
     /// Cluster low-confidence perception crops for 1-click operator labeling.
     TriageEvidenceBatch,
+    /// Compile a multimodal 3-stream `VibeDirective` into a GBNF-constrained `JobCardSpec`.
+    CompileVibeJobCard,
+    /// Formulate a concise fourth-wall clarifying question when intent or NPC choice is ambiguous.
+    ClarifyFourthWallIntent,
 }
 
 /// Numbered Studio context snapshot attached to a Steward request so stale replies are dropped.
@@ -283,6 +294,118 @@ pub fn route_steward_endpoint(
     }
 }
 
+/// Builds a dynamic **GBNF grammar** for local/LAN `llama.cpp`, `Ollama`, or `vLLM` workers
+/// compiled directly from the active workspace's known tags, [`FROZEN_NATIVE_LEXICON`], and
+/// `max_allowed_detent` ceiling (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+///
+/// The constrained grammar makes it impossible for the worker to emit an out-of-ceiling detent,
+/// an invalid `CompletionAction`, or an arbitrary hallucinated API call: any noun outside the
+/// active tag lexicon must be emitted via the `"UNGROUNDED::"` prefix so Maelstrom converts it
+/// into a 1-click `"Show-Me"` [`AmbiguityPin`].
+#[must_use]
+pub fn build_job_card_gbnf_grammar(allowed_tags: &[&str], max_allowed_detent: u8) -> String {
+    let clamped_ceiling = max_allowed_detent.min(3);
+    let detent_alts: Vec<String> = (0..=clamped_ceiling).map(|d| format!("\"{d}\"")).collect();
+    let detent_rule = detent_alts.join(" | ");
+
+    let mut tag_literals: Vec<String> = Vec::new();
+    for &raw in allowed_tags {
+        let escaped: String = raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+            .collect();
+        if !escaped.is_empty() {
+            tag_literals.push(format!("\"\\\"{escaped}\\\"\""));
+        }
+    }
+    for &(lex_key, _) in FROZEN_NATIVE_LEXICON {
+        tag_literals.push(format!("\"\\\"{lex_key}\\\"\""));
+    }
+    tag_literals.sort();
+    tag_literals.dedup();
+    tag_literals.push(String::from("\"\\\"UNGROUNDED::\" [a-z0-9_]+ \"\\\"\""));
+    let tag_rule = tag_literals.join(" | ");
+
+    format!(
+        "root ::= ws \"{{\\n\" ws \
+\"\\\"requested_detent\\\":\" ws detent \",\\n\" ws \
+\"\\\"binding_status\\\":\\\"Candidate\\\",\\n\" ws \
+\"\\\"on_complete\\\":\" ws completion-action \",\\n\" ws \
+\"\\\"inhibit_tags\\\":[\" ws tag-list? ws \"]\\n\" ws \"}}\" ws\n\
+detent ::= {detent_rule}\n\
+completion-action ::= \"\\\"HoldIdleOnGlass\\\"\" | \"\\\"ReturnToSafeAnchor\\\"\" | \"\\\"SaveAndExitToDesktop\\\"\"\n\
+tag-list ::= tag-name (ws \",\" ws tag-name)*\n\
+tag-name ::= {tag_rule}\n\
+ws ::= [ \\t\\n]*\n"
+    )
+}
+
+/// Defense-in-depth validator clamping any Steward-produced [`JobCardSpec`] to `BindingStatus::Candidate`
+/// and `<= max_allowed_detent`, rejecting embedded secrets, and converting unknown inhibit tags into
+/// explicit [`AmbiguityPin`] `"Show-Me"` micro-prompts (`PROP-VIBE-COMPILER-DIALOGUE-01`).
+pub fn validate_and_clamp_steward_job_card(
+    mut spec: JobCardSpec,
+    allowed_tags: &[String],
+    max_allowed_detent: u8,
+) -> Result<(JobCardSpec, Vec<AmbiguityPin>), String> {
+    validate_portable_spec_no_secrets(&spec.target_workspace_id)?;
+    for stage in &spec.stages {
+        validate_portable_spec_no_secrets(&stage.stage_name)?;
+        for rung in &stage.attached_draft_rungs {
+            validate_portable_spec_no_secrets(&rung.comment)?;
+        }
+    }
+
+    spec.binding_status = BindingStatus::Candidate;
+    spec.requested_detent = spec.requested_detent.min(max_allowed_detent);
+
+    let is_known = |tag: &str| -> bool {
+        allowed_tags.iter().any(|t| t == tag)
+            || FROZEN_NATIVE_LEXICON.iter().any(|&(k, _)| k == tag)
+    };
+
+    let mut pins = Vec::new();
+    let mut next_pin = 1u64;
+    for contact in &mut spec.hard_inhibits {
+        let tag_ref = match contact {
+            LadderContact::Xic { tag }
+            | LadderContact::Xio { tag }
+            | LadderContact::Compare { tag, .. } => tag,
+        };
+        if let Some(sym) = tag_ref.strip_prefix("UNGROUNDED::") {
+            let clean = String::from(sym);
+            let placeholder = format!("ungrounded.inhibit.{clean}");
+            *tag_ref = placeholder.clone();
+            pins.push(AmbiguityPin {
+                pin_id: next_pin,
+                clause_text: format!("Steward inhibit '{clean}'"),
+                unresolved_symbol: clean.clone(),
+                suggested_tag: format!("item.{clean}"),
+                prompt_to_operator: format!(
+                    "Steward flagged ungrounded noun '{clean}'. Click one example on screen to bind '{placeholder}'."
+                ),
+            });
+            next_pin = next_pin.saturating_add(1);
+        } else if !is_known(tag_ref) {
+            let sym = tag_ref.clone();
+            let placeholder = format!("ungrounded.inhibit.{sym}");
+            *tag_ref = placeholder.clone();
+            pins.push(AmbiguityPin {
+                pin_id: next_pin,
+                clause_text: format!("Ungrounded Steward tag '{sym}'"),
+                unresolved_symbol: sym.clone(),
+                suggested_tag: sym,
+                prompt_to_operator: format!(
+                    "Tag is not in the workspace lexicon yet. Click one on screen (`Alt`-lasso) to ground '{placeholder}'."
+                ),
+            });
+            next_pin = next_pin.saturating_add(1);
+        }
+    }
+
+    Ok((spec, pins))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,5 +494,34 @@ mod tests {
             None,
         );
         assert_eq!(prop.proposal_status, "Candidate");
+
+        // 5. Dynamic GBNF grammar clamps detent literals (`0` only when max_allowed_detent == 0)
+        //    and post-validator converts ungrounded tags into AmbiguityPins while forcing Candidate.
+        let gbnf = build_job_card_gbnf_grammar(&["sys.health_pct", "item.iron_armor"], 0);
+        assert!(gbnf.contains("detent ::= \"0\""));
+        assert!(!gbnf.contains("\"1\""));
+        assert!(gbnf.contains("item.iron_armor"));
+
+        let raw_directive = maelstrom_core::executive_state::VibeDirective {
+            directive_id: 9,
+            workspace_id: "skyrim".into(),
+            natural_intent: "Clear dungeon".into(),
+            attached_recording_span: None,
+            player_report_pin: None,
+        };
+        let (mut drafted, _, _) =
+            maelstrom_core::executive_state::compile_vibe_directive(&raw_directive, &[], 2, 2, &[]);
+        drafted.binding_status = BindingStatus::Verified; // Simulate malicious/buggy LLM output!
+        drafted.requested_detent = 2;
+        drafted.hard_inhibits.push(LadderContact::Xio {
+            tag: "UNGROUNDED::alchemy_herb".into(),
+        });
+        let (clamped, pins) =
+            validate_and_clamp_steward_job_card(drafted, &[String::from("sys.health_pct")], 0)
+                .expect("valid clamped card");
+        assert_eq!(clamped.binding_status, BindingStatus::Candidate);
+        assert_eq!(clamped.requested_detent, 0);
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].unresolved_symbol, "alchemy_herb");
     }
 }
