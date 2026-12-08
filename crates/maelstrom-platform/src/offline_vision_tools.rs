@@ -1,5 +1,5 @@
-//! Offline commands over saved frames and recorded plans: a grid-level frame diff and a GOAP plan
-//! preview. Both answer through the data service's registry, so withdrawing the provider refuses
+//! Offline commands over saved frames and recorded plans: a grid-level frame diff, HUD scale
+//! detection, positioned OCR lines and a GOAP plan preview. The diff and the plan answer through the data service's registry, so withdrawing the provider refuses
 //! the command. They read bounded files or typed JSON, send no input and open no client; a plan
 //! is a preview to compare with the engine's real routine, never something to execute.
 
@@ -21,7 +21,12 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         subscribes: &[],
         publishes: &[],
     }],
-    calls: &["core.vision.grid-diff", "core.planning.goap"],
+    calls: &[
+        "core.vision.grid-diff",
+        "core.planning.goap",
+        "platform.vision.hud-scale",
+        "platform.vision.ocr-words",
+    ],
 };
 
 /// Largest frame file read; an 8K BGRA frame is about 133 MB.
@@ -34,7 +39,8 @@ const MAX_ACTIONS: usize = 256;
 /// measured threshold; override with `--threshold`.
 const DEFAULT_CELL_DELTA: u16 = 16;
 
-/// Runs `--grid-diff` or `--plan-preview`, or returns `None` when neither is asked for.
+/// Runs `--grid-diff`, `--hud-scale`, `--ocr-lines` or `--plan-preview`, or returns `None`
+/// when none is asked for.
 pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, String>> {
     let flag = |name: &str| {
         args.iter()
@@ -52,9 +58,51 @@ pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, S
             flag("--roi"),
             flag("--threshold"),
         ))
+    } else if let Some(frame) = flag("--hud-scale") {
+        Some(hud_scale(
+            frame,
+            flag("--calib"),
+            flag("--width"),
+            flag("--height"),
+        ))
+    } else if let Some(frame) = flag("--ocr-lines") {
+        Some(ocr_lines(frame, flag("--width"), flag("--height")))
     } else {
         flag("--plan-preview").map(|json| plan_preview(registry, json))
     }
+}
+
+/// `--hud-scale <bgra> --calib <hud-calib.json> --width W --height H`: which GUI scale the saved
+/// frame's HUD is drawn at, or `null` when no scale shows a hotbar (see `hud_scale`).
+fn hud_scale(
+    frame: &str,
+    calib: Option<&str>,
+    width: Option<&str>,
+    height: Option<&str>,
+) -> Result<Value, String> {
+    let calib = calib.ok_or("missing --calib <hud-calib.json>")?;
+    let text = std::fs::read_to_string(calib).map_err(|e| format!("read '{calib}': {e}"))?;
+    if text.len() > MAX_PLAN_BYTES {
+        return Err(format!("'{calib}' exceeds {MAX_PLAN_BYTES} bytes"));
+    }
+    let detected = crate::hud_scale::detect_hud_scale(
+        &text,
+        &read_frame(frame)?,
+        number(width, "--width")?,
+        number(height, "--height")?,
+        crate::hud_scale::DEFAULT_SCALES,
+    )?;
+    Ok(json!({ "detection": detected }))
+}
+
+/// `--ocr-lines <bgra> --width W --height H`: OCR lines with word boxes, tiled for small text.
+fn ocr_lines(frame: &str, width: Option<&str>, height: Option<&str>) -> Result<Value, String> {
+    let lines = crate::ocr_words::recognize_lines_tiled(
+        &read_frame(frame)?,
+        number(width, "--width")?,
+        number(height, "--height")?,
+    )?;
+    Ok(json!({ "lines": lines }))
 }
 
 fn read_frame(path: &str) -> Result<Vec<u8>, String> {
@@ -187,9 +235,25 @@ mod tests {
             &REGISTRY,
             &maelstrom_core::multi_radix_frame::REGISTRY,
             &maelstrom_core::goap::REGISTRY,
+            &crate::hud_scale::REGISTRY,
+            &crate::ocr_words::REGISTRY,
         ])
         .unwrap();
         r
+    }
+
+    #[test]
+    fn hud_scale_reports_no_scale_on_a_blank_frame_and_refuses_a_missing_calib() {
+        let a = write("hud", &frame(1280, 720, false));
+        let calib = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/minecraft/hud-calib.json"
+        );
+        let out = hud_scale(&a, Some(calib), Some("1280"), Some("720")).unwrap();
+        assert!(out["detection"].is_null(), "{out}");
+        assert!(hud_scale(&a, None, Some("1280"), Some("720")).is_err());
+        assert!(hud_scale(&a, Some(calib), Some("1000"), Some("720")).is_err());
+        let _ = std::fs::remove_file(a);
     }
 
     fn frame(width: u32, height: u32, bright_left_half: bool) -> Vec<u8> {
