@@ -1130,13 +1130,16 @@ impl MaelstromMcpServer {
             Ok(m) => m,
             Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
         };
-        let rois = match crate::adapter_sensors::parse_hud_calib_rois(
+        // Measure the GUI scale from this frame's hotbar; the size-derived scale can be wrong
+        // (4 instead of 3 for Minecraft at 2560x1380, MC-HUD-SCALE-20261207).
+        let rois = match crate::hud_scale::resolve_hud_rois(
             &args.hud_calib_json,
+            &args.bgra,
             args.width,
             args.height,
             None,
         ) {
-            Ok(r) => r,
+            Ok((r, _)) => r,
             Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
         };
         let readings = crate::adapter_sensors::evaluate_manifest_sensors(

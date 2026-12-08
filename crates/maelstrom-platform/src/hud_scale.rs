@@ -104,6 +104,35 @@ pub fn detect_hud_scale(
     }))
 }
 
+/// Resolves a pack's HUD ROIs for one frame, measuring the GUI scale when it can.
+///
+/// An explicit scale wins. Packs without a [`HOTBAR_ROI`] (nothing to measure) get the
+/// size-derived ROIs unchanged. Otherwise the detected scale's ROIs are used, and when nothing is
+/// detected the size-derived ROIs are kept: the phase gate then finds no gameplay evidence on
+/// them and voids phase-bound facts, so the fallback never makes a guessed fact valid.
+pub fn resolve_hud_rois(
+    calib_json: &str,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    explicit_ui_scale: Option<u32>,
+) -> Result<(BTreeMap<String, SensorRoiRect>, Option<HudScaleDetection>), String> {
+    if explicit_ui_scale.is_some() {
+        return Ok((
+            parse_hud_calib_rois(calib_json, width, height, explicit_ui_scale)?,
+            None,
+        ));
+    }
+    let base = parse_hud_calib_rois(calib_json, width, height, None)?;
+    if !base.contains_key(HOTBAR_ROI) {
+        return Ok((base, None));
+    }
+    match detect_hud_scale(calib_json, bgra, width, height, DEFAULT_SCALES)? {
+        Some(d) => Ok((d.rois.clone(), Some(d))),
+        None => Ok((base, None)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +179,30 @@ mod tests {
         assert_eq!(d.ui_scale, 3, "{:?}", d.candidates);
         assert!(d.score >= GAMEPLAY_SLOT_ROW_MIN_SCORE);
         assert_eq!(d.rois[HOTBAR_ROI], roi3);
+    }
+
+    #[test]
+    fn resolve_uses_the_measured_scale_and_falls_back_without_evidence() {
+        let roi3 = parse_hud_calib_rois(CALIB, W, H, Some(3)).unwrap()[HOTBAR_ROI];
+        let mut f = background();
+        draw_hotbar(&mut f, roi3);
+        let (rois, d) = resolve_hud_rois(CALIB, &f, W, H, None).unwrap();
+        assert_eq!(rois[HOTBAR_ROI], roi3);
+        assert_eq!(d.map(|d| d.ui_scale), Some(3));
+        // Explicit scale wins even when the frame says otherwise.
+        let (rois, d) = resolve_hud_rois(CALIB, &f, W, H, Some(2)).unwrap();
+        assert_eq!(rois, parse_hud_calib_rois(CALIB, W, H, Some(2)).unwrap());
+        assert!(d.is_none());
+        // No hotbar: the size-derived ROIs, no detection.
+        let blank = background();
+        let (rois, d) = resolve_hud_rois(CALIB, &blank, W, H, None).unwrap();
+        assert_eq!(rois, parse_hud_calib_rois(CALIB, W, H, None).unwrap());
+        assert!(d.is_none());
+        // A pack with no hotbar ROI is passed through untouched.
+        let w101 = include_str!("../../../games/w101/hud-calib.json");
+        let (rois, d) = resolve_hud_rois(w101, &blank, W, H, None).unwrap();
+        assert_eq!(rois, parse_hud_calib_rois(w101, W, H, None).unwrap());
+        assert!(d.is_none());
     }
 
     #[test]
