@@ -35,20 +35,92 @@ pub enum OnboardPermissionMode {
     /// Read-only capture, sensor evaluation, and trace recording (zero OS input, no lease needed).
     #[default]
     Observe,
+    /// Calibration (owner-approved 2026-12-08): bounded actuation that tries bindings not yet
+    /// verified and sweeps parameters (look sensitivity, hold lengths), grading each try on
+    /// fresh frames. It has every live gate `Play` has (single-owner lease, pinned build,
+    /// resolved window) and pursues no game goal. A binding it measures working
+    /// [`PROMOTE_AFTER_PASSES`] times in a row is promoted to `Verified` without an owner
+    /// checkpoint ([`CalibrationTally`]).
+    Calibrate,
     /// Bounded actuation permitted only when a pinned `game_build_fingerprint` and `OsGameInputLease` hold.
     Play,
 }
 
+/// Measured passes in a row that promote a binding from `Candidate` to `Verified` under
+/// `Calibrate`. Three, as approved by the owner with the Calibrate tier (2026-12-08): one pass
+/// can be luck (a frame that changed for another reason), three in a row rarely is.
+pub const PROMOTE_AFTER_PASSES: u32 = 3;
+
 impl OnboardPermissionMode {
-    /// Parses `"Observe"` or `"Play"` case-insensitively, failing closed on unknown tokens.
+    /// Parses `"Observe"`, `"Calibrate"` or `"Play"` case-insensitively, failing closed on
+    /// unknown tokens.
     pub fn parse_str(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "observe" => Ok(Self::Observe),
+            "calibrate" => Ok(Self::Calibrate),
             "play" => Ok(Self::Play),
             other => Err(format!(
-                "unsupported onboard mode '{other}' (expected Observe or Play)"
+                "unsupported onboard mode '{other}' (expected Observe, Calibrate or Play)"
             )),
         }
+    }
+
+    /// Whether this mode sends OS input at all, and so needs the lease, a pinned build and a
+    /// resolved window.
+    #[must_use]
+    pub const fn actuates(self) -> bool {
+        matches!(self, Self::Calibrate | Self::Play)
+    }
+
+    /// Whether a binding with `status` may be dispatched in this mode. `Observe` dispatches
+    /// nothing. `Calibrate` tries anything not rolled back, because trying unproven bindings is
+    /// its purpose. `Play` dispatches only `Verified` bindings, so a game goal never rests on
+    /// an untested key.
+    #[must_use]
+    pub const fn may_dispatch(self, status: crate::mimicry::BindingStatus) -> bool {
+        use crate::mimicry::BindingStatus as S;
+        match self {
+            Self::Observe => false,
+            Self::Calibrate => matches!(status, S::Provisional | S::Candidate | S::Verified),
+            Self::Play => matches!(status, S::Verified),
+        }
+    }
+}
+
+/// Counts one binding's calibration results and promotes it after [`PROMOTE_AFTER_PASSES`]
+/// measured passes in a row. Any failed or unmeasured try resets the count: a binding is
+/// promoted on consistent evidence, never on a running total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalibrationTally {
+    /// The binding's status as calibration leaves it.
+    pub status: crate::mimicry::BindingStatus,
+    /// Measured passes in a row so far.
+    pub passes_in_a_row: u32,
+}
+
+impl CalibrationTally {
+    /// Starts tallying a binding in `status`.
+    #[must_use]
+    pub const fn new(status: crate::mimicry::BindingStatus) -> Self {
+        Self {
+            status,
+            passes_in_a_row: 0,
+        }
+    }
+
+    /// Records one try graded on fresh frames (`passed` = the expected effect was measured)
+    /// and returns the status afterwards. Only a `Candidate` or `Provisional` binding is
+    /// promoted; other statuses are left alone (rolling a binding back is not calibration's
+    /// call).
+    pub fn record(&mut self, passed: bool) -> crate::mimicry::BindingStatus {
+        use crate::mimicry::BindingStatus as S;
+        self.passes_in_a_row = if passed { self.passes_in_a_row + 1 } else { 0 };
+        if self.passes_in_a_row >= PROMOTE_AFTER_PASSES
+            && matches!(self.status, S::Candidate | S::Provisional)
+        {
+            self.status = S::Verified;
+        }
+        self.status
     }
 }
 
@@ -279,5 +351,47 @@ mod tests {
             cleanup_verified: true,
         };
         assert!(approval.validate_for_promotion("abc123").is_err());
+    }
+
+    #[test]
+    fn calibrate_actuates_like_play_but_only_play_is_limited_to_verified_bindings() {
+        use crate::mimicry::BindingStatus as S;
+        use OnboardPermissionMode as M;
+        assert_eq!(M::parse_str(" Calibrate "), Ok(M::Calibrate));
+        assert!(M::parse_str("calibration").is_err());
+        assert!(!M::Observe.actuates() && M::Calibrate.actuates() && M::Play.actuates());
+        for s in [
+            S::Unbound,
+            S::Provisional,
+            S::Candidate,
+            S::Verified,
+            S::RolledBack,
+        ] {
+            assert!(!M::Observe.may_dispatch(s));
+            assert_eq!(M::Play.may_dispatch(s), s == S::Verified);
+            assert_eq!(
+                M::Calibrate.may_dispatch(s),
+                !matches!(s, S::Unbound | S::RolledBack)
+            );
+        }
+    }
+
+    #[test]
+    fn three_passes_in_a_row_promote_and_a_failure_resets_the_count() {
+        use crate::mimicry::BindingStatus as S;
+        let mut t = CalibrationTally::new(S::Candidate);
+        assert_eq!(t.record(true), S::Candidate);
+        assert_eq!(t.record(true), S::Candidate);
+        assert_eq!(t.record(false), S::Candidate);
+        assert_eq!(t.passes_in_a_row, 0);
+        for _ in 0..PROMOTE_AFTER_PASSES - 1 {
+            assert_eq!(t.record(true), S::Candidate);
+        }
+        assert_eq!(t.record(true), S::Verified);
+        // A rolled-back binding is not resurrected by calibration passes.
+        let mut r = CalibrationTally::new(S::RolledBack);
+        for _ in 0..5 {
+            assert_eq!(r.record(true), S::RolledBack);
+        }
     }
 }

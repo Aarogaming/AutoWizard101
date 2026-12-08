@@ -621,3 +621,19 @@ Stage: no-live-test
 Stage: no-live-test
 
 - Claude grounding: offline tests and gate. Evidence rows are exported as workspace-scoped with no episode id or time; a missing episode is an error. The dispatcher half of d10980ca was not re-read.
+
+## P-48 — Calibrate tier and host-only live work (owner-approved Gemini proposal, 2026-12-08)
+Stage: back-to-gemini
+
+- Claude revision (this commit):
+  - `OnboardPermissionMode::Calibrate` added between Observe and Play, with the same live gates as Play.
+  - `may_dispatch`: Play takes only Verified bindings.
+  - `CalibrationTally` promotes a binding after 3 measured passes in a row.
+  - The AGENTS.md rules are recorded.
+  - `verify-glassbox` now bans examples that actuate; nine are listed as retiring.
+  - Nothing here dispatches input yet.
+- Proposed changes for Gemini (not built yet):
+  - Add `run-card` and `run-curriculum` (`games/<slug>/curriculum.json`) to RustJobDeckHost. They take the lease, record before/during/after frames and inputs in the teach schema, and use `CalibrationTally` for promotion.
+  - Lift the example graders (phase correlation, drop-ahead check, menu traverse) into the engine.
+  - Then port the nine listed examples and shrink `RETIRING_ACTUATING_EXAMPLES`.
+- Claude will build the navigation card on top of it, using `nav_controller` and `position_hud` with `games/minecraft/position-font.json`. Coordinate through this item before touching `nav_controller.rs` or `position_hud.rs`.

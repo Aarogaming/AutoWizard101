@@ -9,7 +9,7 @@
 //!   keybinds purely from caller-provided file lists and `.ini`/`.cfg`/`options.txt` text.
 //! - **Passive-First Under `Observe`:** [`TransitionPlotter::next_safe_probe`] unconditionally
 //!   returns `None` when `permission == OnboardPermissionMode::Observe`. Active probing requires
-//!   explicit `Play` permission and emits only reversible navigation/escape tokens.
+//!   explicit `Calibrate` or `Play` permission and emits only reversible navigation/escape tokens.
 //! - **Candidate-Only Self-Priming:** Learned screen transitions stage as SHA-256
 //!   [`CandidatePatchSet`] overlays (`Pending` review), never silently rewriting `Verified` packs.
 
@@ -330,15 +330,15 @@ impl TransitionPlotter {
         true
     }
 
-    /// Returns the next reversible probe key if `permission == OnboardPermissionMode::Play`;
-    /// unconditionally returns `None` in `Observe` (zero OS input).
+    /// Returns the next reversible probe key in a mode that actuates (`Calibrate`, whose job
+    /// probing is, or `Play`); unconditionally returns `None` in `Observe` (zero OS input).
     #[must_use]
     pub fn next_safe_probe(
         &self,
         permission: OnboardPermissionMode,
         already_probed: &[String],
     ) -> Option<&'static str> {
-        if permission != OnboardPermissionMode::Play {
+        if !permission.actuates() {
             return None;
         }
         SAFE_REVERSIBLE_PROBE_KEYS
@@ -506,6 +506,10 @@ mod tests {
         // Reversible probes allowed under Play.
         assert_eq!(
             plotter.next_safe_probe(OnboardPermissionMode::Play, &[]),
+            Some("W")
+        );
+        assert_eq!(
+            plotter.next_safe_probe(OnboardPermissionMode::Calibrate, &[]),
             Some("W")
         );
 

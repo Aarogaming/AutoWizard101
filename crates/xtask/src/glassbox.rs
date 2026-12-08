@@ -1036,6 +1036,10 @@ fn scan_workspace(root: &Path, metadata: MetadataSource<'_>) -> Scan {
         }
         measured.insert(spec.name.clone(), total);
     }
+    match read_examples(root, &crates) {
+        Ok((examples, dirs)) => errors.extend(example_actuation_violations(&examples, &dirs)),
+        Err(e) => errors.push(e),
+    }
     let violations = dep_direction_violations(&crates);
     Scan {
         crates,
@@ -1043,6 +1047,112 @@ fn scan_workspace(root: &Path, metadata: MetadataSource<'_>) -> Scan {
         violations,
         errors,
     }
+}
+
+/// Names that let a file send OS input, own the input lease or capture the game window.
+/// Module paths are listed too, so a glob import (`use ...::wgc_capture::*`) is caught.
+const ACTUATION_NAMES: [&str; 7] = [
+    "FailSafeInputActuator",
+    "UserInputLease",
+    "WgcWindowCapturer",
+    "SendInput",
+    "safe_input_actuator",
+    "user_input_lease",
+    "wgc_capture",
+];
+
+/// Examples that drove input or capture themselves before the owner's 2026-12-08 rule that live
+/// work runs through Maelstrom's host (AGENTS.md, "Live work runs through Maelstrom"). They are
+/// being retired into host cards; this list may only shrink. An example removed from it, or
+/// deleted, must drop out of the list in the same change.
+const RETIRING_ACTUATING_EXAMPLES: [&str; 9] = [
+    "crates/maelstrom-platform/examples/exposure_experiment.rs",
+    "crates/maelstrom-platform/examples/hud_phase_probe.rs",
+    "crates/maelstrom-platform/examples/invariant_probe.rs",
+    "crates/maelstrom-platform/examples/key_probe.rs",
+    "crates/maelstrom-platform/examples/mc_train.rs",
+    "crates/maelstrom-platform/examples/menu_hop.rs",
+    "crates/maelstrom-platform/examples/settings_controls.rs",
+    "crates/maelstrom-platform/examples/settings_vlm.rs",
+    "crates/maelstrom-platform/examples/signal_arena_qualification.rs",
+];
+
+/// Whether `source` (comments and strings masked out) names an input, lease or capture type.
+fn names_actuation(source: &str) -> bool {
+    let masked = mask_rust_code(source);
+    tokens(&masked)
+        .iter()
+        .any(|(_, word)| ACTUATION_NAMES.contains(word))
+}
+
+/// Errors for examples outside the retiring list that actuate, and for list entries that no
+/// longer exist or no longer actuate (the list must shrink with them). `examples` holds
+/// `(repo-relative path, source)` for every `crates/*/examples/*.rs`; `crate_dirs` are the
+/// repo-relative directories of the scanned crates, so a list entry is only called gone when
+/// its crate was scanned (test fixtures have other crates).
+pub fn example_actuation_violations(
+    examples: &[(String, String)],
+    crate_dirs: &[String],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (rel, source) in examples {
+        let listed = RETIRING_ACTUATING_EXAMPLES.contains(&rel.as_str());
+        match (names_actuation(source), listed) {
+            (true, false) => errors.push(format!(
+                "{rel}: examples may not send input, take the input lease or capture the game; \
+                 live work runs through Maelstrom's host (AGENTS.md)"
+            )),
+            (false, true) => errors.push(format!(
+                "{rel} no longer actuates: remove it from RETIRING_ACTUATING_EXAMPLES"
+            )),
+            _ => {}
+        }
+    }
+    for listed in RETIRING_ACTUATING_EXAMPLES {
+        let scanned = crate_dirs
+            .iter()
+            .any(|d| listed.starts_with(&format!("{d}/examples/")));
+        if scanned && !examples.iter().any(|(rel, _)| rel == listed) {
+            errors.push(format!(
+                "{listed} is gone: remove it from RETIRING_ACTUATING_EXAMPLES"
+            ));
+        }
+    }
+    errors
+}
+
+/// Every `<crate>/examples/*.rs` as `(repo-relative path, source)`, and each crate's
+/// repo-relative directory.
+type Examples = (Vec<(String, String)>, Vec<String>);
+fn read_examples(root: &Path, crates: &[CrateSpec]) -> Result<Examples, String> {
+    let root_canonical = canonical(root);
+    let rel_of = |p: &Path| {
+        let full = canonical(p);
+        full.strip_prefix(&root_canonical)
+            .unwrap_or(&full)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let dirs = crates.iter().map(|c| rel_of(&c.dir)).collect();
+    let mut out = Vec::new();
+    for spec in crates {
+        let dir = spec.dir.join("examples");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry
+                .map_err(|e| format!("read {}: {e}", dir.display()))?
+                .path();
+            if path.extension().is_some_and(|x| x == "rs") {
+                let source = fs::read_to_string(&path)
+                    .map_err(|e| format!("read {}: {e}", path.display()))?;
+                out.push((rel_of(&path), source));
+            }
+        }
+    }
+    out.sort();
+    Ok((out, dirs))
 }
 
 fn read_baseline(path: &Path) -> Result<Option<Value>, String> {
@@ -1353,6 +1463,37 @@ mod tests {
         let (found, errors) = counts(clean);
         assert_eq!(found.counts(), [0, 0, 0]);
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn new_examples_may_not_actuate_and_the_retiring_list_only_shrinks() {
+        let ex = |rel: &str, src: &str| (rel.to_string(), src.to_string());
+        let dirs = vec!["crates/maelstrom-platform".to_string()];
+        let mut all: Vec<(String, String)> = RETIRING_ACTUATING_EXAMPLES
+            .iter()
+            .map(|r| ex(r, "use maelstrom_platform::wgc_capture::WgcWindowCapturer;"))
+            .collect();
+        assert!(example_actuation_violations(&all, &dirs).is_empty());
+        // A new example that sends input fails; naming it only in a comment or string does not.
+        all.push(ex(
+            "crates/maelstrom-platform/examples/new_probe.rs",
+            "fn main() { let a = FailSafeInputActuator::new(); }",
+        ));
+        all.push(ex(
+            "crates/maelstrom-platform/examples/offline.rs",
+            "// no SendInput here\nfn main() { let s = \"UserInputLease\"; }",
+        ));
+        let errors = example_actuation_violations(&all, &dirs);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("new_probe.rs"));
+        // A listed example that stopped actuating, or was deleted, must leave the list.
+        all.truncate(RETIRING_ACTUATING_EXAMPLES.len());
+        all[0].1 = String::from("fn main() {}");
+        all.remove(1);
+        let errors = example_actuation_violations(&all, &dirs);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        // A workspace without that crate (a test fixture) reports nothing missing.
+        assert!(example_actuation_violations(&[], &[]).is_empty());
     }
 
     #[test]

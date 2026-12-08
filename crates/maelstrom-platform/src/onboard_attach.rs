@@ -26,8 +26,7 @@ use std::path::Path;
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::onboard_packet::{
-    AttachPacket, OnboardPermissionMode, OnboardRunProfile, OnboardSessionReport,
-    OnboardTerminalDisposition,
+    AttachPacket, OnboardRunProfile, OnboardSessionReport, OnboardTerminalDisposition,
 };
 use maelstrom_core::skeleton_autofill::{
     build_autofill_patch_from_json, stage_autofill_as_virtual_patch_set,
@@ -181,15 +180,16 @@ pub fn evaluate_attach_packet(
     };
 
     let live_ready = manifest.validate_live_qualification_ready().is_ok();
-    if packet.mode == OnboardPermissionMode::Play {
+    if packet.mode.actuates() {
         if !lease_held {
             return make_hard_block(
-                "Play mode requires an active single-owner OsGameInputLease".to_string(),
+                "Play and Calibrate modes require an active single-owner OsGameInputLease"
+                    .to_string(),
             );
         }
         if !live_ready {
             return make_hard_block(
-                "Play mode requires a pinned game_build_fingerprint (cannot be 'auto')".to_string(),
+                "Play and Calibrate modes require a pinned game_build_fingerprint (cannot be 'auto')".to_string(),
             );
         }
     }
@@ -225,8 +225,10 @@ pub fn evaluate_attach_packet(
     // With no window nothing below can check identity, so neither Play nor a caller's identity
     // expectation may pass.
     if resolved_hwnd.is_none() {
-        if packet.mode == OnboardPermissionMode::Play {
-            return make_hard_block("Play mode requires a resolved target HWND".to_string());
+        if packet.mode.actuates() {
+            return make_hard_block(
+                "Play and Calibrate modes require a resolved target HWND".to_string(),
+            );
         }
         if packet.expected_build_fingerprint.is_some() || packet.expected_image_sha256.is_some() {
             return make_hard_block(
@@ -237,7 +239,7 @@ pub fn evaluate_attach_packet(
     }
 
     if let Some(hwnd) = resolved_hwnd {
-        if packet.mode == OnboardPermissionMode::Play {
+        if packet.mode.actuates() {
             let edge = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
             if edge.uipi_blocked {
                 return make_hard_block(
@@ -392,6 +394,7 @@ mod tests {
     use super::*;
     use crate::client_probe::MockClientProcessProbe;
     use maelstrom_core::maelstrom_vm::ClientMemorySample;
+    use maelstrom_core::onboard_packet::OnboardPermissionMode;
 
     #[test]
     fn evaluate_attach_packet_enforces_observe_vs_play_and_stages_autofill() {
@@ -476,6 +479,23 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("OsGameInputLease"));
+        // Calibrate sends input too, so it is held to the same lease gate.
+        let mut calibrate_pkt = observe_pkt.clone();
+        calibrate_pkt.mode = OnboardPermissionMode::Calibrate;
+        let blocked = evaluate_attach_packet(
+            Some(&games),
+            &calibrate_pkt,
+            false,
+            &probe,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(blocked.disposition, OnboardTerminalDisposition::HardBlock);
+        assert!(blocked
+            .block_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("OsGameInputLease")));
 
         // 3. A pinned manifest enforces its SHA-256 digest during onboard attach even when the
         //    AttachPacket omits expected_build_fingerprint and expected_image_sha256 (ADAPTER-STALE-PIN).

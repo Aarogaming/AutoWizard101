@@ -14649,7 +14649,7 @@ mod tests {
             res_c["report"]["block_reason"]
                 .as_str()
                 .unwrap_or("")
-                .contains("Play mode requires a resolved target HWND"),
+                .contains("Play and Calibrate modes require a resolved target HWND"),
             "{res_c}"
         );
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 204);
