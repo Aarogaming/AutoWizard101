@@ -27,7 +27,10 @@
 #![deny(missing_docs)]
 
 use crate::data_service::{CallSpec, DataTopic, ModuleRegistry};
-use crate::gamer_cognition::{IntentAllocation, RealityMode, SurvivalPriorityTier};
+use crate::gamer_cognition::{
+    AutonomyTier, BarkIntent, DirectorCue, IntentAllocation, ProtagonistHomeostasis, RealityMode,
+    SurvivalPriorityTier,
+};
 use crate::intelligence_ladder::{CompiledIntelligencePromotion, IntelligenceTier};
 use crate::ladder_logic::{CompareOp, LadderCoil, LadderContact, LadderRung};
 use crate::markov_troubleshooter::CanonicalStateKey;
@@ -1644,6 +1647,266 @@ pub fn apply_vibe_refinement_delta(
     Ok((receipt, new_pins))
 }
 
+/// Compile-time deterministic `32-bit` FNV-1a hash interning `/umwelt/*` VFS paths
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+#[must_use]
+pub const fn umwelt_fnv1a_hash(path: &str) -> u32 {
+    let bytes = path.as_bytes();
+    let mut hash = 0x811C_9DC5u32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    hash
+}
+
+/// Windows-NT-style typed capability ACL governing reads/writes on a `/umwelt/*` mount point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UmweltAccessAcl {
+    /// Read-only sensor projection (`/umwelt/self/vitals`, `/umwelt/world/percepts`).
+    ReadOnlySensor,
+    /// Single-owner actuator device (`/umwelt/self/motor` — requires `Calibrate` or `Play` + lease).
+    GuardedMotorSink,
+    /// Validated contract hot-swap (`/umwelt/deck/active`, `/umwelt/gm/side_quests`).
+    AtomicContractSlot,
+    /// Append-only sub-vocal inner-monologue stream (`/umwelt/monologue/stream`).
+    AppendMonologue,
+}
+
+/// Typed schema descriptor for one mounted path in the Plan 9 + Windows NT `/umwelt` Reality VFS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UmweltMountDescriptor {
+    /// Canonical `/umwelt/...` path string.
+    pub path: &'static str,
+    /// Compile-time interned `u32` FNV-1a path hash.
+    pub path_id: u32,
+    /// Rust contract schema name mounted at this node.
+    pub rust_schema: &'static str,
+    /// Access control rule enforced on callers.
+    pub acl: UmweltAccessAcl,
+}
+
+/// Frozen mount table for Maelstrom's `/umwelt` Virtual Reality Filesystem
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+pub const CANONICAL_UMWELT_MOUNTS: &[UmweltMountDescriptor] = &[
+    UmweltMountDescriptor {
+        path: "/umwelt/self/vitals",
+        path_id: umwelt_fnv1a_hash("/umwelt/self/vitals"),
+        rust_schema: "TargetScopedFact[vital.*]",
+        acl: UmweltAccessAcl::ReadOnlySensor,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/self/motor",
+        path_id: umwelt_fnv1a_hash("/umwelt/self/motor"),
+        rust_schema: "SomaticControlFrame",
+        acl: UmweltAccessAcl::GuardedMotorSink,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/self/homeostasis",
+        path_id: umwelt_fnv1a_hash("/umwelt/self/homeostasis"),
+        rust_schema: "ProtagonistHomeostasis",
+        acl: UmweltAccessAcl::ReadOnlySensor,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/world/percepts",
+        path_id: umwelt_fnv1a_hash("/umwelt/world/percepts"),
+        rust_schema: "FixedSlice<RelativePercept>",
+        acl: UmweltAccessAcl::ReadOnlySensor,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/glass/focus",
+        path_id: umwelt_fnv1a_hash("/umwelt/glass/focus"),
+        rust_schema: "ExecutiveAuthorityState",
+        acl: UmweltAccessAcl::ReadOnlySensor,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/deck/active",
+        path_id: umwelt_fnv1a_hash("/umwelt/deck/active"),
+        rust_schema: "Option<JobCardSpec>",
+        acl: UmweltAccessAcl::AtomicContractSlot,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/gm/side_quests",
+        path_id: umwelt_fnv1a_hash("/umwelt/gm/side_quests"),
+        rust_schema: "Vec<EpistemicSideQuest>",
+        acl: UmweltAccessAcl::AtomicContractSlot,
+    },
+    UmweltMountDescriptor {
+        path: "/umwelt/monologue/stream",
+        path_id: umwelt_fnv1a_hash("/umwelt/monologue/stream"),
+        rust_schema: "RingBuffer<String, 32>",
+        acl: UmweltAccessAcl::AppendMonologue,
+    },
+];
+
+/// Resolves a `/umwelt/*` path against [`CANONICAL_UMWELT_MOUNTS`], failing closed on unknown paths.
+pub fn resolve_umwelt_mount(path: &str) -> Result<&'static UmweltMountDescriptor, String> {
+    let h = umwelt_fnv1a_hash(path);
+    for entry in CANONICAL_UMWELT_MOUNTS {
+        if entry.path_id == h && entry.path == path {
+            return Ok(entry);
+        }
+    }
+    Err(format!("unmounted /umwelt path '{path}'"))
+}
+
+/// Validates write permission to a `/umwelt/*` mount point under active [`OnboardPermissionMode`]
+/// and lease ownership.
+pub fn check_umwelt_write_acl(
+    path: &str,
+    permission: OnboardPermissionMode,
+    lease_held: bool,
+) -> Result<&'static UmweltMountDescriptor, String> {
+    let mount = resolve_umwelt_mount(path)?;
+    match mount.acl {
+        UmweltAccessAcl::ReadOnlySensor => Err(format!("mount '{}' is ReadOnlySensor", mount.path)),
+        UmweltAccessAcl::GuardedMotorSink => {
+            if permission == OnboardPermissionMode::Observe || !lease_held {
+                Err(format!(
+                    "mount '{}' requires Calibrate/Play permission and active single-owner lease",
+                    mount.path
+                ))
+            } else {
+                Ok(mount)
+            }
+        }
+        UmweltAccessAcl::AtomicContractSlot | UmweltAccessAcl::AppendMonologue => Ok(mount),
+    }
+}
+
+/// Categories of intrinsic curiosity quests authored by Maelstrom's `0.2–1.0 Hz` GameMaster layer
+/// (`PROP-EPISTEMIC-GAMEMASTER-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuestArchetype {
+    /// Unvisited topological edge, doorway, or UI menu branch.
+    FrontierCartography,
+    /// Sparse Markov edge or bimodal outcome needing $N$ controlled experiments.
+    MechanicHypothesisTest,
+    /// High-salience unfamiliar entity or affordance beacon spotted in peripheral percepts.
+    AnomalyInvestigation,
+    /// Elevated efference/slip error requiring a brief safe-zone motor calibration drill.
+    SomaticMasteryDrill,
+    /// Resource bottleneck, inventory cap, or yield stagnation requiring a tactical pivot.
+    StrategicRealignment,
+}
+
+/// Recovery/re-attachment rule executed when an [`EpistemicSideQuest`] finishes or aborts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DetourResumePolicy {
+    /// Rubber-band back to the exact breadcrumb where the detour started and resume parent `JobStage`.
+    ReturnToBreadcrumb,
+    /// Re-route dynamically from the new location toward the parent `JobStage` objective.
+    DynamicReplanToMain,
+    /// Pivot or reorder the parent `JobCardSpec` to `target_stage_idx` (`StrategicRealignment`).
+    PivotParentJob {
+        /// Zero-based stage index in `JobCardSpec::stages`.
+        target_stage_idx: u8,
+    },
+}
+
+/// Self-proposed Side-Quest or Campaign Re-Alignment Card authored by Maelstrom's GameMaster layer
+/// (`PROP-EPISTEMIC-GAMEMASTER-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpistemicSideQuest {
+    /// Monotonic side-quest identifier.
+    pub quest_id: u64,
+    /// Curiosity or campaign-pivot category.
+    pub archetype: QuestArchetype,
+    /// Short first-person GM/protagonist pitch (*"Peek unmapped east archway — low threat, ~35s"*).
+    pub gm_pitch: String,
+    /// Expected information gain or campaign payoff `[0..=65535]`.
+    pub expected_info_gain_q16: u16,
+    /// Backward-propagated Markov hazard estimate for this detour `[0..=65535]`.
+    pub estimated_hazard_q16: u16,
+    /// Hard time leash in ticks; aborts back to parent stage if exceeded.
+    pub max_detour_ticks: u16,
+    /// Hard spatial tether radius (`0..=65535` normalized); aborts if exceeded.
+    pub max_tether_radius_norm: u16,
+    /// Post-detour return or parent-pivot behavior.
+    pub resume_policy: DetourResumePolicy,
+}
+
+/// Micro-autonomy budget governing when Maelstrom may self-approve an [`EpistemicSideQuest`]
+/// versus pitching a toast on the Hypervisor Glass (`PROP-EPISTEMIC-GAMEMASTER-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CuriosityAllowance {
+    /// Maximum detour ticks eligible for autonomous execution (`0` = always ask operator).
+    pub auto_approve_max_ticks: u16,
+    /// Hard hazard ceiling (`0..=65535`, default `9_830` ≈ `15%`) for autonomous detours.
+    pub auto_approve_max_hazard_q16: u16,
+    /// Minimum primary vitality cushion (`0..=65535`, default `45_875` ≈ `70%`) required first.
+    pub min_vitals_cushion_q16: u16,
+}
+
+impl Default for CuriosityAllowance {
+    fn default() -> Self {
+        Self {
+            auto_approve_max_ticks: 1_800, // 30s @ 60 Hz
+            auto_approve_max_hazard_q16: 9_830,
+            min_vitals_cushion_q16: 45_875,
+        }
+    }
+}
+
+/// Outcome of presenting or stepping an [`EpistemicSideQuest`] on [`HostExecutive`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SideQuestDisposition {
+    /// Auto-approved within `TetheredExplorer` / `ProtagonistMce` `CuriosityAllowance` leash.
+    AutoApprovedMicroDetour,
+    /// Pitched as a non-blocking Glass toast awaiting operator `[Accept]` / `[Stay on Track]`.
+    PitchedToastOnGlass,
+    /// Suppressed because `AutonomyTier::StrictScript`, low vitals, or elevated hazard blocked it.
+    SuppressedByHazardOrStrictLeash,
+    /// Active detour tripped hazard, time, or radius tether and rubber-banded back to breadcrumb.
+    AbortedRubberBandToBreadcrumb,
+    /// Active detour completed cleanly inside its tether budget.
+    CompletedWithinTether,
+}
+
+/// hot_path
+///
+/// Computes Risk-Adjusted Epistemic Hunger (`0..=65535`):
+/// $$\text{Utility} = \frac{w_{\text{curiosity}} \cdot (\text{Novelty} + \text{MarkovUncertainty})}{\text{DetourSeconds} \cdot (1 + 4 \cdot \text{PropagatedHazard})}$$
+/// Collapses automatically toward `0` when `propagated_hazard_q16` spikes, preventing suicidal curiosity.
+#[must_use]
+pub const fn compute_curiosity_utility_q16(
+    curiosity_weight_q16: u16,
+    novelty_q16: u16,
+    markov_uncertainty_q16: u16,
+    detour_ticks_60hz: u16,
+    propagated_hazard_q16: u16,
+) -> u16 {
+    let info_sum = (novelty_q16 as u64) + (markov_uncertainty_q16 as u64);
+    let weighted_num = ((curiosity_weight_q16 as u64) * info_sum) >> 16;
+    let detour_sec = ((detour_ticks_60hz as u64) / 60) + 1;
+    // `1.0 + 4.0 * hazard` scaled by 1024 (`1024 + ((hazard * 4096) >> 16)`).
+    let hazard_denom_q10 = 1_024u64 + (((propagated_hazard_q16 as u64) * 4_096) >> 16);
+    let raw = (weighted_num * 1_024) / (detour_sec * hazard_denom_q10);
+    if raw > 65_535 {
+        65_535
+    } else {
+        raw as u16
+    }
+}
+
+/// hot_path
+///
+/// Diagnoses grinding burnout / campaign stagnation when both `d_yield_per_min_permille` and
+/// `d_info_gain_per_min_permille` plateau below `threshold_permille` over `sustained_minutes >= 5`.
+#[must_use]
+pub const fn diagnose_campaign_stagnation(
+    d_yield_per_min_permille: i16,
+    d_info_gain_per_min_permille: i16,
+    sustained_minutes: u16,
+    threshold_permille: i16,
+) -> bool {
+    sustained_minutes >= 5
+        && d_yield_per_min_permille <= threshold_permille
+        && d_info_gain_per_min_permille <= threshold_permille
+}
+
 /// Authoritative kernel executive state machine driven exclusively by `RustJobDeckHost`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostExecutive {
@@ -1667,6 +1930,18 @@ pub struct HostExecutive {
     pub fourth_wall_inbox: Vec<FourthWallTurn>,
     /// Social autonomy & whisper-pause boundary on the `PeerPlayerSocial` plane.
     pub social_policy: SocialAutonomyPolicy,
+    /// Active Guided-NPC / Main-Character autonomy leash (`PROP-PROTAGONIST-MCE-01`).
+    pub autonomy_tier: AutonomyTier,
+    /// Homeostatic protagonist needs bars (`combat_readiness`, `logistics_clutter`, `momentum`).
+    pub homeostasis: ProtagonistHomeostasis,
+    /// Micro-autonomy budget for GameMaster epistemic side-quests.
+    pub curiosity_allowance: CuriosityAllowance,
+    /// Currently executing tethered side-quest `(quest, elapsed_ticks)`.
+    pub active_side_quest: Option<(EpistemicSideQuest, u16)>,
+    /// Non-blocking GameMaster side-quest toast queue on the Hypervisor Glass.
+    pub pitched_side_quests: Vec<EpistemicSideQuest>,
+    /// Bounded 32-entry sub-vocal protagonist inner-monologue stream (`/umwelt/monologue/stream`).
+    pub monologue_stream: Vec<String>,
     seen_idempotency_keys: Vec<String>,
     receipt_seq: u64,
     turn_seq: u64,
@@ -1715,10 +1990,228 @@ impl HostExecutive {
             pending_ambiguity_pins: Vec::new(),
             fourth_wall_inbox: Vec::new(),
             social_policy: SocialAutonomyPolicy::default(),
+            autonomy_tier: AutonomyTier::GuidedNpc,
+            homeostasis: ProtagonistHomeostasis::default(),
+            curiosity_allowance: CuriosityAllowance::default(),
+            active_side_quest: None,
+            pitched_side_quests: Vec::new(),
+            monologue_stream: Vec::new(),
             seen_idempotency_keys: Vec::new(),
             receipt_seq: 0,
             turn_seq: 0,
         }
+    }
+
+    /// Appends a diegetic protagonist inner-monologue thought to `/umwelt/monologue/stream`
+    /// (bounded 32-entry ring).
+    pub fn record_monologue(&mut self, line: impl Into<String>) {
+        if self.monologue_stream.len() >= 32 {
+            self.monologue_stream.remove(0);
+        }
+        self.monologue_stream.push(line.into());
+    }
+
+    /// Applies an operator [`DirectorCue`] (`Alt+Click` spatial ping, squad bark, or leash shift)
+    /// without cancelling the active overarching [`JobCardSpec`] (`PROP-PROTAGONIST-MCE-01`).
+    pub fn apply_director_cue(&mut self, cue: DirectorCue) -> String {
+        let note = match cue {
+            DirectorCue::SetAutonomyLeash(tier) => {
+                self.autonomy_tier = tier;
+                format!("Autonomy leash set to {:?}.", tier)
+            }
+            DirectorCue::TacticalBark(bark) => {
+                if let Some(ref mut job) = self.active_job_card {
+                    match bark {
+                        BarkIntent::HoldAndPrep => {
+                            job.stance_override.survival = 0.92;
+                            job.stance_override.speed = 0.25;
+                        }
+                        BarkIntent::PressAdvantage => {
+                            job.stance_override.speed = 0.88;
+                        }
+                        BarkIntent::SweepAndLoot => {
+                            job.stance_override.yield_greed = 0.88;
+                        }
+                        BarkIntent::DisengageToSafe => {
+                            job.stance_override.survival = 0.98;
+                            job.stance_override.yield_greed = 0.05;
+                            self.active_side_quest = None;
+                        }
+                    }
+                    self.latest_gambit_receipt = Some(describe_job_card_in_plain_english(
+                        job,
+                        0,
+                        0,
+                        None,
+                        Vec::new(),
+                    ));
+                }
+                format!("Director bark {:?} woven into active stance.", bark)
+            }
+            DirectorCue::ContextualPing {
+                dist_norm_q16,
+                yaw_q15,
+                urgent,
+            } => {
+                if urgent {
+                    self.active_side_quest = None;
+                }
+                format!(
+                    "Director spatial ping (dist_q16={dist_norm_q16}, yaw_q15={yaw_q15}, urgent={urgent}) registered on Layer-1 bus."
+                )
+            }
+        };
+        self.record_monologue(note.clone());
+        note
+    }
+
+    /// Evaluates a GameMaster-authored [`EpistemicSideQuest`] against [`AutonomyTier`] and
+    /// [`CuriosityAllowance`], either auto-approving bounded micro-detours, pitching a Glass toast,
+    /// or suppressing high-hazard distractions (`PROP-EPISTEMIC-GAMEMASTER-01`).
+    pub fn evaluate_epistemic_side_quest(
+        &mut self,
+        quest: EpistemicSideQuest,
+        current_vitals_q16: u16,
+    ) -> SideQuestDisposition {
+        if self.autonomy_tier == AutonomyTier::StrictScript
+            || current_vitals_q16 < self.curiosity_allowance.min_vitals_cushion_q16
+        {
+            return SideQuestDisposition::SuppressedByHazardOrStrictLeash;
+        }
+
+        let within_micro_budget = self.curiosity_allowance.auto_approve_max_ticks > 0
+            && quest.max_detour_ticks <= self.curiosity_allowance.auto_approve_max_ticks
+            && quest.estimated_hazard_q16 <= self.curiosity_allowance.auto_approve_max_hazard_q16;
+
+        match self.autonomy_tier {
+            AutonomyTier::StrictScript => SideQuestDisposition::SuppressedByHazardOrStrictLeash,
+            AutonomyTier::TetheredExplorer | AutonomyTier::ProtagonistMce
+                if within_micro_budget =>
+            {
+                self.record_monologue(format!(
+                    "Auto-taking micro-quest #{}: {}",
+                    quest.quest_id, quest.gm_pitch
+                ));
+                self.active_side_quest = Some((quest, 0));
+                SideQuestDisposition::AutoApprovedMicroDetour
+            }
+            AutonomyTier::ProtagonistMce
+                if quest.estimated_hazard_q16
+                    <= self
+                        .curiosity_allowance
+                        .auto_approve_max_hazard_q16
+                        .saturating_mul(2) =>
+            {
+                self.record_monologue(format!(
+                    "MCE protagonist initiative #{}: {}",
+                    quest.quest_id, quest.gm_pitch
+                ));
+                self.active_side_quest = Some((quest, 0));
+                SideQuestDisposition::AutoApprovedMicroDetour
+            }
+            _ => {
+                if self.pitched_side_quests.len() >= 8 {
+                    self.pitched_side_quests.remove(0);
+                }
+                self.record_monologue(format!(
+                    "Pitching GM side-quest #{} on Glass: {}",
+                    quest.quest_id, quest.gm_pitch
+                ));
+                self.pitched_side_quests.push(quest);
+                SideQuestDisposition::PitchedToastOnGlass
+            }
+        }
+    }
+
+    /// Advances the active side-quest tether by `elapsed_ticks_delta`, immediately popping and
+    /// rubber-banding back to the parent breadcrumb if time, spatial radius, or live hazard exceeds
+    /// the contract leash.
+    pub fn step_active_detour_tether(
+        &mut self,
+        elapsed_ticks_delta: u16,
+        observed_hazard_q16: u16,
+        observed_dist_norm_q16: u16,
+        sample_completed: bool,
+    ) -> Option<SideQuestDisposition> {
+        let (quest, mut elapsed) = self.active_side_quest.take()?;
+        elapsed = elapsed.saturating_add(elapsed_ticks_delta);
+        let hazard_ceiling = self
+            .curiosity_allowance
+            .auto_approve_max_hazard_q16
+            .max(quest.estimated_hazard_q16)
+            .saturating_add(4_096);
+        if elapsed > quest.max_detour_ticks
+            || observed_dist_norm_q16 > quest.max_tether_radius_norm
+            || observed_hazard_q16 > hazard_ceiling
+        {
+            self.record_monologue(format!(
+                "Side-quest #{} tripped safety tether (ticks={}/{}, dist={}/{}, hazard={}) — rubber-banding to main spline.",
+                quest.quest_id,
+                elapsed,
+                quest.max_detour_ticks,
+                observed_dist_norm_q16,
+                quest.max_tether_radius_norm,
+                observed_hazard_q16
+            ));
+            return Some(SideQuestDisposition::AbortedRubberBandToBreadcrumb);
+        }
+        if sample_completed {
+            self.record_monologue(format!(
+                "Side-quest #{} sampled cleanly — resuming {:?}.",
+                quest.quest_id, quest.resume_policy
+            ));
+            return Some(SideQuestDisposition::CompletedWithinTether);
+        }
+        self.active_side_quest = Some((quest, elapsed));
+        None
+    }
+
+    /// Reads a typed summary projection from Maelstrom's `/umwelt/*` Virtual Reality Filesystem
+    /// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+    pub fn read_umwelt_projection(&self, path: &str) -> Result<String, String> {
+        let mount = resolve_umwelt_mount(path)?;
+        let summary = match mount.path {
+            "/umwelt/self/vitals" => format!(
+                "{{\"schema\":\"{}\",\"ratios\":{:?}}}",
+                mount.rust_schema,
+                self.context_fence.to_plc_tag_map()
+            ),
+            "/umwelt/self/homeostasis" => format!(
+                "{{\"schema\":\"{}\",\"readiness_deficit_q16\":{},\"clutter_q16\":{},\"momentum_q16\":{}}}",
+                mount.rust_schema,
+                self.homeostasis.combat_readiness_deficit_q16,
+                self.homeostasis.logistics_clutter_q16,
+                self.homeostasis.narrative_momentum_urge_q16
+            ),
+            "/umwelt/glass/focus" => format!(
+                "{{\"schema\":\"{}\",\"lease_held\":{},\"takeover_latched\":{},\"permission\":\"{:?}\"}}",
+                mount.rust_schema,
+                self.frame.lease_held,
+                self.frame.takeover_latched,
+                self.frame.permission
+            ),
+            "/umwelt/deck/active" => format!(
+                "{{\"schema\":\"{}\",\"active_job_id\":{:?}}}",
+                mount.rust_schema,
+                self.active_job_card.as_ref().map(|j| j.job_id)
+            ),
+            "/umwelt/gm/side_quests" => format!(
+                "{{\"schema\":\"{}\",\"active_detour\":{},\"pitched_count\":{}}}",
+                mount.rust_schema,
+                self.active_side_quest.is_some(),
+                self.pitched_side_quests.len()
+            ),
+            "/umwelt/monologue/stream" => format!(
+                "{{\"schema\":\"{}\",\"entries\":{}}}",
+                mount.rust_schema,
+                self.monologue_stream.len()
+            ),
+            _ => format!(
+                "{{\"schema\":\"{}\",\"acl\":\"{:?}\"}}",
+                mount.rust_schema, mount.acl
+            ),
+        };
+        Ok(summary)
     }
 
     fn push_fourth_wall_turn(
@@ -2591,5 +3084,70 @@ mod tests {
             SocialTurnDecision::HardPauseForHumanVerification(_)
         ));
         assert!(exec.frame.takeover_latched);
+    }
+
+    #[test]
+    fn umwelt_vfs_director_cues_epistemic_curiosity_and_rubber_band_tether_hold() {
+        let mut exec = HostExecutive::new();
+        let _ = exec.sync_target_and_authority("skyrim", "hwnd:99", 1_000, true, true, true, false);
+
+        // 1. Typed `/umwelt` VFS enforces read projections and GuardedMotorSink write ACLs.
+        assert!(exec
+            .read_umwelt_projection("/umwelt/self/homeostasis")
+            .is_ok());
+        assert!(exec.read_umwelt_projection("/umwelt/unknown/node").is_err());
+        assert!(
+            check_umwelt_write_acl("/umwelt/self/vitals", OnboardPermissionMode::Play, true)
+                .is_err()
+        );
+        assert!(
+            check_umwelt_write_acl("/umwelt/self/motor", OnboardPermissionMode::Observe, true)
+                .is_err()
+        );
+        assert!(
+            check_umwelt_write_acl("/umwelt/self/motor", OnboardPermissionMode::Play, true).is_ok()
+        );
+
+        // 2. Risk-adjusted curiosity collapses automatically when propagated hazard spikes!
+        let calm_curiosity = compute_curiosity_utility_q16(45_000, 40_000, 30_000, 600, 2_000);
+        let lethal_curiosity = compute_curiosity_utility_q16(45_000, 40_000, 30_000, 600, 60_000);
+        assert!(calm_curiosity > lethal_curiosity * 3);
+        assert!(diagnose_campaign_stagnation(0, -5, 6, 2));
+
+        // 3. Under GuidedNpc, low-hazard side-quest pitches a Glass toast; switching leash via
+        //    DirectorCue to TetheredExplorer auto-approves micro-detour and rubber-bands on hazard spike!
+        let quest = EpistemicSideQuest {
+            quest_id: 7,
+            archetype: QuestArchetype::FrontierCartography,
+            gm_pitch: "Peek unmapped east catacomb archway (~20s)".into(),
+            expected_info_gain_q16: 42_000,
+            estimated_hazard_q16: 4_000,
+            max_detour_ticks: 1_200,
+            max_tether_radius_norm: 16_000,
+            resume_policy: DetourResumePolicy::ReturnToBreadcrumb,
+        };
+        assert_eq!(
+            exec.evaluate_epistemic_side_quest(quest.clone(), 55_000),
+            SideQuestDisposition::PitchedToastOnGlass
+        );
+        assert_eq!(exec.pitched_side_quests.len(), 1);
+
+        let _ = exec.apply_director_cue(DirectorCue::SetAutonomyLeash(
+            AutonomyTier::TetheredExplorer,
+        ));
+        assert_eq!(
+            exec.evaluate_epistemic_side_quest(quest, 55_000),
+            SideQuestDisposition::AutoApprovedMicroDetour
+        );
+        assert!(exec.active_side_quest.is_some());
+
+        // Unexpected hornets' nest (`observed_hazard_q16 = 45_000`) immediately pops detour & rubber-bands!
+        let tether_trip = exec.step_active_detour_tether(120, 45_000, 5_000, false);
+        assert_eq!(
+            tether_trip,
+            Some(SideQuestDisposition::AbortedRubberBandToBreadcrumb)
+        );
+        assert!(exec.active_side_quest.is_none());
+        assert!(!exec.monologue_stream.is_empty());
     }
 }

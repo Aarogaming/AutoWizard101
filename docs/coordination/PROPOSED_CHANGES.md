@@ -1365,6 +1365,43 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
 - Duplication: Consolidates directly into `executive_state.rs`, `steward_provider.rs`, `studio_shell.rs`, and `"executive-frame"` / `"executive-step"` (`PROP-EXECUTIVE-CONSOLIDATION-01`, `PROP-STUDIO-STEWARD-01`, `PROP-PLC-01`); zero new crates and zero new pipe verbs.
 - Status: built offline.
 
+#### `PROP-PROTAGONIST-MCE-01` — Guided-NPC Leash + "Main Character Energy" (`ProtagonistHomeostasis`, `DirectorCue`, *The Sims* Smart Objects, Hero Gaze, & Risk-Adjusted Initiative) (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/{gamer_cognition.rs, executive_state.rs}`, composing with `goap.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`) + control (`crates/maelstrom-platform/src/deck_pipe_server.rs`).
+- Intent: Bridge rigid PLC macros and natural co-piloting by modeling Maelstrom as an **intrinsically motivated Protagonist on a Guided-NPC Director Leash** (`AutonomyTier::{StrictScript, GuidedNpc, TetheredExplorer, ProtagonistMce}`):
+  1. **Zero-Dead-Air Momentum (`ProtagonistHomeostasis::step_dead_air_stagnation`):** Tracks `combat_readiness_deficit_q16`, `logistics_clutter_q16`, and rising `narrative_momentum_urge_q16` (`Anti-Statue Drive`) during idle dead air so Maelstrom naturally preps buffs, clears bag clutter, and centers camera on exits instead of freezing at `(0, 0)`.
+  2. **Environmental Smart Object Beacons (`SmartObjectAdvertisement`, `score_smart_object_utility_q16`, `/// hot_path`):** Every verified UI widget, anvil, chest, cover pillar, or desktop icon broadcasts its homeostatic satisfaction vector (`+vitality`, `+loot_yield`, `+clutter_relief`, `+quest_progress`, `-hazard_cost`), scored in `< 1 us` against `ProtagonistHomeostasis` + `IntentAllocation` and chained via `goap.rs`.
+  3. **Director Barks & Spatial Pings (`DirectorCue`, `BarkIntent`):** Weaves `Alt+Click` polar spatial pings (`ContextualPing`) and squad barks (`HoldAndPrep`, `PressAdvantage`, `SweepAndLoot`, `DisengageToSafe`) into the active `JobCardSpec` without aborting or restarting the overarching mission.
+  4. **Hero Gaze Framing & Risk-Adjusted Initiative (`compute_hero_gaze_lead`, `score_risk_adjusted_initiative_q16`):** Leads body turns by `150–250 ms` with upper-center golden-ratio horizon framing (`+0.118`), rewards decisive tempo when `TTF > TTR`, and streams concise first-person tactical rationale into `/umwelt/monologue/stream`.
+- Evidence gate: Dead-air urge ramp/reset test, Smart Object clutter-vs-hazard utility test, golden-horizon Hero Gaze lead test, tempo-vs-lethal initiative test, and live DirectorCue host pipe test.
+- Duplication: Extends `gamer_cognition.rs`, `executive_state.rs`, and `goap.rs` in-place; zero new crates.
+- Status: built offline.
+
+#### `PROP-UMWELT-VFS-CEREBELLUM-01` — Plan 9 + Windows NT Typed `/umwelt` Reality VFS, Brooks' Subsumption Bus, Albus's 1975 CMAC Cerebellum, 1980s IMM Fire-Control Lead, Pearl *do*-Calculus Lift, & Zero-Entropy Telemetry Economy (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/{executive_state.rs, gamer_cognition.rs, metabolic_refinery.rs}`).
+- Intent: Anchor Maelstrom as an **Embodied Operating System for Virtual Worlds & Un-API-able Legacy/Robotic Surfaces** by pairing typed OS object namespaces with ultra-fast `/// hot_path` classical control and causal data thermodynamics:
+  1. **Typed `/umwelt` Virtual Reality Filesystem (`CANONICAL_UMWELT_MOUNTS`, `umwelt_fnv1a_hash`, `check_umwelt_write_acl`):** Interns compile-time `u32` FNV-1a path hashes for `/umwelt/self/{vitals,motor,homeostasis}`, `/umwelt/world/percepts`, `/umwelt/glass/focus`, `/umwelt/deck/active`, `/umwelt/gm/side_quests`, and `/umwelt/monologue/stream`, enforcing Windows-NT-style typed capability ACLs (`ReadOnlySensor`, `GuardedMotorSink` requiring `Calibrate`/`Play` + single-owner lease, `AtomicContractSlot`, `AppendMonologue`).
+  2. **1970s–1990s Sub-Microsecond Control Revival (`gamer_cognition.rs`):**
+     - *Brooks' 1986 Subsumption Arbiter (`SubsumptionLayer`, `subsumption_arbitrate_index`):* Layer-0 survival/cliff/keep-out reflexes physically subsume Layer-1 Director pings, Layer-2 Markov combat vetoes, Layer-3 GOAP travel, and Layer-4 curiosity/prep wires with zero planner bottleneck.
+     - *Albus's 1975 4-Tile CMAC Cerebellum (`AlbusCmac4Tile`):* Fixed `512-byte` (`4 × 64` overlapping `i16` `Q8.7` cells) online cerebellar motor residual learner (`predict_q7`, `train_lms_q7`) eliminating local slip/aim error in microseconds with zero catastrophic forgetting across distant speed regimes.
+     - *1980s Naval/Fighter 3-Mode IMM Lead Solver (`ImmTargetLeadTracker`):* Switches fire-control intercept lead across `ConstantVelocity`, `Decelerating`, and `TelegraphLunging` the instant startup frames tip likelihood.
+  3. **Pearl *do*-Calculus & Zero-Entropy Telemetry Economy (`metabolic_refinery.rs`):**
+     - *`CausalInterventionCounts::causal_lift_permille`:* Separates `do(Action)` from passive `observe(NoAction)` to prevent superstitious correlations (*"pressed Heal during lethal bleed -> died"*) from entering `LadderRung`s.
+     - *`ImmunologicalAntibodyBank`:* Fixed 32-slot `u64` perceptual hash ring suppressing repeated VLM hallucinations via nanosecond `POPCNT` Hamming checks (`is_suppressed`).
+     - *`harvest_zero_entropy_telemetry`:* Turns frame-time jitter into scene-complexity surge alerts, human UI hover reversals into cognitive-friction scores, and survived `<= 5%` HP near-misses into `10x` Markov boundary-gradient multipliers.
+- Evidence gate: `/umwelt` read projection + `GuardedMotorSink` Observe-rejection tests, Layer-0 Subsumption preemption test, CMAC zero-catastrophic-forgetting local convergence test, IMM lunge-lead switch test, Pearl negative-lift heal test, antibody Hamming suppression test, and `10x` near-miss harvest test.
+- Duplication: Composes directly with `ternary_hdc.rs` (Kanerva 10k-bit VSA), `native_lexicon.rs`, `metabolic_refinery.rs`, and `wasd_modulator.rs` (`SomaticBodyHal`); **no separate `contracts` crate created** (`maelstrom-core` is the single kernel contracts crate).
+- Status: built offline.
+
+#### `PROP-EPISTEMIC-GAMEMASTER-01` — Risk-Adjusted Epistemic Hunger & Dual-Speed GameMaster (`0.2–1 Hz`) vs. GamePlayer (`60 Hz`) Tethered Side-Quest Engine (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/executive_state.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`) + control (`crates/maelstrom-platform/src/deck_pipe_server.rs`).
+- Intent: Turn workspace ignorance into a bounded, risk-aware curiosity drive while splitting strategic campaign pacing (**GameMaster**) from 60 Hz somatic survival (**GamePlayer**):
+  1. **Risk-Adjusted Epistemic Hunger (`compute_curiosity_utility_q16`, `/// hot_path`):** Scores open topological frontiers, sparse/bimodal Markov edges, and peripheral novelty beacons via $\frac{w_c (N + U)}{T_{\text{detour}}(1 + 4H)}$ — collapsing curiosity toward `0` whenever hazard/pain rises and unlocking exploration when rooms clear.
+  2. **Campaign Stagnation & Grinding Burnout Detector (`diagnose_campaign_stagnation`):** Monitors `d(Yield)/dt` and `d(InfoGain)/dt` plateaus (`>= 5 min`) to pitch `QuestArchetype::StrategicRealignment` pivots instead of grinding depleted spawns or full bags.
+  3. **Playable Tethered Side-Quest Cards (`EpistemicSideQuest`, `CuriosityAllowance`, `DetourResumePolicy`):** Packages exploration, empirical mechanic tests (`MechanicHypothesisTest`), and wet/ice motor drills (`SomaticMasteryDrill`) into auditable cards governed by `AutonomyTier` (`StrictScript` suppresses; `GuidedNpc` pitches Glass toasts; `TetheredExplorer`/`ProtagonistMce` auto-approves within `CuriosityAllowance`) and enforced by `step_active_detour_tether`, which immediately pops the detour and rubber-bands to `ReturnToBreadcrumb` if hazard, ticks, or radius exceeds its leash.
+- Evidence gate: High-hazard curiosity collapse test, campaign stagnation detection test, `GuidedNpc` toast vs. `TetheredExplorer` auto-approval test, and mid-detour hazard-spike rubber-band abort test.
+- Duplication: Consolidates into `HostExecutive` (`"executive-frame"` / `"executive-step"`) and `StewardDrawerState`; zero new crates and zero new pipe verbs.
+- Status: built offline.
+
 ---
 
 ### End-to-End Implementation Process & Full-Ledger Priority Triage (What We Build First to Train & Calibrate Maelstrom + Marionette)

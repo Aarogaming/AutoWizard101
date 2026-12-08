@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 //! `gamer_cognition`: "Default Gamer" cognitive funnel, first-person `EgocentricFrame` Umwelt,
-//! and 60 Hz Homeostatic `ValenceState` Governor (`PROP-GAMER-MARKOV-BRAIN-01`,
-//! `PROP-EGOCENTRIC-UMWELT-01`, `PROP-VALENCE-GOVERNOR-01`).
+//! 60 Hz Homeostatic `ValenceState` Governor, Guided-NPC Main Character Energy (`ProtagonistDrive`,
+//! `DirectorCue`, Smart Objects, Hero Gaze), Brooks' Subsumption Arbiter, Albus's 1975 CMAC
+//! Cerebellum, and 1980s IMM Fire-Control Lead Solver (`PROP-GAMER-MARKOV-BRAIN-01`,
+//! `PROP-EGOCENTRIC-UMWELT-01`, `PROP-VALENCE-GOVERNOR-01`, `PROP-PROTAGONIST-MCE-01`,
+//! `PROP-UMWELT-VFS-CEREBELLUM-01`).
 //!
 //! Compresses multi-entity world/UI observations into a fixed 7-slot working-memory scratchpad
 //! (`GamerFocusScratchpad`), normalizes cross-genre survival pressure via `TimeToFailure` vs.
@@ -472,6 +475,370 @@ impl InputBufferPhaser {
     }
 }
 
+/// Autonomy leash governing how much initiative Maelstrom may take outside the main spline
+/// (`PROP-PROTAGONIST-MCE-01`, `PROP-EPISTEMIC-GAMEMASTER-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutonomyTier {
+    /// Strict Soldier: executes compiled `JobCardSpec` stages verbatim; zero side-room freelancing.
+    StrictScript,
+    /// Guided Companion: follows active spline/human lead; pitches side-quests as non-blocking toasts.
+    #[default]
+    GuidedNpc,
+    /// Micro-Autonomy Explorer: auto-accepts bounded low-hazard detours within `CuriosityAllowance`.
+    TetheredExplorer,
+    /// Main Character Energy: full GOAP + curiosity initiative across prep, loot, tempo, and curriculum.
+    ProtagonistMce,
+}
+
+/// High-level squad/director tactical bark issued without cancelling the active `JobCardSpec`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarkIntent {
+    /// Pause forward advance; heal, reload, buff, and sort inventory clutter.
+    HoldAndPrep,
+    /// Boost tempo/initiative weight; commit ready cooldowns to clear fast.
+    PressAdvantage,
+    /// Prioritize nearby Smart Object affordances (chests, reagents, workbenches) in local room.
+    SweepAndLoot,
+    /// Break combat cleanly back to the last verified safe SLAM/breadcrumb anchor.
+    DisengageToSafe,
+}
+
+/// Real-time operator "Director Cue" on the Hypervisor Glass (`Alt+Click` spatial ping or voice bark)
+/// woven into active protagonist planning without resetting the overarching mission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DirectorCue {
+    /// Context-sensitive body-relative polar spatial ping (`dist_norm_q16`, `yaw_q15`, `urgent`).
+    ContextualPing {
+        /// Normalized polar range `[0..65535]`.
+        dist_norm_q16: u16,
+        /// Body-relative yaw bearing in `Q0.15` (`-32768..=32767` maps `[-PI, +PI]`).
+        yaw_q15: i16,
+        /// `true` on double-ping (`"Danger / Evade immediately"`).
+        urgent: bool,
+    },
+    /// Temporary tactical stance bark (`HoldAndPrep`, `PressAdvantage`, `SweepAndLoot`, `DisengageToSafe`).
+    TacticalBark(BarkIntent),
+    /// Dynamic adjustment of Maelstrom's autonomy leash.
+    SetAutonomyLeash(AutonomyTier),
+}
+
+/// Homeostatic protagonist "needs" bars driving self-directed prep and anti-statue momentum
+/// between combat encounters (`PROP-PROTAGONIST-MCE-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtagonistHomeostasis {
+    /// `0..=65535`: high when ammo/pips low, buffs expired, or out-of-combat HP < 95%.
+    pub combat_readiness_deficit_q16: u16,
+    /// `0..=65535`: high when inventory bags are cluttered, quest turn-ins wait, or durability drops.
+    pub logistics_clutter_q16: u16,
+    /// `0..=65535`: rises during dead-air idle (`Anti-Statue Drive`) to unlock scouting/prep decks.
+    pub narrative_momentum_urge_q16: u16,
+}
+
+impl ProtagonistHomeostasis {
+    /// hot_path
+    ///
+    /// Advances `narrative_momentum_urge_q16` (`Anti-Statue Drive`): rises smoothly over `~3 s`
+    /// (`+22` Q16 units/ms) whenever `objective_progress_delta == 0` and no human focus hold is
+    /// active, and resets cleanly whenever objective progress advances.
+    pub fn step_dead_air_stagnation(
+        &mut self,
+        objective_progress_delta: i32,
+        human_focus_active: bool,
+        dt_ms: u32,
+    ) -> u16 {
+        if human_focus_active || objective_progress_delta > 0 {
+            self.narrative_momentum_urge_q16 /= 2;
+        } else {
+            let rise = dt_ms.saturating_mul(22).min(u32::from(u16::MAX)) as u16;
+            self.narrative_momentum_urge_q16 =
+                self.narrative_momentum_urge_q16.saturating_add(rise);
+        }
+        self.narrative_momentum_urge_q16
+    }
+}
+
+/// *The Sims* / *Halo*-style environmental or UI Smart Object broadcasting its homeostatic payoff
+/// vector (`PROP-PROTAGONIST-MCE-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartObjectAdvertisement {
+    /// Deterministic entity, chest, workbench, cover pillar, or UI widget ID.
+    pub object_id: u32,
+    /// Expected health/mana/readiness restoration `[0..=65535]`.
+    pub vitality_gain_q16: u16,
+    /// Expected loot/economy yield `[0..=65535]`.
+    pub loot_yield_q16: u16,
+    /// Expected inventory/clutter reduction `[0..=65535]`.
+    pub clutter_relief_q16: u16,
+    /// Direct main-quest progression payoff `[0..=65535]`.
+    pub quest_progress_q16: u16,
+    /// Local hazard exposure cost `[0..=65535]`.
+    pub hazard_cost_q16: u16,
+}
+
+/// hot_path
+///
+/// Scores a [`SmartObjectAdvertisement`] against current [`ProtagonistHomeostasis`] deficits and
+/// [`IntentAllocation`] weights in `0..=65535` (`0` heap allocations).
+#[must_use]
+pub fn score_smart_object_utility_q16(
+    ad: &SmartObjectAdvertisement,
+    needs: &ProtagonistHomeostasis,
+    intent: IntentAllocation,
+) -> u16 {
+    let surv_w = (intent.survival.clamp(0.0, 1.0) * 1024.0) as u64;
+    let greed_w = (intent.yield_greed.clamp(0.0, 1.0) * 1024.0) as u64;
+    let speed_w = (intent.speed.clamp(0.0, 1.0) * 1024.0) as u64;
+
+    let vit_term =
+        (u64::from(ad.vitality_gain_q16) * u64::from(needs.combat_readiness_deficit_q16)) >> 16;
+    let clut_term =
+        (u64::from(ad.clutter_relief_q16) * u64::from(needs.logistics_clutter_q16)) >> 16;
+    let loot_term = (u64::from(ad.loot_yield_q16) * greed_w) >> 10;
+    let quest_term = ((u64::from(ad.quest_progress_q16) * speed_w) >> 10)
+        + ((u64::from(ad.quest_progress_q16) * u64::from(needs.narrative_momentum_urge_q16)) >> 17);
+
+    let gross = ((vit_term * surv_w) >> 10)
+        .saturating_add(clut_term)
+        .saturating_add(loot_term)
+        .saturating_add(quest_term);
+    let penalty = (u64::from(ad.hazard_cost_q16) * (surv_w + 256)) >> 10;
+    gross.saturating_sub(penalty).min(u64::from(u16::MAX)) as u16
+}
+
+/// hot_path
+///
+/// Computes "Hero Gaze" cinematic camera framing (`(gaze_lead_yaw_rad, target_pitch_norm)`):
+/// leads body rotation by `lookahead_ms` (`150–250 ms` clamped) and frames pitch at the upper-center
+/// golden-ratio horizon bias (`+0.118`) unless tracking an explicit point-of-interest elevation.
+#[must_use]
+pub fn compute_hero_gaze_lead(
+    body_turn_rate_rad_s: f32,
+    lookahead_ms: f32,
+    poi_elevation_norm: Option<f32>,
+) -> (f32, f32) {
+    /// Golden-ratio upper-center horizon framing offset (`0.618 - 0.500 = +0.118`).
+    const GOLDEN_HORIZON_PITCH_BIAS: f32 = 0.118;
+    let lead_s = (lookahead_ms.clamp(120.0, 300.0)) * 0.001;
+    let lead_yaw = (body_turn_rate_rad_s * lead_s)
+        .clamp(-core::f32::consts::FRAC_PI_3, core::f32::consts::FRAC_PI_3);
+    let pitch = match poi_elevation_norm {
+        Some(elev) if elev.is_finite() => {
+            (0.65 * elev + 0.35 * GOLDEN_HORIZON_PITCH_BIAS).clamp(-0.85, 0.85)
+        }
+        _ => GOLDEN_HORIZON_PITCH_BIAS,
+    };
+    (lead_yaw, pitch)
+}
+
+/// hot_path
+///
+/// Scores risk-adjusted protagonist initiative (`0..=65535`), preventing cowardly pillar-hiding
+/// paralysis by adding `tempo_bonus_q16` whenever survival cushion (`TTF > TTR`) holds and
+/// `propagated_hazard_q16` sits below the lethal veto ceiling (`42_000` ≈ `0.64`).
+#[must_use]
+pub fn score_risk_adjusted_initiative_q16(
+    base_reward_q16: u16,
+    propagated_hazard_q16: u16,
+    survival_cushion_ok: bool,
+    tempo_bonus_q16: u16,
+) -> u16 {
+    const LETHAL_HAZARD_CEILING_Q16: u16 = 42_000;
+    if !survival_cushion_ok || propagated_hazard_q16 >= LETHAL_HAZARD_CEILING_Q16 {
+        return base_reward_q16.saturating_sub(propagated_hazard_q16);
+    }
+    let discounted_hazard = propagated_hazard_q16 / 2;
+    base_reward_q16
+        .saturating_add(tempo_bonus_q16)
+        .saturating_sub(discounted_hazard)
+}
+
+/// Priority tiers for Rodney Brooks' 1986 Subsumption Architecture motor bus
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`), ordered `0` (highest hardware reflex) to `4` (lowest prep/curiosity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SubsumptionLayer {
+    /// Layer 0: Immediate cliff, AoE damage-floor, or `keep_out` evasion reflex.
+    Layer0SurvivalReflex = 0,
+    /// Layer 1: Human operator urgent spatial ping or `DisengageToSafe` director bark.
+    Layer1DirectorCue = 1,
+    /// Layer 2: Active combat telegraph counter or Markov hazard veto maneuver.
+    Layer2TacticalMarkov = 2,
+    /// Layer 3: Main `JobCardSpec` GOAP stage traversal / objective actuation.
+    Layer3MainJobGoap = 3,
+    /// Layer 4: Epistemic curiosity side-quest or dead-air protagonist housekeeping.
+    Layer4CuriosityAndPrep = 4,
+}
+
+/// hot_path
+///
+/// Arbitrates competing `(SubsumptionLayer, active, proposal)` wires in $O(N)$ with zero heap
+/// allocations: the lowest-numbered active [`SubsumptionLayer`] physically subsumes all higher wires.
+#[must_use]
+pub fn subsumption_arbitrate_index(wires: &[(SubsumptionLayer, bool)]) -> Option<usize> {
+    let mut best: Option<(SubsumptionLayer, usize)> = None;
+    let mut idx = 0usize;
+    while idx < wires.len() {
+        let (layer, active) = wires[idx];
+        if active {
+            match best {
+                None => best = Some((layer, idx)),
+                Some((prev_layer, _)) if layer < prev_layer => best = Some((layer, idx)),
+                _ => {}
+            }
+        }
+        idx += 1;
+    }
+    best.map(|(_, i)| i)
+}
+
+/// Albus's 1975 Cerebellar Model Articulation Controller (`CMAC`): fixed `512-byte` (`4` coarse-coded
+/// overlapping hash tiles × `64` cells in `i16` `Q8.7` fixed-point) online cerebellar motor residual
+/// learner (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+///
+/// Local updates to high-speed drift cells never cause catastrophic forgetting in low-speed walking cells.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbusCmac4Tile {
+    /// Four overlapping coarse-coded `64`-cell (`2 × 32`) weight tables (`Q8.7` fixed-point, `128 == 1.0`).
+    weights_q7: [[[i16; 32]; 2]; 4],
+}
+
+impl Default for AlbusCmac4Tile {
+    fn default() -> Self {
+        Self {
+            weights_q7: [[[0; 32]; 2]; 4],
+        }
+    }
+}
+
+impl AlbusCmac4Tile {
+    /// hot_path
+    #[inline]
+    const fn tile_cell_index(tile: usize, x_q15: i16, y_q15: i16) -> usize {
+        // Offset each tile by `2048` Q15 units (`1/16` full scale) so receptive fields overlap smoothly.
+        let shift = (tile as i32) * 2_048;
+        let bx = (((x_q15 as i32) + 32_768 + shift) >> 13) & 7;
+        let by = (((y_q15 as i32) + 32_768 + shift) >> 13) & 7;
+        ((bx << 3) | by) as usize & 63
+    }
+
+    /// hot_path
+    ///
+    /// Evaluates the sum of the 4 active coarse-coded cerebellar tiles in `Q8.7` (`128 == 1.0`).
+    #[must_use]
+    pub fn predict_q7(&self, state_x_q15: i16, state_y_q15: i16) -> i16 {
+        let mut sum = 0i32;
+        let mut t = 0usize;
+        while t < 4 {
+            let idx = Self::tile_cell_index(t, state_x_q15, state_y_q15);
+            sum += i32::from(self.weights_q7[t][idx >> 5][idx & 31]);
+            t += 1;
+        }
+        sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    }
+
+    /// hot_path
+    ///
+    /// Performs one bounded LMS cerebellar update (`target_q7 - predicted_q7`) split evenly across
+    /// the 4 active receptive-field cells (`learning_shift` `2` = `0.25` step split across 4 tiles).
+    pub fn train_lms_q7(
+        &mut self,
+        state_x_q15: i16,
+        state_y_q15: i16,
+        target_q7: i16,
+        learning_shift: u8,
+    ) -> i16 {
+        let pred = self.predict_q7(state_x_q15, state_y_q15);
+        let err = i32::from(target_q7) - i32::from(pred);
+        let shift = u32::from(learning_shift.min(6)) + 2; // `/ 4` across 4 tiles
+        let mut delta = err >> shift;
+        if delta == 0 && err != 0 {
+            delta = if err > 0 { 1 } else { -1 };
+        }
+        let mut t = 0usize;
+        while t < 4 {
+            let idx = Self::tile_cell_index(t, state_x_q15, state_y_q15);
+            let bank = idx >> 5;
+            let slot = idx & 31;
+            let updated = (i32::from(self.weights_q7[t][bank][slot]) + delta)
+                .clamp(i32::from(i16::MIN / 4), i32::from(i16::MAX / 4))
+                as i16;
+            self.weights_q7[t][bank][slot] = updated;
+            t += 1;
+        }
+        self.predict_q7(state_x_q15, state_y_q15)
+    }
+}
+
+/// Kinematic maneuver hypothesis tracked by [`ImmTargetLeadTracker`] (1980s Fighter/Naval IMM Filter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImmManeuverMode {
+    /// Target maintains steady angular bearing velocity.
+    ConstantVelocity,
+    /// Target is braking/decelerating into a turn or stop.
+    Decelerating,
+    /// Target triggered startup telegraph frames and is lunging (`2.2x` burst velocity).
+    TelegraphLunging,
+}
+
+/// 3-Model Interacting Multiple Model (`IMM`) Fire-Control Lead Solver
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImmTargetLeadTracker {
+    /// Smoothed bearing angle in radians.
+    pub bearing_rad: f32,
+    /// Smoothed angular velocity (`rad/s`).
+    pub angular_vel_rad_s: f32,
+    /// Smoothed angular acceleration (`rad/s^2`).
+    pub angular_accel_rad_s2: f32,
+    /// Dominant kinematic hypothesis selected on the latest observation.
+    pub dominant_mode: Option<ImmManeuverMode>,
+}
+
+impl ImmTargetLeadTracker {
+    /// hot_path
+    ///
+    /// Updates kinematic estimates from a fresh target bearing (`dt_s > 0`) and returns the
+    /// fire-control intercept lead angle (`radians`) at `time_of_flight_s` ahead.
+    pub fn update_and_solve_lead_rad(
+        &mut self,
+        observed_bearing_rad: f32,
+        dt_s: f32,
+        telegraph_startup_active: bool,
+        time_of_flight_s: f32,
+    ) -> f32 {
+        let safe_dt = dt_s.clamp(0.004, 0.500);
+        let raw_vel = (observed_bearing_rad - self.bearing_rad) / safe_dt;
+        let vel = 0.65 * raw_vel + 0.35 * self.angular_vel_rad_s;
+        let accel = ((vel - self.angular_vel_rad_s) / safe_dt).clamp(-25.0, 25.0);
+
+        self.bearing_rad = observed_bearing_rad;
+        self.angular_vel_rad_s = vel;
+        self.angular_accel_rad_s2 = 0.5 * accel + 0.5 * self.angular_accel_rad_s2;
+
+        let mode = if telegraph_startup_active {
+            ImmManeuverMode::TelegraphLunging
+        } else if self.angular_vel_rad_s * self.angular_accel_rad_s2 < -0.15 {
+            ImmManeuverMode::Decelerating
+        } else {
+            ImmManeuverMode::ConstantVelocity
+        };
+        self.dominant_mode = Some(mode);
+
+        let tof = time_of_flight_s.clamp(0.0, 1.5);
+        let predicted = match mode {
+            ImmManeuverMode::ConstantVelocity => self.bearing_rad + self.angular_vel_rad_s * tof,
+            ImmManeuverMode::Decelerating => {
+                self.bearing_rad
+                    + self.angular_vel_rad_s * tof
+                    + 0.5 * self.angular_accel_rad_s2 * tof * tof
+            }
+            ImmManeuverMode::TelegraphLunging => {
+                self.bearing_rad + (self.angular_vel_rad_s * 2.2) * tof
+            }
+        };
+        predicted.clamp(-core::f32::consts::PI, core::f32::consts::PI)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +893,80 @@ mod tests {
         let phaser = InputBufferPhaser::default();
         assert_eq!(phaser.schedule_dispatch_ms(1_000, 1_300, 1.0), 1_235);
         assert_eq!(phaser.schedule_dispatch_ms(1_000, 1_100, 0.0), 1_165);
+    }
+
+    #[test]
+    fn protagonist_mce_smart_objects_hero_gaze_subsumption_cmac_and_imm_lead_work() {
+        // 1. Dead-air Anti-Statue momentum rises over 3s idle and resets on progress.
+        let mut needs = ProtagonistHomeostasis {
+            combat_readiness_deficit_q16: 40_000,
+            logistics_clutter_q16: 50_000,
+            narrative_momentum_urge_q16: 0,
+        };
+        let urge = needs.step_dead_air_stagnation(0, false, 2_000);
+        assert!(urge >= 40_000);
+
+        // 2. Smart Object scoring prefers clutter-clearing anvil when bags are full & hazard is 0.
+        let anvil = SmartObjectAdvertisement {
+            object_id: 1,
+            vitality_gain_q16: 0,
+            loot_yield_q16: 0,
+            clutter_relief_q16: 55_000,
+            quest_progress_q16: 5_000,
+            hazard_cost_q16: 0,
+        };
+        let dangerous_chest = SmartObjectAdvertisement {
+            object_id: 2,
+            vitality_gain_q16: 0,
+            loot_yield_q16: 20_000,
+            clutter_relief_q16: 0,
+            quest_progress_q16: 0,
+            hazard_cost_q16: 50_000,
+        };
+        assert!(
+            score_smart_object_utility_q16(&anvil, &needs, IntentAllocation::default())
+                > score_smart_object_utility_q16(
+                    &dangerous_chest,
+                    &needs,
+                    IntentAllocation::default()
+                )
+        );
+
+        // 3. Hero Gaze leads body yaw and biases pitch to golden horizon (+0.118).
+        let (lead_yaw, pitch) = compute_hero_gaze_lead(1.0, 200.0, None);
+        assert!((lead_yaw - 0.20).abs() < 1e-4);
+        assert!((pitch - 0.118).abs() < 1e-4);
+
+        // 4. Risk-adjusted initiative rewards tempo when TTF cushion holds, vetoes when lethal.
+        let bold = score_risk_adjusted_initiative_q16(20_000, 10_000, true, 12_000);
+        let vetoed = score_risk_adjusted_initiative_q16(20_000, 48_000, true, 12_000);
+        assert!(bold > 25_000);
+        assert_eq!(vetoed, 0);
+
+        // 5. Brooks' Subsumption: Layer-0 survival reflex subsumes Layer-3 GOAP wire.
+        let winner = subsumption_arbitrate_index(&[
+            (SubsumptionLayer::Layer3MainJobGoap, true),
+            (SubsumptionLayer::Layer0SurvivalReflex, true),
+            (SubsumptionLayer::Layer4CuriosityAndPrep, true),
+        ]);
+        assert_eq!(winner, Some(1));
+
+        // 6. Albus's 4-Tile CMAC learns local steering correction without corrupting distant regime.
+        let mut cmac = AlbusCmac4Tile::default();
+        assert_eq!(cmac.predict_q7(-24_000, -24_000), 0);
+        for _ in 0..8 {
+            let _ = cmac.train_lms_q7(20_000, 20_000, 64, 1);
+        }
+        assert!(cmac.predict_q7(20_000, 20_000) >= 48);
+        // Distant slow-walk corner (-24_000, -24_000) untouched (`0` catastrophic forgetting!).
+        assert_eq!(cmac.predict_q7(-24_000, -24_000), 0);
+
+        // 7. IMM Fire-Control Lead Solver switches immediately on startup telegraph lunge.
+        let mut imm = ImmTargetLeadTracker::default();
+        let _ = imm.update_and_solve_lead_rad(0.10, 0.10, false, 0.25);
+        let normal_lead = imm.update_and_solve_lead_rad(0.20, 0.10, false, 0.25);
+        let lunge_lead = imm.update_and_solve_lead_rad(0.30, 0.10, true, 0.25);
+        assert_eq!(imm.dominant_mode, Some(ImmManeuverMode::TelegraphLunging));
+        assert!(lunge_lead > normal_lead);
     }
 }

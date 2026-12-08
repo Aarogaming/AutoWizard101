@@ -1,5 +1,7 @@
 //! `metabolic_refinery`: Zero-Waste Circular Telemetry Distillation, Think-Space Pinned-Node GC
-//! Immunity, and Re-Entrant "Phantom Retina" Self-Awareness (`PROP-METABOLIC-REFINERY-01`).
+//! Immunity, Re-Entrant "Phantom Retina" Self-Awareness, Judea Pearl `do(Action)` Causal Lift
+//! Filter, and Immunological VLM Antibody Bank (`PROP-METABOLIC-REFINERY-01`,
+//! `PROP-UMWELT-VFS-CEREBELLUM-01`).
 //!
 //! # Lifecycle Contract
 //! 1. **Single-Pass Fractional Distillation:** Before an expiring circular-buffer segment's raw
@@ -177,6 +179,150 @@ pub fn compute_phantom_retina_surprise(
     (0.45 * luma_surprise + 0.55 * flow_surprise).clamp(0.0, 1.0)
 }
 
+/// Judea Pearl *do*-calculus contingency counts separating self-emitted interventions (`do(Action)`)
+/// from passive environmental co-occurrence (`observe(NoAction)` under identical state precondition)
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CausalInterventionCounts {
+    /// Count of episodes where Maelstrom actively emitted `do(Action)` in state $S$.
+    pub do_action_trials: u32,
+    /// Count of `do(Action)` episodes where target outcome $O$ occurred.
+    pub do_action_outcomes: u32,
+    /// Count of passive `observe(NoAction)` episodes in state $S$.
+    pub passive_observe_trials: u32,
+    /// Count of passive `observe(NoAction)` episodes where outcome $O$ still occurred naturally.
+    pub passive_observe_outcomes: u32,
+}
+
+impl CausalInterventionCounts {
+    /// hot_path
+    ///
+    /// Computes signed causal lift $P(O \mid \text{do}(A)) - P(O \mid \text{observe}(\neg A))$ in
+    /// permille (`-1000..=+1000`), returning `None` until both arms have `>= min_arm_samples`.
+    ///
+    /// Prevents superstitious correlations (e.g., *"Screen flashes red -> press Heal -> sometimes die
+    /// => Heal causes Death!"*) from entering `LadderRung` promotion.
+    #[must_use]
+    pub const fn causal_lift_permille(&self, min_arm_samples: u32) -> Option<i16> {
+        let floor = if min_arm_samples == 0 {
+            1
+        } else {
+            min_arm_samples
+        };
+        if self.do_action_trials < floor || self.passive_observe_trials < floor {
+            return None;
+        }
+        let p_do = ((self.do_action_outcomes as i64) * 1_000) / (self.do_action_trials as i64);
+        let p_obs =
+            ((self.passive_observe_outcomes as i64) * 1_000) / (self.passive_observe_trials as i64);
+        let diff = p_do - p_obs;
+        let clamped = if diff < -1_000 {
+            -1_000
+        } else if diff > 1_000 {
+            1_000
+        } else {
+            diff
+        };
+        Some(clamped as i16)
+    }
+}
+
+/// Fixed 32-slot perceptual hash bank storing rejected/hallucinated VLM proposals as
+/// **Immunological Antibodies** (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImmunologicalAntibodyBank {
+    hashes: [u64; 32],
+    len: usize,
+    cursor: usize,
+}
+
+impl Default for ImmunologicalAntibodyBank {
+    fn default() -> Self {
+        Self {
+            hashes: [0; 32],
+            len: 0,
+            cursor: 0,
+        }
+    }
+}
+
+impl ImmunologicalAntibodyBank {
+    /// Records a rejected/hallucinated perceptual proposal signature into the fixed 32-slot ring.
+    pub fn register_rejected_signature(&mut self, perceptual_hash: u64) {
+        self.hashes[self.cursor] = perceptual_hash;
+        self.cursor = (self.cursor + 1) & 31;
+        if self.len < 32 {
+            self.len += 1;
+        }
+    }
+
+    /// hot_path
+    ///
+    /// Returns `true` in nanoseconds (`POPCNT` Hamming distance `<= max_hamming_bits`) when a
+    /// candidate perceptual signature matches a previously rejected illusion.
+    #[must_use]
+    pub const fn is_suppressed(&self, candidate_hash: u64, max_hamming_bits: u32) -> bool {
+        let mut i = 0usize;
+        while i < self.len {
+            if (self.hashes[i] ^ candidate_hash).count_ones() <= max_hamming_bits {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+/// Per-span "Zero-Entropy Telemetry Economy" residual signals normally discarded by naive bots
+/// (`PROP-UMWELT-VFS-CEREBELLUM-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZeroEntropyTelemetrySample {
+    /// Peak frame-to-frame delta jitter in microseconds (`> 12_000 us` predicts entity/shader surge).
+    pub frame_dt_jitter_us: u32,
+    /// Human operator cursor hover reversals + backspace count during Co-Pilot UI interaction.
+    pub human_hesitation_reversals: u16,
+    /// Minimum observed vitality permille during the encounter (`1..=50` while surviving = near-miss!).
+    pub min_survived_hp_permille: u16,
+    /// `true` if the avatar survived the span without death/reset.
+    pub survived_span: bool,
+}
+
+/// Extracted diagnostic & learning multipliers from [`harvest_zero_entropy_telemetry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZeroEntropyHarvestVerdict {
+    /// `true` when frame-time jitter signals impending dense entity spawn or physics load spike.
+    pub scene_complexity_surge: bool,
+    /// Normalized `0..=1000` UI cognitive-friction index for Digital Twin hesitation + UX heatmaps.
+    pub ui_cognitive_friction_permille: u16,
+    /// Boundary-gradient learning weight (`10` on survived near-miss `<= 5%` HP, `1` otherwise).
+    pub markov_boundary_weight_multiplier: u8,
+}
+
+/// hot_path
+///
+/// Converts frame jitter, human UI hesitation, and survived near-misses into actionable sensors and
+/// `10x` Markov boundary-gradient multipliers.
+#[must_use]
+pub const fn harvest_zero_entropy_telemetry(
+    sample: ZeroEntropyTelemetrySample,
+) -> ZeroEntropyHarvestVerdict {
+    let scene_complexity_surge = sample.frame_dt_jitter_us >= 12_000;
+    let friction_raw = (sample.human_hesitation_reversals as u32) * 125;
+    let ui_cognitive_friction_permille = if friction_raw > 1_000 {
+        1_000
+    } else {
+        friction_raw as u16
+    };
+    let is_near_miss = sample.survived_span
+        && sample.min_survived_hp_permille > 0
+        && sample.min_survived_hp_permille <= 50;
+    ZeroEntropyHarvestVerdict {
+        scene_complexity_surge,
+        ui_cognitive_friction_permille,
+        markov_boundary_weight_multiplier: if is_near_miss { 10 } else { 1 },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +373,32 @@ mod tests {
         let stunned = compute_phantom_retina_surprise(&sig, &[0x55; 16], 0);
         assert!(aligned < 0.05);
         assert!(stunned > 0.70);
+
+        // Pearl do-calculus rejects superstitious correlation ("pressed Heal during lethal bleed -> died"):
+        // P(Death | do(Heal)) = 2/10 (20%), P(Death | observe(NoHeal)) = 8/10 (80%) -> causal lift = -600 permille!
+        let heal_vs_death = CausalInterventionCounts {
+            do_action_trials: 10,
+            do_action_outcomes: 2,
+            passive_observe_trials: 10,
+            passive_observe_outcomes: 8,
+        };
+        assert_eq!(heal_vs_death.causal_lift_permille(5), Some(-600));
+
+        // Immunological antibody suppresses near-duplicate hallucinated VLM crop signature (`<= 4` bits).
+        let mut bank = ImmunologicalAntibodyBank::default();
+        bank.register_rejected_signature(0xDEAD_BEEF_CAFE_0000);
+        assert!(bank.is_suppressed(0xDEAD_BEEF_CAFE_0003, 4));
+        assert!(!bank.is_suppressed(0x0000_1111_2222_3333, 4));
+
+        // Zero-entropy harvester awards 10x Markov boundary gradient on survived 3% HP near-miss.
+        let verdict = harvest_zero_entropy_telemetry(ZeroEntropyTelemetrySample {
+            frame_dt_jitter_us: 15_500,
+            human_hesitation_reversals: 4,
+            min_survived_hp_permille: 30,
+            survived_span: true,
+        });
+        assert!(verdict.scene_complexity_surge);
+        assert_eq!(verdict.ui_cognitive_friction_permille, 500);
+        assert_eq!(verdict.markov_boundary_weight_multiplier, 10);
     }
 }

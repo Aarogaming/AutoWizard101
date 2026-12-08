@@ -9446,14 +9446,34 @@ impl RustJobDeckHost {
                     }
                 }
 
+                let mut umwelt_projection = None;
+                if let Some(umwelt_path) = parsed.get("umwelt_read").and_then(|v| v.as_str()) {
+                    match self.executive.read_umwelt_projection(umwelt_path) {
+                        Ok(proj) => umwelt_projection = Some(proj),
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": e,
+                            })
+                            .to_string()
+                        }
+                    }
+                }
+
                 serde_json::json!({
                     "ok": true,
                     "epoch": epoch,
                     "frame": self.executive.frame,
+                    "autonomy_tier": self.executive.autonomy_tier,
+                    "homeostasis": self.executive.homeostasis,
                     "active_job_card": self.executive.active_job_card,
                     "latest_gambit_receipt": self.executive.latest_gambit_receipt,
                     "pending_ambiguity_pins": self.executive.pending_ambiguity_pins,
                     "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    "active_side_quest": self.executive.active_side_quest,
+                    "pitched_side_quests": self.executive.pitched_side_quests,
+                    "monologue_stream": self.executive.monologue_stream,
+                    "umwelt_projection": umwelt_projection,
                     "vibe_preview": vibe_preview,
                     "reverse_receipt": reverse_receipt,
                     "realtime_qos": qos,
@@ -9740,6 +9760,85 @@ impl RustJobDeckHost {
                         "decision": decision,
                         "host_paused": self.paused,
                         "fourth_wall_inbox": self.executive.fourth_wall_inbox,
+                    })
+                    .to_string();
+                }
+
+                if let Some(cue_val) = parsed.get("director_cue") {
+                    let cue: maelstrom_core::gamer_cognition::DirectorCue =
+                        match serde_json::from_value(cue_val.clone()) {
+                            Ok(c) => c,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid DirectorCue: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let note = self.executive.apply_director_cue(cue);
+                    return serde_json::json!({
+                        "ok": true,
+                        "note": note,
+                        "autonomy_tier": self.executive.autonomy_tier,
+                        "latest_gambit_receipt": self.executive.latest_gambit_receipt,
+                    })
+                    .to_string();
+                }
+
+                if let Some(sq_val) = parsed.get("propose_side_quest") {
+                    let quest: maelstrom_core::executive_state::EpistemicSideQuest =
+                        match serde_json::from_value(sq_val.clone()) {
+                            Ok(q) => q,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid EpistemicSideQuest: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let vitals_q16 = parsed
+                        .get("current_vitals_q16")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(55_000) as u16;
+                    let disposition = self
+                        .executive
+                        .evaluate_epistemic_side_quest(quest, vitals_q16);
+                    return serde_json::json!({
+                        "ok": true,
+                        "disposition": disposition,
+                        "active_side_quest": self.executive.active_side_quest,
+                        "pitched_side_quests": self.executive.pitched_side_quests,
+                    })
+                    .to_string();
+                }
+
+                if let Some(teth_obj) = parsed.get("step_detour_tether") {
+                    let dt_ticks = teth_obj
+                        .get("elapsed_ticks_delta")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(60) as u16;
+                    let haz = teth_obj
+                        .get("observed_hazard_q16")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u16;
+                    let dist = teth_obj
+                        .get("observed_dist_norm_q16")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u16;
+                    let done = teth_obj
+                        .get("sample_completed")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let disposition = self
+                        .executive
+                        .step_active_detour_tether(dt_ticks, haz, dist, done);
+                    return serde_json::json!({
+                        "ok": true,
+                        "disposition": disposition,
+                        "active_side_quest": self.executive.active_side_quest,
+                        "monologue_stream": self.executive.monologue_stream,
                     })
                     .to_string();
                 }
@@ -17734,6 +17833,52 @@ mod tests {
         assert_eq!(social_whisper["ok"], true, "{social_whisper}");
         assert_eq!(social_whisper["host_paused"], true);
         let _ = host.handle_command(r#"{"command":"resume"}"#, 309);
-        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 310);
+
+        // 11. Typed `/umwelt` VFS read + DirectorCue leash switch + GM EpistemicSideQuest tether.
+        let umwelt_read: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"executive-frame","umwelt_read":"/umwelt/self/homeostasis"}"#,
+            310,
+        ))
+        .expect("umwelt_read");
+        assert_eq!(umwelt_read["ok"], true, "{umwelt_read}");
+        assert!(umwelt_read["umwelt_projection"].is_string());
+
+        let leash_cue: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "director_cue": { "SetAutonomyLeash": "TetheredExplorer" }
+                })
+                .to_string(),
+                311,
+            ),
+        )
+        .expect("leash_cue");
+        assert_eq!(leash_cue["ok"], true, "{leash_cue}");
+        assert_eq!(leash_cue["autonomy_tier"], "TetheredExplorer");
+
+        let sq_resp: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "current_vitals_q16": 58000,
+                    "propose_side_quest": {
+                        "quest_id": 88,
+                        "archetype": "FrontierCartography",
+                        "gm_pitch": "Scout side archway",
+                        "expected_info_gain_q16": 40000,
+                        "estimated_hazard_q16": 3000,
+                        "max_detour_ticks": 900,
+                        "max_tether_radius_norm": 12000,
+                        "resume_policy": "ReturnToBreadcrumb"
+                    }
+                })
+                .to_string(),
+                312,
+            ),
+        )
+        .expect("sq_resp");
+        assert_eq!(sq_resp["disposition"], "AutoApprovedMicroDetour");
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 313);
     }
 }

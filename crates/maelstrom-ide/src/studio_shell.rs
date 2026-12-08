@@ -408,6 +408,12 @@ pub struct StewardDrawerState {
     pub pending_ambiguity_pins: Vec<maelstrom_core::executive_state::AmbiguityPin>,
     /// Fourth-wall conversational turns (intent clarifications, costly NPC branches, player whispers).
     pub fourth_wall_feed: Vec<maelstrom_core::executive_state::FourthWallTurn>,
+    /// Active Guided-NPC / Main-Character autonomy leash (`PROP-PROTAGONIST-MCE-01`).
+    pub autonomy_leash: maelstrom_core::gamer_cognition::AutonomyTier,
+    /// Non-blocking GameMaster epistemic side-quest toast cards (`[Accept Detour]` / `[Stay on Track]`).
+    pub pitched_side_quests: Vec<maelstrom_core::executive_state::EpistemicSideQuest>,
+    /// Sub-vocal protagonist inner-monologue feed (`/umwelt/monologue/stream`).
+    pub monologue_stream: Vec<String>,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -1521,6 +1527,49 @@ impl StudioShellState {
         self.steward_drawer.active_job_card = Some(edited_spec);
         self.steward_drawer.latest_gambit_receipt = Some(receipt.clone());
         receipt
+    }
+
+    /// Emits a real-time operator `DirectorCue` (`Alt+Click` spatial ping, squad bark, or autonomy
+    /// leash switch) on the Hypervisor Glass without cancelling `active_job_card`
+    /// (`PROP-PROTAGONIST-MCE-01`).
+    pub fn apply_studio_director_cue(&mut self, cue: maelstrom_core::gamer_cognition::DirectorCue) {
+        if let maelstrom_core::gamer_cognition::DirectorCue::SetAutonomyLeash(tier) = cue {
+            self.steward_drawer.autonomy_leash = tier;
+        }
+        if self.steward_drawer.monologue_stream.len() >= 32 {
+            self.steward_drawer.monologue_stream.remove(0);
+        }
+        self.steward_drawer
+            .monologue_stream
+            .push(format!("Director cue: {cue:?}"));
+    }
+
+    /// Accepts or dismisses a GameMaster [`maelstrom_core::executive_state::EpistemicSideQuest`]
+    /// toast card (`quest_id`) on the Glass (`PROP-EPISTEMIC-GAMEMASTER-01`).
+    pub fn respond_to_side_quest_toast(
+        &mut self,
+        quest_id: u64,
+        accept: bool,
+    ) -> Option<maelstrom_core::executive_state::EpistemicSideQuest> {
+        let pos = self
+            .steward_drawer
+            .pitched_side_quests
+            .iter()
+            .position(|q| q.quest_id == quest_id)?;
+        let quest = self.steward_drawer.pitched_side_quests.remove(pos);
+        if self.steward_drawer.monologue_stream.len() >= 32 {
+            self.steward_drawer.monologue_stream.remove(0);
+        }
+        let action_word = if accept { "Accepted" } else { "Declined" };
+        self.steward_drawer.monologue_stream.push(format!(
+            "{action_word} side-quest #{}: {}",
+            quest.quest_id, quest.gm_pitch
+        ));
+        if accept {
+            Some(quest)
+        } else {
+            None
+        }
     }
 
     /// Populates `episode_timeline` and computes Ghost A/B divergence diffs (O3.3).
@@ -4504,5 +4553,31 @@ mod tests {
         }
         let r4 = shell.sync_reverse_vibe_receipt_from_card_edit(edited);
         assert!(r4.stance_line.contains("TON(320ms)"));
+
+        // Guided-NPC -> ProtagonistMce leash switch + GM Side-Quest toast acceptance.
+        shell.apply_studio_director_cue(
+            maelstrom_core::gamer_cognition::DirectorCue::SetAutonomyLeash(
+                maelstrom_core::gamer_cognition::AutonomyTier::ProtagonistMce,
+            ),
+        );
+        assert_eq!(
+            shell.steward_drawer.autonomy_leash,
+            maelstrom_core::gamer_cognition::AutonomyTier::ProtagonistMce
+        );
+        shell.steward_drawer.pitched_side_quests.push(
+            maelstrom_core::executive_state::EpistemicSideQuest {
+                quest_id: 91,
+                archetype: maelstrom_core::executive_state::QuestArchetype::FrontierCartography,
+                gm_pitch: "Map waterfall alcove".into(),
+                expected_info_gain_q16: 30_000,
+                estimated_hazard_q16: 3_000,
+                max_detour_ticks: 900,
+                max_tether_radius_norm: 12_000,
+                resume_policy:
+                    maelstrom_core::executive_state::DetourResumePolicy::ReturnToBreadcrumb,
+            },
+        );
+        assert!(shell.respond_to_side_quest_toast(91, true).is_some());
+        assert!(shell.steward_drawer.pitched_side_quests.is_empty());
     }
 }
