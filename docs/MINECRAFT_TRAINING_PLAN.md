@@ -1,6 +1,6 @@
 # Minecraft Bedrock live training plan (auto-graduating)
 
-Status: **draft, awaiting owner approval** (2026-12-08). This is the only approval training
+Status: **approved by the owner 2026-12-08 ("Approve the plan")**. This is the only approval training
 needs. Once the owner approves it, the agent is play-ready: it builds what each stage needs, runs
 every stage live, grades itself from observations, recovers from its own failures, and moves on
 without asking again, through Stage 10. The owner is never needed to continue, recover or

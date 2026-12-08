@@ -51,6 +51,13 @@
       "status": "Verified",
       "provenance": "ManualSeed",
       "dependent_cards": ["deck.harvest_and_store", "deck.survival_eat"]
+    },
+    "CloseScreen": {
+      "trigger": { "Key": 27 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": []
     }
   },
   "skeleton_slots": {
