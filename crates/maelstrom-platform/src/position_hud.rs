@@ -1,0 +1,616 @@
+//! Position HUD reader: the game's own on-screen coordinate line (`Position: 83, 65, -21` in
+//! Minecraft Bedrock with "Show Coordinates" on) read from a frame.
+//!
+//! Why: motion, falls and dead reckoning are graded far more reliably from the game's own
+//! coordinates than from image flow. A drop in `y` is a fall even when the image barely
+//! changes, and an unchanged position under a held `W` means the player is stuck. The owner's
+//! 2026-12-04 demonstration has 621 labelled readings; the 2026-12-08 Stage 1 runs fell into a
+//! hole that this reading would have shown.
+//!
+//! How:
+//! 1. [`position_ocr_crop`] keeps only the white text inside the translucent HUD box (top-left
+//!    corner), as dark ink on white.
+//! 2. [`PositionFont`] reads the glyphs. The font is *learned* from labelled frames of a
+//!    recording (the owner's demonstration), because WinRT OCR misreads this pixel font: `83`
+//!    came out as `SS`, and `-21` split off as its own line, at every upscale tried.
+//!    The Bedrock font learned from the recording is `games/minecraft/position-font.json`
+//!    (`--learn-position-font`, 2026-12-08). Trained on the even-numbered labelled frames, it
+//!    read the 310 held-out frames as 204 right, 0 wrong and 106 unread. Most unread frames
+//!    have bright terrain behind the box, where line segmentation breaks.
+//! 3. [`read_position_bgra`] is the WinRT fallback for when no font is learned yet.
+//!
+//! Fails closed: anything that is not exactly three integers after a `...osition` label is
+//! `None`, never a guess. An unknown glyph makes the whole read `None`. Callers must also check
+//! that readings are continuous; one implausible jump is a misread, not a teleport.
+
+use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
+use std::collections::BTreeMap;
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.vision.position-hud",
+        inputs: &["bgra-frame"],
+        outputs: &["xyz"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &["platform.vision.ocr-words"],
+};
+
+/// Share of the frame searched, from the top-left corner. The line sits about 100 px down in a
+/// 690 px-tall frame (title bar included) and spans under a fifth of the width.
+const CROP_W_SHARE: f64 = 0.25;
+const CROP_H_SHARE: f64 = 0.22;
+/// HUD text pixels are near-white. 225 keeps glyph cores in the compressed recording and drops
+/// light stone and snow behind the box, which reach about 210 (frame 85 of the 2026-12-04
+/// recording merged stone highlights into the text line at 190).
+const TEXT_MIN_CHANNEL: u8 = 225;
+/// Compression-dimmed stroke edges: bright enough to be glyph, too dim to define a line. The
+/// floor is absolute; the real threshold is [`WEAK_INK_CONTRAST`] above the row's box
+/// background. In the 1280-wide recording 1 px strokes have 249-255 cores with 160-185
+/// neighbours over a 55-104 box, so a fixed 190 broke strokes apart (18-glyph line split in 24).
+const WEAK_TEXT_MIN_CHANNEL: u8 = 150;
+/// How far above the row's box background a pixel must be to count as weak ink.
+const WEAK_INK_CONTRAST: u8 = 80;
+/// Ink level marking a weak-ink pixel in the crop (strong ink is 0, background 255).
+const WEAK_INK: u8 = 100;
+/// The box behind the HUD text is translucent: over bright sky it reads about (131,151,177)
+/// (owner recording, 2026-12-04), darker over terrain. Max channel 200 and chroma 64 admit it;
+/// glyph-white (all channels >= 190) and saturated terrain fall outside.
+const BOX_MAX_CHANNEL: u8 = 200;
+const BOX_MAX_CHROMA: u8 = 64;
+/// The box's darkest channel stays at or below this (131 over the brightest sky). Grey stone
+/// beside the box reads 150-224 with low chroma; without this cap it passed as box, so the box
+/// ran past the text and stone became a trailing unknown glyph (frame 86 of the recording).
+const BOX_MAX_LOW: u8 = 145;
+/// WinRT fallback upscale factor; this font is too small for WinRT OCR at native size.
+const OCR_SCALE: u32 = 3;
+/// Coordinates beyond this magnitude are treated as misreads (Bedrock worlds are bounded at
+/// 30 million blocks; y spans -64..320).
+const MAX_ABS_XZ: i64 = 30_000_000;
+const Y_RANGE: std::ops::RangeInclusive<i64> = -64..=320;
+/// Side of the normalised glyph grid. Each glyph is placed in a line-height square (keeping its
+/// width and vertical position, so `,` `:` `-` `1` stay distinct) and resampled to this grid.
+/// 12 cells cover the recording's 11-12 px line height about one cell per pixel; 8 merged the
+/// strokes that tell `8`, `9` and `0` apart.
+pub const GLYPH_GRID: usize = 12;
+/// Mean per-cell coverage difference (0..255) above which a glyph matches no learned character.
+const MAX_GLYPH_DISTANCE: f64 = 60.0;
+/// The nearest character must be at most this share of the runner-up's distance. An ambiguous
+/// glyph is unknown (the read fails) rather than a guessed digit: a wrong coordinate is worse
+/// than none.
+const MAX_NEAREST_RATIO: f64 = 0.9;
+
+/// One normalised glyph: ink coverage 0..=255 per grid cell, row-major.
+pub type GlyphBits = Vec<u8>;
+
+/// Parses one text line into `[x, y, z]`, tolerating common OCR misreads.
+pub fn parse_position_text(text: &str) -> Option<[i32; 3]> {
+    let lower = text.to_ascii_lowercase();
+    let at = lower.find("osition")?;
+    let rest = text[at + "osition".len()..].trim_start_matches([':', ';', ' ', '.']);
+    // Normalise: dashes to minus, letter look-alikes to digits, dots and commas to separators.
+    let mut norm = String::with_capacity(rest.len());
+    for c in rest.chars() {
+        norm.push(match c {
+            '\u{2014}' | '\u{2013}' | '\u{2212}' | '~' => '-',
+            'O' | 'o' | 'D' => '0',
+            'l' | 'I' | '|' | 'i' => '1',
+            'S' | 's' => '5',
+            'B' => '8',
+            // The comma's tail is a weak 1 px stroke, so a comma can read as a colon.
+            ',' | '.' | ';' | ':' => ' ',
+            c => c,
+        });
+    }
+    // A minus split from its digits ("- 21") applies to the next number.
+    let (mut nums, mut neg) = (Vec::with_capacity(3), false);
+    for tok in norm.split_whitespace() {
+        if tok == "-" {
+            neg = true;
+            continue;
+        }
+        let n: i64 = tok.parse().ok()?;
+        nums.push(if neg { -n.abs() } else { n });
+        neg = false;
+    }
+    let [x, y, z] = nums.as_slice() else {
+        return None;
+    };
+    let ok_xz = |v: i64| v.abs() <= MAX_ABS_XZ;
+    if !ok_xz(*x) || !ok_xz(*z) || !Y_RANGE.contains(y) {
+        return None;
+    }
+    Some([*x as i32, *y as i32, *z as i32])
+}
+
+/// The label text for a known position, as the game draws it.
+pub fn position_label(xyz: [i32; 3]) -> String {
+    format!("Position: {}, {}, {}", xyz[0], xyz[1], xyz[2])
+}
+
+/// Turns the top-left crop into dark-ink-on-white BGRA; returns it with its size.
+pub fn position_ocr_crop(bgra: &[u8], width: u32, height: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let cw = ((f64::from(width) * CROP_W_SHARE) as u32).max(1);
+    let ch = ((f64::from(height) * CROP_H_SHARE) as u32).max(1);
+    ink_crop(bgra, width, height, cw, ch, width)
+}
+
+/// [`position_ocr_crop`] with an explicit crop size, for frames that are already cropped to the
+/// HUD corner (`cw == width`). `full_width` is the width of the frame the crop came from, which
+/// sets the expected glyph stroke.
+pub fn ink_crop(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    cw: u32,
+    ch: u32,
+    full_width: u32,
+) -> Option<(Vec<u8>, u32, u32)> {
+    if bgra.len() != (width as usize) * (height as usize) * 4 || cw > width || ch > height {
+        return None;
+    }
+    let px = |x: u32, y: u32| {
+        let i = ((y * width + x) * 4) as usize;
+        (bgra[i], bgra[i + 1], bgra[i + 2])
+    };
+    let is_white = |(b, g, r): (u8, u8, u8)| b.min(g).min(r) >= TEXT_MIN_CHANNEL;
+    let is_box = |(b, g, r): (u8, u8, u8)| {
+        let (hi, lo) = (b.max(g).max(r), b.min(g).min(r));
+        lo <= BOX_MAX_LOW && hi <= BOX_MAX_CHANNEL && hi - lo <= BOX_MAX_CHROMA
+    };
+    // About one glyph stroke at this frame width (1 px per 320 px of width, at least 4).
+    let max_stroke = (full_width / 320).max(4);
+    let mut out = Vec::with_capacity((cw * ch * 4) as usize);
+    for y in 0..ch {
+        // Follow the box from the left edge: a glyph (white core plus compressed, off-colour
+        // edges) interrupts it for at most about two strokes; a longer run of non-box pixels is
+        // sky or terrain beside the box and ends it.
+        let (mut right, mut outside_run) = (0u32, 0u32);
+        for x in 0..cw {
+            if is_box(px(x, y)) {
+                right = x;
+                outside_run = 0;
+            } else {
+                outside_run += 1;
+                if outside_run > 2 * max_stroke {
+                    break;
+                }
+            }
+        }
+        let box_row = right >= cw / 8;
+        // The box background on this row: median darkest channel of its box pixels. Weak ink
+        // is judged against it, because the box's brightness follows the terrain behind it.
+        let weak_min = if box_row {
+            let mut lows: Vec<u8> = (0..=right)
+                .map(|x| px(x, y))
+                .filter(|p| is_box(*p))
+                .map(|(b, g, r)| b.min(g).min(r))
+                .collect();
+            lows.sort_unstable();
+            let bg = lows.get(lows.len() / 2).copied().unwrap_or(0);
+            bg.saturating_add(WEAK_INK_CONTRAST)
+                .max(WEAK_TEXT_MIN_CHANNEL)
+        } else {
+            u8::MAX
+        };
+        for x in 0..cw {
+            // Strong ink (glyph cores) is 0; weak ink (compression-dimmed stroke edges) is
+            // [`WEAK_INK`]. Lines are found from strong ink, glyph shapes use both.
+            let (inside, p) = (box_row && x <= right, px(x, y));
+            let v = if inside && is_white(p) {
+                0
+            } else if inside && p.0.min(p.1).min(p.2) >= weak_min {
+                WEAK_INK
+            } else {
+                255
+            };
+            out.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    Some((out, cw, ch))
+}
+
+/// Every text line in an ink crop from [`position_ocr_crop`], top to bottom, each as its glyphs
+/// left to right. Lines are bands of inked rows; glyphs are runs of inked columns separated by
+/// blank columns inside a band. The window title bar (also white on dark) is one of the lines;
+/// callers pick the line that fits.
+pub fn segment_lines(crop: &[u8], cw: u32, ch: u32) -> Vec<Vec<GlyphBits>> {
+    let strong = |x: u32, y: u32| crop[((y * cw + x) * 4) as usize] == 0;
+    let row_ink: Vec<bool> = (0..ch).map(|y| (0..cw).any(|x| strong(x, y))).collect();
+    let mut lines = Vec::new();
+    let mut y = 0usize;
+    while y < ch as usize {
+        if !row_ink[y] {
+            y += 1;
+            continue;
+        }
+        let top = y;
+        while y < ch as usize && row_ink[y] {
+            y += 1;
+        }
+        if y - top >= 4 {
+            lines.push(segment_band(crop, cw, top, y));
+        }
+    }
+    lines
+}
+
+/// Glyphs of the row band `top..bottom`.
+fn segment_band(crop: &[u8], cw: u32, top: usize, bottom: usize) -> Vec<GlyphBits> {
+    let ink = |x: usize, y: usize| crop[(y * cw as usize + x) * 4] < 128;
+    let line_h = bottom - top;
+    let col_ink: Vec<bool> = (0..cw as usize)
+        .map(|x| (top..bottom).any(|y| ink(x, y)))
+        .collect();
+    let mut glyphs = Vec::new();
+    let mut x = 0usize;
+    while x < col_ink.len() {
+        if !col_ink[x] {
+            x += 1;
+            continue;
+        }
+        let x0 = x;
+        while x < col_ink.len() && col_ink[x] {
+            x += 1;
+        }
+        // The glyph in a line-height square anchored at its left edge, area-resampled.
+        let mut bits = vec![0u8; GLYPH_GRID * GLYPH_GRID];
+        for gy in 0..GLYPH_GRID {
+            for gx in 0..GLYPH_GRID {
+                let (sy0, sy1) = (gy * line_h / GLYPH_GRID, (gy + 1) * line_h / GLYPH_GRID);
+                let (sx0, sx1) = (gx * line_h / GLYPH_GRID, (gx + 1) * line_h / GLYPH_GRID);
+                let (mut on, mut n) = (0u32, 0u32);
+                for sy in sy0..sy1.max(sy0 + 1) {
+                    for sx in sx0..sx1.max(sx0 + 1) {
+                        n += 1;
+                        let px = x0 + sx;
+                        if px < x && ink(px, top + sy) {
+                            on += 1;
+                        }
+                    }
+                }
+                bits[gy * GLYPH_GRID + gx] = (on * 255 / n.max(1)) as u8;
+            }
+        }
+        glyphs.push(bits);
+    }
+    glyphs
+}
+
+/// A font learned from labelled frames: per character, summed glyph coverage and sample count.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PositionFont {
+    pub glyphs: BTreeMap<char, (Vec<u32>, u32)>,
+}
+
+impl PositionFont {
+    /// Learns from one frame whose coordinate line reads `text` (spaces are not glyphs). Learns
+    /// nothing and returns false unless exactly one text line has the label's glyph count.
+    pub fn learn(&mut self, bgra: &[u8], width: u32, height: u32, text: &str) -> bool {
+        position_ocr_crop(bgra, width, height)
+            .is_some_and(|(crop, cw, ch)| self.learn_ink(&crop, cw, ch, text))
+    }
+
+    /// [`Self::learn`] on an ink crop already made by [`position_ocr_crop`] or [`ink_crop`].
+    pub fn learn_ink(&mut self, crop: &[u8], cw: u32, ch: u32, text: &str) -> bool {
+        let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut fits = segment_lines(crop, cw, ch)
+            .into_iter()
+            .filter(|l| l.len() == chars.len());
+        let (Some(glyphs), None) = (fits.next(), fits.next()) else {
+            return false;
+        };
+        for (c, g) in chars.into_iter().zip(glyphs) {
+            let e = self
+                .glyphs
+                .entry(c)
+                .or_insert_with(|| (vec![0; GLYPH_GRID * GLYPH_GRID], 0));
+            for (s, v) in e.0.iter_mut().zip(&g) {
+                *s += u32::from(*v);
+            }
+            e.1 += 1;
+        }
+        true
+    }
+
+    /// Every learned character with its distance to `g`, nearest first.
+    pub fn rank(&self, g: &[u8]) -> Vec<(char, f64)> {
+        let mut ranked: Vec<(char, f64)> = self
+            .glyphs
+            .iter()
+            .map(|(c, (sum, n))| {
+                let mean: Vec<f64> = sum
+                    .iter()
+                    .map(|s| f64::from(*s) / f64::from((*n).max(1)))
+                    .collect();
+                (*c, shifted_distance(&mean, g))
+            })
+            .collect();
+        ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+        ranked
+    }
+
+    /// The nearest learned character, or `None` when nothing is close enough or the runner-up
+    /// is nearly as close ([`MAX_NEAREST_RATIO`]).
+    pub fn classify(&self, g: &[u8]) -> Option<char> {
+        let ranked = self.rank(g);
+        let (c, d) = *ranked.first()?;
+        let clear = ranked
+            .get(1)
+            .is_none_or(|(_, d2)| d <= MAX_NEAREST_RATIO * d2);
+        (d <= MAX_GLYPH_DISTANCE && clear).then_some(c)
+    }
+
+    /// Reads the coordinate line with this font: the first text line whose glyphs are all known
+    /// and parse as a position.
+    pub fn read(&self, bgra: &[u8], width: u32, height: u32) -> Option<[i32; 3]> {
+        let (crop, cw, ch) = position_ocr_crop(bgra, width, height)?;
+        self.read_ink(&crop, cw, ch)
+    }
+
+    /// Every text line as this font reads it, `?` for an unknown glyph: the receipt for a read
+    /// that failed, so a misread can be told from a missing character.
+    /// An unknown glyph is written `?[a/b]` with its two nearest characters.
+    pub fn transcribe_ink(&self, crop: &[u8], cw: u32, ch: u32) -> Vec<String> {
+        segment_lines(crop, cw, ch)
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|g| match self.classify(g) {
+                        Some(c) => c.to_string(),
+                        None => {
+                            let r = self.rank(g);
+                            let name = |i: usize| r.get(i).map_or('-', |(c, _)| *c);
+                            format!("?[{}/{}]", name(0), name(1))
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// [`Self::read`] on an ink crop.
+    pub fn read_ink(&self, crop: &[u8], cw: u32, ch: u32) -> Option<[i32; 3]> {
+        segment_lines(crop, cw, ch).iter().find_map(|line| {
+            let text: String = line
+                .iter()
+                .map(|g| self.classify(g))
+                .collect::<Option<String>>()?;
+            // Glyph text has no spaces; re-insert the separators the parser needs.
+            parse_position_text(&text.replace(',', ", ").replace(':', ": "))
+        })
+    }
+}
+
+/// Mean absolute cell difference between a learned glyph and `g`, the least over shifting `g`
+/// by up to one cell in each direction. A glyph's left edge moves by a pixel with compression
+/// halos; without the shift that jitter made `3` ambiguous in most frames of the recording.
+/// Cells shifted in from outside the grid count as blank.
+fn shifted_distance(mean: &[f64], g: &[u8]) -> f64 {
+    let n = GLYPH_GRID as i32;
+    if mean.len() != g.len() || g.len() != GLYPH_GRID * GLYPH_GRID {
+        return f64::INFINITY;
+    }
+    let mut best = f64::INFINITY;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let mut d = 0.0;
+            for y in 0..n {
+                for x in 0..n {
+                    let (sx, sy) = (x + dx, y + dy);
+                    let v = if (0..n).contains(&sx) && (0..n).contains(&sy) {
+                        f64::from(g[(sy * n + sx) as usize])
+                    } else {
+                        0.0
+                    };
+                    d += (mean[(y * n + x) as usize] - v).abs();
+                }
+            }
+            best = best.min(d / g.len() as f64);
+        }
+    }
+    best
+}
+
+/// WinRT OCR fallback for when no font has been learned; `None` when absent or unreadable.
+pub fn read_position_bgra(bgra: &[u8], width: u32, height: u32) -> Option<[i32; 3]> {
+    let (crop, cw, ch) = position_ocr_crop(bgra, width, height)?;
+    let (buf, ow, oh) =
+        crate::winrt_ocr::pad_and_scale_bgra_for_ocr(&crop, cw, ch, 16, OCR_SCALE).ok()?;
+    crate::ocr_words::recognize_lines(&buf, ow, oh)
+        .ok()?
+        .iter()
+        .find_map(|l| parse_position_text(&l.text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grid with ink in the given `(x, y)` cells.
+    fn glyph(cells: &[(usize, usize)]) -> GlyphBits {
+        let mut g = vec![0u8; GLYPH_GRID * GLYPH_GRID];
+        for (x, y) in cells {
+            g[y * GLYPH_GRID + x] = 255;
+        }
+        g
+    }
+
+    fn font_of(chars: &[(char, &GlyphBits)]) -> PositionFont {
+        let mut f = PositionFont::default();
+        for (c, g) in chars {
+            f.glyphs
+                .insert(*c, (g.iter().map(|v| u32::from(*v)).collect(), 1));
+        }
+        f
+    }
+
+    #[test]
+    fn a_one_cell_shift_still_matches_and_an_ambiguous_glyph_is_unknown() {
+        // A vertical bar and a box outline: distinct shapes.
+        let bar: Vec<_> = (2..10).map(|y| (5, y)).collect();
+        let outline: Vec<_> = (2..10)
+            .flat_map(|y| [(2, y), (8, y)])
+            .chain((2..9).flat_map(|x| [(x, 2), (x, 9)]))
+            .collect();
+        let (bar_g, outline_g) = (glyph(&bar), glyph(&outline));
+        let font = font_of(&[('1', &bar_g), ('0', &outline_g)]);
+        // The same bar one column to the right (halo jitter) is still a '1'.
+        let shifted: Vec<_> = (2..10).map(|y| (6, y)).collect();
+        assert_eq!(font.classify(&glyph(&shifted)), Some('1'));
+        // Two near-identical templates: a glyph between them is refused, not guessed.
+        let mut bar_plus = bar.clone();
+        bar_plus.push((6, 5));
+        let close = font_of(&[('8', &bar_g), ('9', &glyph(&bar_plus))]);
+        let mut between = bar_g.clone();
+        between[5 * GLYPH_GRID + 6] = 128;
+        assert_eq!(close.classify(&between), None);
+        assert_eq!(close.classify(&bar_g), Some('8'));
+        assert!(font.transcribe_ink(&[], 0, 0).is_empty());
+    }
+
+    #[test]
+    fn clean_and_misread_lines_parse() {
+        assert_eq!(
+            parse_position_text("Position: 83, 65, -21"),
+            Some([83, 65, -21])
+        );
+        assert_eq!(
+            parse_position_text("rosition: 83. 65. \u{2014}21"),
+            Some([83, 65, -21])
+        );
+        assert_eq!(
+            parse_position_text("Position: 348, 63, - 148"),
+            Some([348, 63, -148])
+        );
+        assert_eq!(
+            parse_position_text("Position: -1O2, 7O, 5"),
+            Some([-102, 70, 5])
+        );
+        assert_eq!(
+            parse_position_text(&position_label([1, -2, 3])),
+            Some([1, -2, 3])
+        );
+    }
+
+    #[test]
+    fn incomplete_or_implausible_lines_are_refused() {
+        // The live WinRT misreads that dropped z or garbled digits must not become a guess.
+        assert_eq!(parse_position_text("rosition: 83. 65."), None);
+        assert_eq!(parse_position_text("Position: SS,"), None);
+        assert_eq!(parse_position_text("Position: 831 SSI \u{2014}Zi"), None);
+        assert_eq!(parse_position_text("Days played: 0"), None);
+        assert_eq!(parse_position_text("Position: 1, 999, 2"), None);
+        assert_eq!(parse_position_text("Position: 1, 2, 3, 4"), None);
+    }
+
+    /// Paints `text` in a 3x5 block font as white HUD text on a gray box, frame 800x200.
+    fn hud_frame(text: &str) -> (Vec<u8>, u32, u32) {
+        // Bitmaps for the characters the tests use (3 wide, 5 tall, row-major).
+        fn bitmap(c: char) -> [u8; 15] {
+            match c {
+                '1' => [0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1],
+                '2' => [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1],
+                '3' => [1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1],
+                '-' => [0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0],
+                ',' => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0],
+                ':' => [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+                'P' => [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0],
+                'o' => [0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1],
+                's' => [0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1],
+                'i' => [0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+                't' => [0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1],
+                'n' => [0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1],
+                _ => [0; 15],
+            }
+        }
+        let (w, h, s) = (800u32, 200u32, 2u32);
+        let mut f = vec![0u8; (w * h * 4) as usize];
+        for (i, p) in f.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            let in_box = (20..36).contains(&y) && x < 180;
+            p.copy_from_slice(if in_box {
+                &[177, 151, 131, 255]
+            } else {
+                &[60, 160, 90, 255]
+            });
+        }
+        let mut cx = 2u32;
+        for c in text.chars() {
+            if c == ' ' {
+                cx += 2 * s;
+                continue;
+            }
+            let b = bitmap(c);
+            for (k, on) in b.iter().enumerate() {
+                if *on == 1 {
+                    let (gx, gy) = (k as u32 % 3, k as u32 / 3);
+                    for dy in 0..s {
+                        for dx in 0..s {
+                            let (x, y) = (cx + gx * s + dx, 23 + gy * s + dy);
+                            let i = ((y * w + x) * 4) as usize;
+                            f[i..i + 4].copy_from_slice(&[250, 250, 250, 255]);
+                        }
+                    }
+                }
+            }
+            cx += 4 * s;
+        }
+        (f, w, h)
+    }
+
+    #[test]
+    fn a_font_learned_from_labelled_frames_reads_new_values() {
+        let mut font = PositionFont::default();
+        for xyz in [[12, 3, -21], [31, 2, 13], [-3, 1, 2]] {
+            let (f, w, h) = hud_frame(&position_label(xyz));
+            assert!(font.learn(&f, w, h, &position_label(xyz)), "{xyz:?}");
+        }
+        // A value never seen as a whole, built from learned glyphs.
+        let (f, w, h) = hud_frame(&position_label([-21, 3, 32]));
+        assert_eq!(font.read(&f, w, h), Some([-21, 3, 32]));
+        // A wrong label (glyph count mismatch) teaches nothing.
+        let (f, w, h) = hud_frame(&position_label([1, 2, 3]));
+        assert!(!font.learn(&f, w, h, "Position: 11, 2, 3"));
+    }
+
+    #[test]
+    fn crop_keeps_only_text_inside_the_box_and_rejects_bad_frames() {
+        let (f, w, h) = hud_frame("Position: 1, 2, 3");
+        let (c, cw, ch) = position_ocr_crop(&f, w, h).unwrap();
+        assert_eq!((cw, ch), (200, 44));
+        let lines = segment_lines(&c, cw, ch);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].len(), "Position:1,2,3".len());
+        assert!(position_ocr_crop(&f[4..], w, h).is_none());
+    }
+}
+
+/// Manual check on saved frames: `POSITION_HUD_FRAME=<bgra> POSITION_HUD_SIZE=1280x690
+/// cargo test -p maelstrom-platform --lib position_hud::live_frame -- --ignored --nocapture`.
+#[cfg(test)]
+mod live_frame {
+    #[test]
+    #[ignore = "needs a saved frame path in POSITION_HUD_FRAME"]
+    fn reads_a_saved_frame() {
+        let path = std::env::var("POSITION_HUD_FRAME").expect("POSITION_HUD_FRAME");
+        let size = std::env::var("POSITION_HUD_SIZE").expect("POSITION_HUD_SIZE");
+        let (w, h) = size.split_once('x').expect("WxH");
+        let (w, h): (u32, u32) = (w.parse().expect("w"), h.parse().expect("h"));
+        let f = std::fs::read(&path).expect("read frame");
+        // POSITION_HUD_FULL_WIDTH set: the frame is already the HUD corner of a frame that wide.
+        let (crop, cw, ch) = match std::env::var("POSITION_HUD_FULL_WIDTH") {
+            Ok(full) => super::ink_crop(&f, w, h, w, h, full.parse().expect("full width")),
+            Err(_) => super::position_ocr_crop(&f, w, h),
+        }
+        .expect("crop");
+        std::fs::write(format!("{path}.crop_{cw}x{ch}.bgra"), &crop).expect("write crop");
+        for (i, l) in super::segment_lines(&crop, cw, ch).iter().enumerate() {
+            println!("line {i}: {} glyphs", l.len());
+        }
+        println!("winrt: {:?}", super::read_position_bgra(&f, w, h));
+    }
+}

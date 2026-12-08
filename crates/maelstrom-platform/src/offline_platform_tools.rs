@@ -339,10 +339,14 @@ fn waypoint_tool(i: &Value) -> Result<Value, String> {
     Ok(json!({ "decisions": decisions }))
 }
 
-/// `{kind:"minecraft"|"skyrim", text}`: parses config text already in memory (no file read).
+/// `{kind:"minecraft"|"minecraft-bedrock"|"skyrim", text}`: parses config text already in memory
+/// (no file read). Bedrock returns triggers (keys and mouse buttons), the others virtual keys.
 fn keybind_tool(i: &Value) -> Result<Value, String> {
     let body = text(i, "text")?;
     let map = match text(i, "kind")? {
+        "minecraft-bedrock" => {
+            return Ok(json!({ "bindings": crate::keybind_import::parse_bedrock_options(body) }))
+        }
         "minecraft" => parse_minecraft_options(body),
         "skyrim" => parse_skyrim_control_map(body),
         other => return Err(format!("unknown keybind kind '{other}'")),

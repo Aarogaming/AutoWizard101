@@ -3,6 +3,7 @@
 //! the command. They read bounded files or typed JSON, send no input and open no client; a plan
 //! is a preview to compare with the engine's real routine, never something to execute.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 
 use maelstrom_core::data_service::{CallSpec, MasterRegistry, ModuleRegistry};
@@ -26,6 +27,9 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         "core.planning.goap",
         "platform.vision.hud-scale",
         "platform.vision.ocr-words",
+        "platform.vision.position-hud",
+        "platform.learn.human-pace",
+        "platform.control.nav-controller",
     ],
 };
 
@@ -39,7 +43,8 @@ const MAX_ACTIONS: usize = 256;
 /// measured threshold; override with `--threshold`.
 const DEFAULT_CELL_DELTA: u16 = 16;
 
-/// Runs `--grid-diff`, `--hud-scale`, `--ocr-lines` or `--plan-preview`, or returns `None`
+/// Runs `--grid-diff`, `--hud-scale`, `--ocr-lines`, `--position-hud`, `--human-pace`,
+/// `--learn-position-font`, `--nav-replay` or `--plan-preview`, or returns `None`
 /// when none is asked for.
 pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, String>> {
     let flag = |name: &str| {
@@ -67,6 +72,25 @@ pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, S
         ))
     } else if let Some(frame) = flag("--ocr-lines") {
         Some(ocr_lines(frame, flag("--width"), flag("--height")))
+    } else if let Some(frame) = flag("--position-hud") {
+        Some(position_hud(
+            frame,
+            flag("--width"),
+            flag("--height"),
+            flag("--font"),
+        ))
+    } else if let Some(path) = flag("--human-pace") {
+        Some(read_text(path).map(|t| json!(crate::human_pace::human_pace_from_jsonl(&t))))
+    } else if let Some(path) = flag("--learn-position-font") {
+        Some(learn_position_font(
+            path,
+            flag("--crops"),
+            flag("--crop-size"),
+            flag("--full-width"),
+            flag("--out"),
+        ))
+    } else if let Some(path) = flag("--nav-replay") {
+        Some(read_text(path).map(|t| nav_replay(&t)))
     } else {
         flag("--plan-preview").map(|json| plan_preview(registry, json))
     }
@@ -103,6 +127,232 @@ fn ocr_lines(frame: &str, width: Option<&str>, height: Option<&str>) -> Result<V
         number(height, "--height")?,
     )?;
     Ok(json!({ "lines": lines }))
+}
+
+/// `--position-hud <bgra> --width W --height H [--font position-font.json]`: the game's
+/// on-screen coordinates, or `null`. With `--font` (a font from `--learn-position-font`, e.g.
+/// `games/minecraft/position-font.json`) the learned font reads it and a failed read reports
+/// its transcription; without it, WinRT OCR does.
+fn position_hud(
+    frame: &str,
+    width: Option<&str>,
+    height: Option<&str>,
+    font: Option<&str>,
+) -> Result<Value, String> {
+    use crate::position_hud::{position_ocr_crop, read_position_bgra, PositionFont};
+    let (bgra, w, h) = (
+        read_frame(frame)?,
+        number(width, "--width")?,
+        number(height, "--height")?,
+    );
+    let Some(font_path) = font else {
+        return Ok(json!({ "xyz": read_position_bgra(&bgra, w, h), "reader": "winrt" }));
+    };
+    let font: PositionFont = serde_json::from_str(&read_text(font_path)?)
+        .map_err(|e| format!("parse '{font_path}': {e}"))?;
+    let (crop, cw, ch) = position_ocr_crop(&bgra, w, h).ok_or("frame size does not match")?;
+    let xyz = font.read_ink(&crop, cw, ch);
+    let lines = if xyz.is_none() {
+        font.transcribe_ink(&crop, cw, ch)
+    } else {
+        Vec::new()
+    };
+    Ok(json!({ "xyz": xyz, "reader": "font", "lines": lines }))
+}
+
+/// `--learn-position-font <frames.jsonl> --crops <raw> --crop-size WxH --full-width W
+/// [--out font.json]`: learns the coordinate font from a recording.
+///
+/// `frames.jsonl` is the teach recorder's frame log; every line with an `xyz` label is a
+/// training example. `--crops` holds every video frame's top-left HUD corner as raw BGRA, one
+/// `WxH` crop per frame in video order (ffmpeg `crop`), indexed by `video_frame`.
+/// Even-numbered examples train, odd-numbered ones are a holdout: the report gives holdout
+/// accuracy against the labels, so a font is only trusted when it reads unseen frames right.
+fn learn_position_font(
+    frames_log: &str,
+    crops: Option<&str>,
+    crop_size: Option<&str>,
+    full_width: Option<&str>,
+    out: Option<&str>,
+) -> Result<Value, String> {
+    use crate::position_hud::{ink_crop, position_label, PositionFont};
+    let (cw, ch) = crop_size
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .ok_or("missing --crop-size WxH")?;
+    let full_width: u32 = number(full_width, "--full-width")?;
+    let crops_path = crops.ok_or("missing --crops <raw>")?;
+    let raw = std::fs::read(crops_path).map_err(|e| format!("read '{crops_path}': {e}"))?;
+    let mut labelled: BTreeMap<u64, [i32; 3]> = BTreeMap::new();
+    for line in read_text(frames_log)?.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let (Some(n), Some(a)) = (v["video_frame"].as_u64(), v["xyz"].as_array()) else {
+            continue;
+        };
+        let xyz: Vec<i32> = a
+            .iter()
+            .filter_map(|x| x.as_i64())
+            .map(|x| x as i32)
+            .collect();
+        if let Ok(xyz) = <[i32; 3]>::try_from(xyz) {
+            labelled.insert(n, xyz);
+        }
+    }
+    let frame_bytes = (cw * ch * 4) as usize;
+    let total = raw.len() / frame_bytes.max(1);
+    if raw.len() % frame_bytes.max(1) != 0 {
+        return Err(format!("--crops is not a whole number of {cw}x{ch} frames"));
+    }
+    // Labels whose frame is missing from the crops (a shorter extract) are dropped.
+    labelled.retain(|n, _| (*n as usize) < total);
+    let inks: Vec<Option<(Vec<u8>, u32, u32)>> = labelled
+        .keys()
+        .map(|n| {
+            let at = *n as usize * frame_bytes;
+            ink_crop(&raw[at..at + frame_bytes], cw, ch, cw, ch, full_width)
+        })
+        .collect();
+    let mut font = PositionFont::default();
+    let (mut learned, mut rejected, mut rejects) = (0u32, 0u32, Vec::new());
+    for (i, (n, xyz)) in labelled.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
+        let label = position_label(*xyz);
+        match &inks[i] {
+            Some((ink, w, h)) if font.learn_ink(ink, *w, *h, &label) => learned += 1,
+            other => {
+                rejected += 1;
+                if rejects.len() < 8 {
+                    // Glyph counts per text line, against the label's non-space length.
+                    let lines: Vec<usize> = other
+                        .as_ref()
+                        .map(|(ink, w, h)| {
+                            crate::position_hud::segment_lines(ink, *w, *h)
+                                .iter()
+                                .map(Vec::len)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let want = label.chars().filter(|c| !c.is_whitespace()).count();
+                    rejects.push(
+                        json!({ "video_frame": n, "label": label, "want": want, "lines": lines }),
+                    );
+                }
+            }
+        }
+    }
+    let (mut right, mut wrong, mut unread, mut misses) = (0u32, 0u32, 0u32, Vec::new());
+    let mut unread_samples = Vec::new();
+    for (i, (n, xyz)) in labelled.iter().enumerate().filter(|(i, _)| i % 2 == 1) {
+        match inks[i]
+            .as_ref()
+            .and_then(|(ink, w, h)| font.read_ink(ink, *w, *h))
+        {
+            Some(r) if r == *xyz => right += 1,
+            Some(r) => {
+                wrong += 1;
+                if misses.len() < 10 {
+                    misses.push(json!({ "video_frame": n, "label": xyz, "read": r }));
+                }
+            }
+            None => {
+                unread += 1;
+                // Spread over the recording, not only its first frames.
+                let sample = unread_samples.len() < 8 && unread % 12 == 1;
+                if let (true, Some((ink, w, h))) = (sample, inks[i].as_ref()) {
+                    let lines = font.transcribe_ink(ink, *w, *h);
+                    unread_samples.push(json!({ "video_frame": n, "label": xyz, "lines": lines }));
+                }
+            }
+        }
+    }
+    if let Some(out) = out {
+        let body = serde_json::to_string_pretty(&font).map_err(|e| e.to_string())?;
+        std::fs::write(out, body).map_err(|e| format!("write '{out}': {e}"))?;
+    }
+    Ok(json!({
+        "train": { "learned": learned, "rejected_count_mismatch": rejected, "rejects": rejects },
+        "characters": font.glyphs.iter().map(|(c, (_, n))| (c.to_string(), *n)).collect::<BTreeMap<_, _>>(),
+        "holdout": { "right": right, "wrong": wrong, "unread": unread, "misses": misses, "unread_samples": unread_samples },
+    }))
+}
+
+/// Recording logs (teach recorder `inputs.jsonl`/`frames.jsonl`) are bounded at 64 MiB.
+const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Reads a bounded UTF-8 log file.
+fn read_text(path: &str) -> Result<String, String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .map_err(|e| format!("open '{path}': {e}"))?
+        .take(MAX_LOG_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("read '{path}': {e}"))?;
+    if text.len() as u64 > MAX_LOG_BYTES {
+        return Err(format!("'{path}' exceeds {MAX_LOG_BYTES} bytes"));
+    }
+    Ok(text)
+}
+
+/// `--nav-replay <frames.jsonl>`: replays a recording's position track through the navigation
+/// controller's hazard check and reports every fall (a drop of more than one block between
+/// readings)
+/// and the horizontal distance covered. A reading that moved further than the player can in the
+/// time since the last accepted reading is a misread and is skipped. The allowance grows with
+/// the gap, because labelled readings are sparse (621 of 4555 frames in the owner's recording)
+/// and a fixed 8-block limit threw away real movement after long gaps.
+fn nav_replay(text: &str) -> Value {
+    /// Rounding slack (blocks) on top of the speed allowance: the HUD shows whole blocks.
+    const SLACK_BLOCKS: f64 = 2.0;
+    /// Horizontal blocks per second, above sprint-jumping (about 7).
+    const MAX_XZ_SPEED: f64 = 10.0;
+    /// Vertical blocks per second: falling reaches about 78.
+    const MAX_Y_SPEED: f64 = 80.0;
+    use crate::nav_controller::{hazard, NavObs};
+    let mut prev: Option<NavObs> = None;
+    let (mut falls, mut readings, mut skipped, mut travelled) = (Vec::new(), 0u32, 0u32, 0f64);
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(xyz) = v["xyz"].as_array().and_then(|a| {
+            let n: Vec<i32> = a
+                .iter()
+                .filter_map(|x| x.as_i64())
+                .map(|x| x as i32)
+                .collect();
+            <[i32; 3]>::try_from(n).ok()
+        }) else {
+            continue;
+        };
+        let obs = NavObs {
+            t_ms: v["t_ms"].as_u64().unwrap_or(0),
+            gameplay: true,
+            xyz: Some(xyz),
+            health: None,
+        };
+        readings += 1;
+        if let Some(p) = prev {
+            let [px, py, pz] = p.xyz.unwrap_or(xyz);
+            let dt_s = obs.t_ms.saturating_sub(p.t_ms) as f64 / 1000.0;
+            let xz = f64::from((xyz[0] - px).abs().max((xyz[2] - pz).abs()));
+            let y = f64::from((xyz[1] - py).abs());
+            if xz > SLACK_BLOCKS + dt_s * MAX_XZ_SPEED || y > SLACK_BLOCKS + dt_s * MAX_Y_SPEED {
+                skipped += 1;
+                continue;
+            }
+            travelled += f64::from(xyz[0] - px).hypot(f64::from(xyz[2] - pz));
+            if let Some(why) = hazard(&p, &obs) {
+                falls.push(
+                    json!({ "t_ms": obs.t_ms, "from": p.xyz, "to": xyz, "why": why,
+                    "frame": v["video_frame"] }),
+                );
+            }
+        }
+        prev = Some(obs);
+    }
+    json!({ "readings": readings, "skipped_ocr_jumps": skipped,
+        "horizontal_blocks": travelled, "falls": falls })
 }
 
 fn read_frame(path: &str) -> Result<Vec<u8>, String> {

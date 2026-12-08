@@ -117,9 +117,77 @@ pub fn parse_skyrim_control_map(contents: &str) -> BTreeMap<String, u32> {
     bindings
 }
 
+/// Bedrock option action -> logical action (same names as [`parse_minecraft_options`]).
+const BEDROCK_ACTIONS: &[(&str, &str)] = &[
+    ("forward", "MoveForward"),
+    ("back", "MoveBackward"),
+    ("left", "MoveLeft"),
+    ("right", "MoveRight"),
+    ("jump", "Jump"),
+    ("sneak", "Sneak"),
+    ("sprint", "Sprint"),
+    ("inventory", "OpenInventory"),
+    ("drop", "DropItem"),
+    ("attack", "Attack"),
+    ("use", "Interact"),
+];
+
+/// Parses Minecraft **Bedrock** `options.txt` `keyboard_type_0_key.<action>:<code>` lines.
+///
+/// Why: Bedrock does not use Java's `key_key.*` tokens. Positive codes are Win32 virtual keys;
+/// negative codes are mouse buttons (-99 left, -98 right, -97 middle, returned as buttons 1-3).
+/// Hand-seeded bindings were wrong here: the owner's file (2026-12-08) binds `sneak:17` (Ctrl)
+/// and `sprint:16` (Shift), the reverse of the seeded pack. The file is evidence of the player's
+/// setup, not proof the game reacts; packs still promote a binding on a measured effect.
+pub fn parse_bedrock_options(
+    contents: &str,
+) -> BTreeMap<String, maelstrom_core::mimicry::BindingTrigger> {
+    use maelstrom_core::mimicry::BindingTrigger;
+    let mut bindings = BTreeMap::new();
+    for line in contents.lines() {
+        let Some((action, code)) = line
+            .trim()
+            .strip_prefix("keyboard_type_0_key.")
+            .and_then(|r| r.split_once(':'))
+        else {
+            continue;
+        };
+        let Some(&(_, logical)) = BEDROCK_ACTIONS.iter().find(|(a, _)| *a == action) else {
+            continue;
+        };
+        let trigger = match code.trim().parse::<i32>() {
+            Ok(c) if (1..256).contains(&c) => BindingTrigger::Key(c as u32),
+            Ok(-99) => BindingTrigger::MouseButton(1),
+            Ok(-98) => BindingTrigger::MouseButton(2),
+            Ok(-97) => BindingTrigger::MouseButton(3),
+            _ => continue,
+        };
+        bindings.insert(logical.to_string(), trigger);
+    }
+    bindings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_bedrock_options_as_the_owner_has_them() {
+        use maelstrom_core::mimicry::BindingTrigger;
+        // Lines as they appear in the owner's Bedrock options.txt (2026-12-08).
+        let text = "ctrl_autojump_mouse:0\nkeyboard_type_0_key.attack:-99\nkeyboard_type_0_key.use:-98\n\
+            keyboard_type_0_key.jump:32\nkeyboard_type_0_key.sneak:17\nkeyboard_type_0_key.sprint:16\n\
+            keyboard_type_0_key.forward:87\nkeyboard_type_0_key.hotbar.1:49\nkeyboard_type_0_key.chat:abc\n";
+        let b = parse_bedrock_options(text);
+        assert_eq!(b["Sneak"], BindingTrigger::Key(17));
+        assert_eq!(b["Sprint"], BindingTrigger::Key(16));
+        assert_eq!(b["MoveForward"], BindingTrigger::Key(87));
+        assert_eq!(b["Jump"], BindingTrigger::Key(32));
+        assert_eq!(b["Attack"], BindingTrigger::MouseButton(1));
+        assert_eq!(b["Interact"], BindingTrigger::MouseButton(2));
+        // Unmapped actions (hotbar, chat) and junk codes are skipped.
+        assert_eq!(b.len(), 6);
+    }
 
     #[test]
     fn parses_minecraft_options_and_skyrim_control_map() {
