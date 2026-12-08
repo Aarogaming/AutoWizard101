@@ -84,6 +84,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::visual_invariant::REGISTRY,
     &crate::ocr_words::REGISTRY,
     &crate::hud_scale::REGISTRY,
+    &crate::icon_gauge::REGISTRY,
     &crate::wgc_capture::REGISTRY,
     &crate::win_edge_guards::REGISTRY,
     &crate::winrt_ocr::REGISTRY,

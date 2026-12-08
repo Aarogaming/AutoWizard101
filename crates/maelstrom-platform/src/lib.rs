@@ -33,6 +33,7 @@ pub mod frame_inspect;
 pub mod hardware_probe;
 #[cfg(feature = "w101-builtin")]
 pub mod host_telemetry;
+pub mod icon_gauge;
 pub mod hud_scale;
 pub mod input_lease;
 pub mod keybind_import;

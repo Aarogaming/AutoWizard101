@@ -127,20 +127,32 @@ pub fn evaluate_bar_gauge_bgra(
         let row_base = ((roi.y + dy) as usize) * (frame_w as usize) * 4;
         for dx in 0..roi.width {
             let idx = row_base + ((roi.x + dx) as usize) * 4;
-            let b = u32::from(bgra[idx]);
-            let g = u32::from(bgra[idx + 1]);
-            let r = u32::from(bgra[idx + 2]);
-            // Exact integer fixed-point form of Rec.601 `0.299*r + 0.587*g + 0.114*b > 64.0`
-            // (`299*r + 587*g + 114*b > 64_000`) and `chroma > 28` (rejects dark background
-            // and near-gray pixels with zero per-pixel floating-point conversions).
-            let luma_x1000 = 299 * r + 587 * g + 114 * b;
-            let chroma = r.max(g).max(b) - r.min(g).min(b);
-            if luma_x1000 > 64_000 && chroma > 28 {
+            // Exact integer Rec.601 `luma > 64 && chroma > 28`; the cutoffs are heuristic and
+            // must be tuned against replay fixtures (see `icon_gauge::is_active_pixel`).
+            if crate::icon_gauge::is_active_pixel(bgra[idx], bgra[idx + 1], bgra[idx + 2]) {
                 active += 1;
             }
         }
     }
     Ok(active as f64 / total as f64)
+}
+
+/// Ratio for a non-orb `bar_gauge` binding: an `"icon_row:<N>"` orientation counts filled
+/// half-icons (`icon_gauge`); any other orientation uses the pixel-ratio bar gauge.
+pub fn evaluate_line_gauge_bgra(
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    roi: SensorRoiRect,
+    orientation: &str,
+) -> Result<f64, String> {
+    match crate::icon_gauge::icons_from_orientation(orientation) {
+        Some(icons) => {
+            crate::icon_gauge::evaluate_icon_row_bgra(bgra, frame_w, frame_h, roi, icons)
+                .map(|r| r.ratio)
+        }
+        None => evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi),
+    }
 }
 
 /// Crops `roi` from `bgra` and runs `winrt_ocr::recognize_bgra_text`.
@@ -657,7 +669,7 @@ pub fn evaluate_manifest_sensors_detailed(
                             Err(e) => SensorFactValue::Unknown(e),
                         }
                     } else {
-                        match evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi) {
+                        match evaluate_line_gauge_bgra(bgra, frame_w, frame_h, roi, orientation) {
                             Ok(ratio) => SensorFactValue::Ratio(ratio),
                             Err(e) => SensorFactValue::Unknown(e),
                         }
@@ -1234,7 +1246,11 @@ impl FoveatedSensorSupervisor {
             });
 
             let val = match sensor {
-                SensorBinding::BarGauge { roi_key, .. } => match rois.get(roi_key) {
+                SensorBinding::BarGauge {
+                    roi_key,
+                    orientation,
+                    ..
+                } => match rois.get(roi_key) {
                     Some(&roi) => {
                         let sector_woke = roi_overlaps_active_sector(
                             &gate.packed_mask,
@@ -1269,7 +1285,8 @@ impl FoveatedSensorSupervisor {
                             })
                         } else {
                             roi_reads += 1;
-                            match evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi) {
+                            match evaluate_line_gauge_bgra(bgra, frame_w, frame_h, roi, orientation)
+                            {
                                 Ok(ratio) => {
                                     let mon = self
                                         .hysteresis_monitors
