@@ -102,24 +102,41 @@ never graduates on a fix alone; it still needs fresh live passes.
 Measurement names refer to existing code where it exists, and to work listed as **needs** where
 it does not. A stage cannot start until its **needs** are built and unit-tested offline.
 
-### Stage 1: keyboard path (walk forward)
+**Human pace (owner direction, 2026-12-08).** This is a human-machine interface, so the agent
+acts on a human timescale: one action, then look at the result, about a second or more between
+actions. Walking uses holds of a few hundred milliseconds, never millisecond bursts. Every graded
+frame is fresh: `grab_fresh_frame_with_timeout`, never a frame left queued in the capture pool.
+Stale frames made the first Stage 1 runs grade a real walk as "no motion" (MC-TRAIN-S1-20261208).
 
-- Trial: `MoveForward` 75 ms. Predict: forward motion. Measure: centre-region grid diff
-  (`--grid-diff`) above the idle baseline; the outer ring flows outward; hotbar and vitals ROIs
-  unchanged.
-- Control: an idle pair (no input) must show change below the threshold, or the scene is too
-  animated to grade (rain, mobs); wait and retry.
-- Pass: 3 of 3. Graduation proves SendInput keys reach Bedrock.
-- Needs: a `train` runner (see section 6) and an outward-flow check.
+### Stage 1: look (mouse only; the player does not move)
 
-### Stage 2: look
-
-- Trials: `actuate-relative-look` dx +100, then -100; dy +60, then -60.
-- Measure: horizontal or vertical image shift by phase correlation on the frame centre; the
-  return trial restores the view (diff to start below threshold).
-- Learn: pixels-per-degree for yaw and pitch at the current sensitivity (needed for dead
-  reckoning).
+- Trials: `actuate-relative-look` dx +100, then -100; dy +60, then -60, about 1 s apart.
+- Measure: horizontal or vertical image shift by phase correlation on the frame centre. The
+  return trial restores the view: the diff to the start frame is below threshold.
+- Learn: pixels per degree for yaw and pitch at the current sensitivity. Stage 2 uses these to
+  look down at the ground ahead; dead reckoning uses them for heading.
+- Comes first because looking cannot walk the player off a ledge. Walking blind did exactly that
+  in the first runs.
 - Needs: a phase-correlation shift estimator.
+
+### Stage 2: walk safely (look, then step)
+
+- **Before each step**, look ahead and down (Stage 1's pitch) at the ground in front. Step only
+  if the ground ahead looks like a surface at foot level. Do not step if the centre shows a void,
+  a sharp darkness or brightness edge where the ground should be, water or lava colours, or the
+  sky below the horizon. Look back up after checking.
+- **Hold `Sneak` while walking** until the drop-ahead check has graduated. In Minecraft,
+  sneaking stops the player at a block edge, so a missed cliff costs a stop, not a fall.
+  `Sneak` is promoted from `Candidate` here, by its measured effect: the camera drops slightly
+  while held.
+- Trial: `MoveForward` 300-600 ms (with Sneak). Predict: forward motion and the same height.
+- Measure: the on-screen `Position: x, y, z` line (OCR, top-left; the world shows coordinates).
+  The horizontal position must change and `y` must not drop. Zoom about the centre is a second
+  signal. A `y` drop is a fall: count it as a fault (section 2), even without damage.
+- Control: an idle pair (no input) must show no position change.
+- Pass: 3 of 3. Graduation proves keys reach Bedrock and the player walks without falling.
+- Needs: Position OCR reader; drop-ahead check, tested offline on frames from the first runs (the
+  hole the player fell into is recorded).
 
 ### Stage 3: control discovery
 
@@ -151,7 +168,8 @@ Each control below is added to the pack as `Unverified` and promoted by its meas
 ### Stage 5: bounded exploration
 
 - Walk and look in short legs (≤ 1 s each) inside the 32-block radius, tracking position by dead
-  reckoning (look angle from Stage 2, speed from Stage 1). Turn back at 28 blocks.
+  reckoning checked against the on-screen Position (look angle from Stage 1, speed from Stage 2).
+  Turn back at 28 blocks. Sneak stays on near any edge the drop-ahead check flags.
 - Avoid: stuck (Stage 4) and sudden darkness ahead (possible cave or drop); never walk into
   water or lava regions (colour regions ahead) until a later stage covers them.
 - Pass: 3 round trips that end within 3 blocks of the start without taking damage.
@@ -205,7 +223,7 @@ SHA-256 and the commit it was built from.
    budgets in code, grades trials, runs the fault recoveries, writes receipts, and stops only for the
    owner's hard stop or takeover.
    Offline mode replays saved frames so grading is testable without the game.
-2. Stage 1-2 measurements (outward flow, phase-correlation shift), unit-tested on recorded
+2. Stage 1-2 measurements (phase-correlation shift, Position OCR, drop-ahead check), unit-tested on recorded
    frames.
 3. Hotbar selection locator and slot-change detector (Stages 3-4).
 4. Later stages' recognisers, each built and tested offline before its stage runs live.

@@ -393,3 +393,15 @@ GEMINI-BRIEF-20261208 (Claude live-qualification brief at `b0a133d7`) | Grounded
 - **Tasks 1 and 3 (live worktree build; Minecraft 75 ms MoveForward): not started.** The owner asked to finalize first.
 - **Brief claim checked:** title-screen hotbar score 0.46 at scale 3, within the brief's 0.36-0.46 range.
 - **Brief correction:** build from HEAD, not `b0a133d7`. At `b0a133d7` the HUD regions resolve at the window-size scale (4), so the in-world phase gate fails (MC-HUD-SCALE-20261207).
+
+MC-TRAIN-S1-20261208 | Stage 1 of `docs/MINECRAFT_TRAINING_PLAN.md` (owner-approved), Play/NORMAL, run by Claude. Host: dist runner SHA-256 prefix 7caa1bd8dfca0292 (built at `7e9e60b5`); trainer `examples/mc_train.rs`. Verdict: **STALLED, not graduated. The grader was blind: it compared stale frames.** Keys do reach Bedrock.
+- The owner saw the player walk, fall down a hole and take fall damage. Health fell from 0.7 to 0.3.
+- Run 7's 1,000 ms W (`s1_run7/t001_*`) and run 6's 75 ms W showed pixel-identical before and after frames.
+- Cause: `WgcWindowCapturer::grab_frame_with_timeout` returns the *oldest* frame queued in its 2-buffer pool. A full pool drops new frames, so both frames of the pair were leftovers from seconds earlier.
+- Fix: new `grab_fresh_frame_with_timeout` discards queued frames first. The trainer and `key_probe` now use it.
+- Escape results from runs 4-5 are void for the same reason: 20 `CloseScreen` presses, each graded on a possibly stale frame.
+- An untagged `SendInput` mouse click (`menu_hop --os-input`) did resume from the pause menu: hotbar score went from 0.48 to 6.0.
+- `examples/key_probe.rs` ran once; its result is void (stale frames, and the inventory screen was open).
+- The trainer's 0.5 health floor stopped further walking, as the plan requires.
+- Owner direction (2026-12-08): act at human pace (seconds, not milliseconds), and look around with the mouse before walking, because walking off a cliff is easy to do blind.
+- The plan now orders look before walk and adds cliff safety (`docs/MINECRAFT_TRAINING_PLAN.md`, Stage 1 and Stage 2). Stage 1 restarts after the plan changes are built and tested offline.

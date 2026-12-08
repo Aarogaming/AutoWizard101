@@ -377,6 +377,33 @@ impl WgcWindowCapturer {
         }
         Ok((None, waited_ms))
     }
+
+    /// Like [`Self::grab_frame_with_timeout`], but the frame is guaranteed to be presented after
+    /// this call: every frame already queued in the pool is closed unread first.
+    ///
+    /// Why: `TryGetNextFrame` returns the *oldest* queued frame, and a full pool drops new ones,
+    /// so after any pause in reading, the "next" frame can be seconds old. Live on 2026-12-08
+    /// (MC-TRAIN-S1-20261208) a before/after pair around a 1 s `W` hold were both such leftovers:
+    /// pixel-identical while the player actually walked off a ledge. Grading an action from
+    /// frames needs this method; callers that only want "some recent frame" can keep the old one.
+    pub fn grab_fresh_frame_with_timeout(
+        &self,
+        timeout_ms: u64,
+    ) -> Result<(Option<WgcFrame>, u64), String> {
+        // The pool holds WGC_FRAME_POOL_BUFFERS frames at most; the bound only guards a pool
+        // that refills faster than it is drained.
+        for _ in 0..=WGC_FRAME_POOL_BUFFERS * 2 {
+            match self.frame_pool.TryGetNextFrame() {
+                Ok(f) => {
+                    let _ = f.Close();
+                }
+                // S_OK with a null frame: the pool is empty.
+                Err(e) if e.code().0 == 0 => break,
+                Err(e) => return Err(format!("TryGetNextFrame: {e}")),
+            }
+        }
+        self.grab_frame_with_timeout(timeout_ms)
+    }
 }
 
 #[cfg(windows)]

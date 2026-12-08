@@ -1,5 +1,10 @@
 //! Minecraft live trainer for `docs/MINECRAFT_TRAINING_PLAN.md` (owner-approved 2026-12-08).
 //!
+//! Status: `--stage 1` here is the walk-forward trial, which the plan (revised 2026-12-08 after
+//! the player walked off a ledge) now runs as Stage 2, after mouse look, with Sneak held and a
+//! drop-ahead look before each step. Do not run it live until the look stage and the drop-ahead
+//! check exist; frames are now fresh (`grab_fresh_frame_with_timeout`).
+//!
 //! Drives one stage at a time against the resident `--serve-pipe --with-ll-hooks` host, which is
 //! the single input owner: this process never sends game input itself. It only observes (its own
 //! WGC capture), asks the host to act (`lease-acquire`, `actuate-manifest-action`,
@@ -9,7 +14,7 @@
 //!
 //! Usage: `mc_train --hwnd <HWND> --stage 1 --out <dir> [--runner <maelstrom-runner.exe>]
 //!         [--hold-ms 75] [--games-dir games]`. Sessions start only after the
-//! owner has been idle 2 min (Bedrock takes input only while focused); owner input ends the
+//! owner has been idle 3 s (Bedrock takes input only while focused); owner input ends the
 //! session, an Escape hard stop ends training.
 //!        `mc_train --grade-zoom <before.gray> <after.gray> <W> <H>` (offline grader check)
 
@@ -37,6 +42,10 @@ const MIN_ZOOM_GAIN: f64 = 0.08;
 /// Consecutive passes that graduate a stage, consecutive failures that stall it (plan section 2).
 const GRADUATE_AFTER: u32 = 3;
 const STALL_AFTER: u32 = 5;
+/// Escape hold for screen recovery. Run 4 (2026-12-08) sent ten 0 ms taps and the pause menu
+/// never closed: Bedrock samples key state per frame, so a tap shorter than a frame can be lost.
+/// 80 ms spans several frames even at 30 fps.
+const ESC_HOLD_MS: u64 = 80;
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -47,7 +56,21 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 /// One request per connection, 4-byte LE length framing (the host's `JobDeckWire`).
 fn pipe_call(pipe: &str, req: &Value) -> Result<Value, Box<dyn Error>> {
     let path = format!(r"\\.\pipe\{pipe}");
-    let mut p = fs::OpenOptions::new().read(true).write(true).open(&path)?;
+    // The host re-creates its pipe instance between requests; "busy" (231) or "not found" (2)
+    // right after a previous call or at startup clears within milliseconds, so retry for 5 s.
+    let started = Instant::now();
+    let mut p = loop {
+        match fs::OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(p) => break p,
+            Err(e)
+                if matches!(e.raw_os_error(), Some(231) | Some(2))
+                    && started.elapsed() < Duration::from_secs(5) =>
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     let body = serde_json::to_vec(req)?;
     p.write_all(&(body.len() as u32).to_le_bytes())?;
     p.write_all(&body)?;
@@ -154,7 +177,7 @@ impl Observer {
     fn observe(&self) -> Result<Obs, Box<dyn Error>> {
         let f = self
             .cap
-            .grab_frame_with_timeout(2000)?
+            .grab_fresh_frame_with_timeout(2000)?
             .0
             .ok_or("no fresh frame")?;
         let (rois, _) = resolve_hud_rois(&self.calib, &f.bgra, f.width, f.height, None)?;
@@ -257,7 +280,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let verdict = 'training: loop {
         // A session starts only when the owner has left the PC alone: Bedrock takes input only
         // while focused, so taking focus while the owner works would steal their keystrokes.
-        wait_for_owner_idle(Duration::from_secs(OWNER_IDLE_SECS));
+        wait_for_owner_idle(Duration::from_millis(OWNER_IDLE_MS));
         session += 1;
         let host_dir = out.join(format!("host_s{session:02}"));
         let mut host = Host::start(&runner, &games, &host_dir)?;
@@ -310,7 +333,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &host.pipe,
                         &json!({"command": "actuate-manifest-action",
                         "slug": "minecraft", "hwnd": hwnd, "action_id": "CloseScreen",
-                        "dry_run": false, "wait_for_focus_ms": 5000}),
+                        "dry_run": false, "hold_ms": ESC_HOLD_MS, "wait_for_focus_ms": 5000}),
                     )?;
                     let _ = pipe_call(&host.pipe, &json!({"command": "lease-release"}))?;
                     let cleanup = pipe_call(
@@ -420,13 +443,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Owner idle time required before a session takes focus.
-const OWNER_IDLE_SECS: u64 = 120;
+/// Owner idle time before a session takes focus: the 3 s sustained-quiet rule AGENTS.md uses
+/// for NORMAL auto-resume.
+const OWNER_IDLE_MS: u64 = 3_000;
 /// Session budget from the plan (30 min), then a clean stop and a fresh session.
 const SESSION_SECS: u64 = 30 * 60;
 
 /// Blocks until no keyboard or mouse input has reached Windows for `idle`. Polls
-/// `GetLastInputInfo` every 5 s and restarts the clock whenever its timestamp changes, so no
+/// `GetLastInputInfo` every 250 ms and restarts the clock whenever its timestamp changes, so no
 /// tick-count arithmetic is needed.
 fn wait_for_owner_idle(idle: Duration) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
@@ -441,7 +465,7 @@ fn wait_for_owner_idle(idle: Duration) {
     };
     let (mut seen, mut since) = (last(), Instant::now());
     while since.elapsed() < idle {
-        thread::sleep(Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(250));
         let now = last();
         if now != seen {
             (seen, since) = (now, Instant::now());
@@ -455,6 +479,16 @@ struct Host {
     child: std::process::Child,
     stop_file: PathBuf,
     pipe: String,
+}
+
+/// Any exit path (graduation, stall, error) stops the host, so it never outlives the trainer
+/// holding hooks or a lease.
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            self.stop();
+        }
+    }
 }
 
 impl Host {
