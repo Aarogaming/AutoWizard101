@@ -111,6 +111,7 @@ pub mod universal_goal;
 pub mod viewport_grid;
 pub mod virtual_patch;
 pub mod vlm_som_compositor;
+pub mod wasd_modulator;
 #[path = "../../../MaelstromNavigation/rust/core_waypoint_feedback.rs"]
 pub mod waypoint_feedback;
 pub mod windowed_watchdog;

@@ -109,6 +109,8 @@ pub fn classify_host_command_privilege(cmd: &str) -> RemotePrivilegeCeiling {
         | "sqcf-generate"
         | "gamer-governor-eval"
         | "markov-troubleshoot-eval"
+        | "probe-hud-phase"
+        | "probe-visual-invariant"
         | "pause"
         | "stop" => RemotePrivilegeCeiling::ObserveOnly,
         "steward-route-eval"

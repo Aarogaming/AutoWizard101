@@ -1130,6 +1130,80 @@ impl FailSafeInputActuator {
         Ok(clock_ms().saturating_sub(start).max(hold_ms))
     }
 
+    /// Dispatches a `KeyUp`-first sequence of [`maelstrom_core::wasd_modulator::KeyChordEdge`]s
+    /// produced by [`maelstrom_core::wasd_modulator::WasdSigmaDeltaModulator`], releasing all held
+    /// inputs immediately if any edge fails or `lease` expires (`PROP-WASD-SIGMADELTA-01`).
+    pub fn dispatch_wasd_chord_edges_with_lease(
+        &self,
+        hwnd: u64,
+        edges: &[maelstrom_core::wasd_modulator::KeyChordEdge],
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<usize, PlatformError> {
+        let mut sent = 0usize;
+        for edge in edges {
+            let ev = if edge.is_down {
+                InputEvent::KeyDown {
+                    key_code: u32::from(edge.vk),
+                }
+            } else {
+                InputEvent::KeyUp {
+                    key_code: u32::from(edge.vk),
+                }
+            };
+            if let Err(err) = self.dispatch_with_lease(hwnd, &ev, lease, now_ms) {
+                let _ = self.release_all_held(hwnd);
+                return Err(err);
+            }
+            sent += 1;
+        }
+        Ok(sent)
+    }
+
+    /// Dispatches a lease-guarded long-hover client click (`MouseMove` -> 3 subtle relative hover
+    /// motion wiggles `[(2, 0), (-2, 1), (0, -1)]` -> `MouseDown` -> `120 ms` dwell -> `MouseUp`),
+    /// ported into the single authoritative actuator from `MC-MENU-HOP-20261207` for game menus
+    /// (such as Minecraft Bedrock) that update hover focus only on motion events.
+    pub fn dispatch_long_hover_client_click(
+        &self,
+        hwnd: u64,
+        client_x: i32,
+        client_y: i32,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(), PlatformError> {
+        self.dispatch_with_lease(
+            hwnd,
+            &InputEvent::MouseMove {
+                x: client_x,
+                y: client_y,
+            },
+            lease,
+            now_ms,
+        )?;
+        for (dx, dy) in [(2, 0), (-2, 1), (0, -1)] {
+            if should_abort() {
+                let _ = self.release_all_held(hwnd);
+                return Err(PlatformError::AccessDenied(
+                    "long-hover click aborted before button down".into(),
+                ));
+            }
+            self.sleep_step_ms(40);
+            self.dispatch_relative_look(hwnd, dx, dy, lease, now_ms)?;
+        }
+        self.sleep_step_ms(40);
+        self.dispatch_with_lease(hwnd, &InputEvent::MouseDown { button: 0 }, lease, now_ms)?;
+        self.sleep_step_ms(60);
+        if let Err(err) =
+            self.dispatch_with_lease(hwnd, &InputEvent::MouseUp { button: 0 }, lease, now_ms)
+        {
+            let _ = self.release_all_held(hwnd);
+            return Err(err);
+        }
+        Ok(())
+    }
+
     /// Dispatches a batch of events sequentially.
     ///
     /// Halts and executes `release_all_held` immediately upon the first failure.

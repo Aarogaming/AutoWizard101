@@ -1155,6 +1155,10 @@ pub struct RustJobDeckHost {
     onboarding_fsm: Option<maelstrom_core::engine_profiler::OnboardingFsm>,
     /// Fixed-arena Quotiented Action-Conditioned Markov Troubleshooter (`PROP-GAMER-MARKOV-BRAIN-01`).
     markov_brain: Box<maelstrom_core::markov_troubleshooter::MarkovTroubleshooter>,
+    /// 2-axis H-Bridge `WASD` Sigma-Delta modulator (`PROP-WASD-SIGMADELTA-01`).
+    wasd_modulator: maelstrom_core::wasd_modulator::WasdSigmaDeltaModulator,
+    /// View-C `8 × 3` directional inertia/slip pre-warper (`PROP-WASD-SIGMADELTA-01`).
+    directional_bias: Box<maelstrom_core::wasd_modulator::DirectionalBiasTable>,
 }
 
 /// Provenance-bound context facts (`zone`, `in_combat`, `position`) captured in a single
@@ -1314,6 +1318,10 @@ impl RustJobDeckHost {
             onboarding_fsm: None,
             markov_brain: Box::new(
                 maelstrom_core::markov_troubleshooter::MarkovTroubleshooter::new(),
+            ),
+            wasd_modulator: maelstrom_core::wasd_modulator::WasdSigmaDeltaModulator::default(),
+            directional_bias: Box::new(
+                maelstrom_core::wasd_modulator::DirectionalBiasTable::default(),
             ),
         })
     }
@@ -6018,6 +6026,7 @@ impl RustJobDeckHost {
                 {
                     self.wgc_capturer = None;
                 }
+                let _ = self.wasd_modulator.reset();
                 self.emergency_release_live_inputs();
                 if let Some(lease) = self.lease.take() {
                     let _ = lease.release();
@@ -6957,6 +6966,7 @@ impl RustJobDeckHost {
                 let receipt = execute_boss_key_teardown(&mut self.content_gate_mode);
                 self.stopped = true;
                 self.paused = true;
+                let _ = self.wasd_modulator.reset();
                 self.emergency_release_live_inputs();
                 self.dispatch_supervisor.stop(now_ms as f64);
                 self.lease = None;
@@ -8834,6 +8844,478 @@ impl RustJobDeckHost {
                         serde_json::json!({ "ok": false, "error": e }).to_string()
                     }
                 }
+            }
+            "wasd-modulate-step" => {
+                use maelstrom_core::engine_profiler::ControlTopology;
+                use maelstrom_core::wasd_modulator::{
+                    split_heading_for_topology, PaceGear, PlanarMoveIntent, VectorModulatorConfig,
+                };
+
+                if parsed
+                    .get("reset")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    let (edges, edge_len) = self.wasd_modulator.reset();
+                    self.emergency_release_live_inputs();
+                    return serde_json::json!({
+                        "ok": true,
+                        "reset": true,
+                        "chord": self.wasd_modulator.last_chord(),
+                        "edges": &edges[..edge_len],
+                    })
+                    .to_string();
+                }
+
+                if let Some(nudge) = parsed.get("nudge_understeer") {
+                    let oct = nudge.get("octant").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let band = nudge
+                        .get("speed_band")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1) as usize;
+                    let permille = nudge
+                        .get("understeer_permille")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0) as i16;
+                    self.directional_bias
+                        .nudge_from_understeer(oct, band, permille);
+                }
+
+                let gear: PaceGear = parsed
+                    .get("pace_gear")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let cfg: VectorModulatorConfig = parsed
+                    .get("config")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let dither = parsed
+                    .get("dither_q15")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0) as i16;
+
+                let (gaze_yaw_delta_rad, intent) =
+                    if let Some(h_err) = parsed.get("heading_error_rad").and_then(|v| v.as_f64()) {
+                        let topology: ControlTopology = parsed
+                            .get("topology")
+                            .and_then(|v| serde_json::from_value(v.clone()).ok())
+                            .unwrap_or(ControlTopology::FirstOrThirdPersonGazeLock);
+                        let throttle = parsed
+                            .get("throttle_norm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(1.0) as f32;
+                        let lat_off = parsed
+                            .get("lateral_offset_norm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0) as f32;
+                        let deadband = parsed
+                            .get("foveal_deadband_rad")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0785) as f32;
+                        let locked = parsed
+                            .get("combat_target_lock")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let split = split_heading_for_topology(
+                            topology,
+                            h_err as f32,
+                            throttle,
+                            lat_off,
+                            deadband,
+                            locked,
+                            gear,
+                        );
+                        (split.gaze_yaw_delta_rad, split.planar_intent)
+                    } else {
+                        let sx = parsed
+                            .get("strafe_x_q15")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0) as i16;
+                        let fy = parsed
+                            .get("forward_y_q15")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0) as i16;
+                        (
+                            0.0_f32,
+                            PlanarMoveIntent {
+                                strafe_x_q15: sx,
+                                forward_y_q15: fy,
+                                pace_gear: gear,
+                            },
+                        )
+                    };
+
+                let prev_chord = self.wasd_modulator.last_chord();
+                let next_chord = self.wasd_modulator.step_with_bias(
+                    intent,
+                    &cfg,
+                    Some(&self.directional_bias),
+                    dither,
+                );
+                let (edges, edge_len) = next_chord.diff_edges_from(prev_chord);
+                let (stick_lx, stick_ly) = intent.to_gamepad_left_stick_i16();
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+
+                if !dry_run {
+                    if self.stopped || self.paused || self.lease.is_none() || self.ll_latched() {
+                        let _ = self.wasd_modulator.reset();
+                        self.emergency_release_live_inputs();
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "host-not-leased-or-halted-for-live-wasd"
+                        })
+                        .to_string();
+                    }
+                    let hwnd = parsed
+                        .get("hwnd")
+                        .and_then(|v| v.as_u64())
+                        .or(self.connected_hwnd)
+                        .unwrap_or(0);
+                    let slug = parsed
+                        .get("slug")
+                        .and_then(|v| v.as_str())
+                        .or(self.selected_workspace.as_deref())
+                        .unwrap_or("");
+                    let manifest = match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    };
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        let _ = self.wasd_modulator.reset();
+                        self.emergency_release_live_inputs();
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
+                    let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                        self.lease_generation.max(1),
+                        "rust-job-deck-host-wasd-modulator",
+                        now_ms,
+                        5_000,
+                    );
+                    if let Err(err) = self.live_actuator.dispatch_wasd_chord_edges_with_lease(
+                        hwnd,
+                        &edges[..edge_len],
+                        &lease_tok,
+                        now_ms,
+                    ) {
+                        let _ = self.wasd_modulator.reset();
+                        return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                            .to_string();
+                    }
+                }
+
+                serde_json::json!({
+                    "ok": true,
+                    "dry_run": dry_run,
+                    "gaze_yaw_delta_rad": gaze_yaw_delta_rad,
+                    "gamepad_left_stick": [stick_lx, stick_ly],
+                    "chord": next_chord,
+                    "edges": &edges[..edge_len],
+                })
+                .to_string()
+            }
+            "probe-hud-phase" => {
+                use crate::adapter_sensors::{
+                    detect_phase_references, evaluate_manifest_sensors, parse_hud_calib_rois,
+                    slot_row_evidence_bgra,
+                };
+                use crate::hud_scale::{detect_hud_scale, DEFAULT_SCALES};
+
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("minecraft");
+                let Some(games_dir) = self.mcp.games_dir() else {
+                    return serde_json::json!({ "ok": false, "error": "games_dir not bound" })
+                        .to_string();
+                };
+                let pack_dir = games_dir.join(slug);
+                let manifest = match self.mcp.read_workspace_manifest(slug) {
+                    Ok(m) => m,
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                let calib = match std::fs::read_to_string(pack_dir.join("hud-calib.json")) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("read hud-calib.json: {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                let inline_w = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let inline_h = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let frame_opt: Option<(Vec<u8>, u32, u32)> =
+                    if let Some(arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
+                        Some((
+                            arr.iter()
+                                .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                .collect(),
+                            inline_w,
+                            inline_h,
+                        ))
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            self.wgc_capturer.as_ref().and_then(|cap| {
+                                cap.grab_fresh_frame_with_timeout(2_000)
+                                    .ok()
+                                    .and_then(|(f, _)| f.map(|fr| (fr.bgra, fr.width, fr.height)))
+                            })
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            None
+                        }
+                    };
+                let Some((bgra, w, h)) = frame_opt else {
+                    return serde_json::json!({ "ok": false, "error": "missing-frame" })
+                        .to_string();
+                };
+                let explicit_scale = parsed
+                    .get("ui_scale")
+                    .and_then(|v| v.as_u64())
+                    .map(|s| s as u32);
+                let detected = match explicit_scale {
+                    Some(_) => None,
+                    None => match detect_hud_scale(&calib, &bgra, w, h, DEFAULT_SCALES) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    },
+                };
+                let rois = match &detected {
+                    Some(d) => d.rois.clone(),
+                    None => match parse_hud_calib_rois(&calib, w, h, explicit_scale) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    },
+                };
+                let hotbar = rois
+                    .get("hud.hotbar")
+                    .map(|r| slot_row_evidence_bgra(&bgra, w, h, *r, 9).ok());
+                let readings = evaluate_manifest_sensors(&manifest, &rois, &bgra, w, h);
+                serde_json::json!({
+                    "ok": true,
+                    "width": w,
+                    "height": h,
+                    "ui_scale_detected": detected.as_ref().map(|d| d.ui_scale),
+                    "hotbar_evidence": hotbar,
+                    "phase_references": detect_phase_references(&rois, &bgra, w, h, 0),
+                    "readings": readings,
+                })
+                .to_string()
+            }
+            "probe-visual-invariant" => {
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let alpha = parsed.get("alpha").and_then(|v| v.as_f64()).unwrap_or(0.35);
+                let frames_owned: Vec<Vec<u8>> = parsed
+                    .get("frames_bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|burst| {
+                        burst
+                            .iter()
+                            .filter_map(|f| {
+                                f.as_array().map(|px| {
+                                    px.iter()
+                                        .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                        .collect::<Vec<u8>>()
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let refs: Vec<&[u8]> = frames_owned.iter().map(Vec::as_slice).collect();
+                match crate::calibration_runner::evaluate_stacked_invariant_exposure(
+                    &refs, width, height, alpha,
+                ) {
+                    Ok(report) => serde_json::json!({
+                        "ok": true,
+                        "report": report,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "probe-key-encoding" => {
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let before: Vec<u8> = parsed
+                    .get("before_bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let after: Vec<u8> = parsed
+                    .get("after_bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match crate::calibration_runner::hotbar_selection_diff_bgra(
+                    &before, &after, width, height,
+                ) {
+                    Ok(diff) => serde_json::json!({
+                        "ok": true,
+                        "hotbar_diff": diff,
+                        "selection_moved": diff >= 2.5,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "menu-hop" => {
+                let label = parsed.get("label").and_then(|v| v.as_str()).unwrap_or("");
+                let stack: Vec<String> = parsed
+                    .get("stack")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let expect_labels: Vec<String> = parsed
+                    .get("expect_labels")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let gone_labels: Vec<String> = parsed
+                    .get("gone_labels")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if crate::calibration_runner::is_prohibited_menu_label(label) {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("menu label '{label}' is blocked by keep_out safety floor")
+                    })
+                    .to_string();
+                }
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let before: Vec<u8> = parsed
+                    .get("before_bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let resolved = if let Some(pair) = parsed
+                    .get("resolved_center_px")
+                    .and_then(|v| v.as_array())
+                    .filter(|pair| dry_run && pair.len() == 2)
+                {
+                    let cx = pair.first().and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let cy = pair.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    Ok(([cx, cy], "dry-run-fixture"))
+                } else {
+                    crate::calibration_runner::resolve_menu_label_frame_center_with_stack(
+                        &before, width, height, label, &stack,
+                    )
+                };
+                let ([fx, fy], provenance) = match resolved {
+                    Ok(r) => r,
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                if !dry_run {
+                    if self.stopped || self.paused || self.lease.is_none() || self.ll_latched() {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "host-not-leased-or-halted-for-live-menu-hop"
+                        })
+                        .to_string();
+                    }
+                    let hwnd = parsed
+                        .get("hwnd")
+                        .and_then(|v| v.as_u64())
+                        .or(self.connected_hwnd)
+                        .unwrap_or(0);
+                    let slug = parsed
+                        .get("slug")
+                        .and_then(|v| v.as_str())
+                        .or(self.selected_workspace.as_deref())
+                        .unwrap_or("");
+                    let manifest = match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    };
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
+                    let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                        self.lease_generation.max(1),
+                        "rust-job-deck-host-menu-hop",
+                        now_ms,
+                        5_000,
+                    );
+                    if let Err(err) = self.live_actuator.dispatch_long_hover_client_click(
+                        hwnd,
+                        fx as i32,
+                        fy as i32,
+                        &lease_tok,
+                        now_ms,
+                        || self.stopped || self.paused || self.ll_latched(),
+                    ) {
+                        return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                            .to_string();
+                    }
+                }
+                let labels_after: Vec<String> = parsed
+                    .get("labels_after")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let hop_verified = crate::calibration_runner::verify_menu_hop_labels(
+                    &labels_after,
+                    &expect_labels,
+                    &gone_labels,
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "dry_run": dry_run,
+                    "label": label,
+                    "center_px": [fx, fy],
+                    "target_provenance": provenance,
+                    "hop_verified": hop_verified,
+                })
+                .to_string()
             }
             _ => route_deck_command(request_json),
         }
@@ -16612,5 +17094,53 @@ mod tests {
         ))
         .expect("gw_bad");
         assert_eq!(gw_bad["ok"], false);
+
+        // 8. PROP-WASD-SIGMADELTA-01 + P-48 retired example host probes (wasd-modulate-step, menu-hop, probes).
+        let wasd_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"wasd-modulate-step","dry_run":true,"heading_error_rad":0.3927,"throttle_norm":1.0,"combat_target_lock":true,"pace_gear":"Sprint"}"#,
+            295,
+        ))
+        .expect("wasd_rep");
+        assert_eq!(wasd_rep["ok"], true, "{wasd_rep}");
+        assert_eq!(wasd_rep["chord"]["w"], true);
+        assert_eq!(wasd_rep["chord"]["sprint_mod"], true);
+
+        let wasd_rst: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"wasd-modulate-step","reset":true}"#, 296),
+        )
+        .expect("wasd_rst");
+        assert_eq!(wasd_rst["ok"], true);
+        assert_eq!(wasd_rst["chord"]["w"], false);
+
+        // Prohibited keep_out menu-hop fails closed; safe dry-run menu-hop verifies expect/gone labels.
+        let hop_blocked: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"menu-hop","label":"Delete World","dry_run":true}"#,
+            297,
+        ))
+        .expect("hop_blocked");
+        assert_eq!(hop_blocked["ok"], false);
+
+        let hop_ok: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"menu-hop","label":"Play","dry_run":true,"resolved_center_px":[420,540],"labels_after":["Worlds"],"expect_labels":["Worlds"],"gone_labels":["Play"]}"#,
+            298,
+        ))
+        .expect("hop_ok");
+        assert_eq!(hop_ok["ok"], true, "{hop_ok}");
+        assert_eq!(hop_ok["hop_verified"], true);
+
+        let inv_rep: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "probe-visual-invariant",
+                    "width": w,
+                    "height": h,
+                    "frames_bgra": [&before, &after_fwd],
+                })
+                .to_string(),
+                299,
+            ),
+        )
+        .expect("inv_rep");
+        assert_eq!(inv_rep["ok"], true, "{inv_rep}");
     }
 }

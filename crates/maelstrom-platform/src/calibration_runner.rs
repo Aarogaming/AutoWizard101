@@ -645,6 +645,208 @@ pub fn resolve_menu_label_frame_center(
     crate::ocr_words::label_center(&lines, label)
 }
 
+/// Resolves a safe menu button center with an optional vertical button `stack` layout-elimination
+/// fallback (ported from `examples/menu_hop.rs`, `MC-MENU-HOP-20261207`), returning `(center_px, provenance)`.
+pub fn resolve_menu_label_frame_center_with_stack(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    label: &str,
+    stack: &[String],
+) -> Result<([u32; 2], &'static str), String> {
+    if is_prohibited_menu_label(label) {
+        return Err(format!(
+            "menu label '{label}' is blocked by keep_out safety floor"
+        ));
+    }
+    if let Ok(c) = resolve_menu_label_frame_center(bgra, width, height, label) {
+        return Ok((c, "ocr"));
+    }
+    let lines = crate::ocr_words::recognize_lines_tiled(bgra, width, height)?;
+    if let Some(c) = infer_menu_label_from_stack(&lines, label, stack) {
+        return Ok((c, "layout-inferred"));
+    }
+    Err(format!(
+        "menu label '{label}' not resolved by OCR or stack inference"
+    ))
+}
+
+/// Infers the pixel center of an unread button `label` inside a known ordered vertical button
+/// `stack` (e.g. `["Play", "Settings", "Marketplace"]`) when an adjacent neighbor button was read
+/// and exactly one aligned unlabeled box sits in `label`'s expected slot (`MC-MENU-HOP-20261207`).
+#[must_use]
+pub fn infer_menu_label_from_stack(
+    lines: &[crate::ocr_words::OcrLine],
+    label: &str,
+    stack: &[String],
+) -> Option<[u32; 2]> {
+    if is_prohibited_menu_label(label) {
+        return None;
+    }
+    let idx = stack.iter().position(|s| s.eq_ignore_ascii_case(label))?;
+    let mut candidates: [(i32, Option<usize>); 2] =
+        [(1, idx.checked_add(1)), (-1, idx.checked_sub(1))];
+    for (dir, maybe_n) in &mut candidates {
+        let Some(n) = *maybe_n else {
+            continue;
+        };
+        let Some(neighbour) = stack.get(n) else {
+            continue;
+        };
+        let Some(anchor) = lines
+            .iter()
+            .find(|l| l.text.eq_ignore_ascii_case(neighbour))
+        else {
+            continue;
+        };
+        let [al, at, ar, ab] = anchor.bounds;
+        let height = ab.saturating_sub(at);
+        let hits: Vec<&crate::ocr_words::OcrLine> = lines
+            .iter()
+            .filter(|l| l.text.trim().is_empty())
+            .filter(|l| {
+                let [l0, t0, r0, b0] = l.bounds;
+                let aligned = l0.abs_diff(al) <= 6 && r0.abs_diff(ar) <= 6;
+                let adjacent = if *dir == 1 {
+                    b0 <= at && (at - b0) <= height
+                } else {
+                    t0 >= ab && (t0 - ab) <= height
+                };
+                aligned && adjacent && (b0.saturating_sub(t0)).abs_diff(height) <= 6
+            })
+            .collect();
+        if let [only] = hits.as_slice() {
+            let [l, t, r, b] = only.bounds;
+            return Some([l + (r - l) / 2, t + (b - t) / 2]);
+        }
+    }
+    None
+}
+
+/// Verifies a menu transition from post-click OCR `labels_after`, requiring at least one positive
+/// (`expect_labels`) or negative (`gone_labels`) assertion, every expected label present, and every
+/// gone label absent (`MC-MENU-HOP-20261207`).
+#[must_use]
+pub fn verify_menu_hop_labels(
+    labels_after: &[String],
+    expect_labels: &[String],
+    gone_labels: &[String],
+) -> bool {
+    if expect_labels.is_empty() && gone_labels.is_empty() {
+        return false;
+    }
+    let seen = |want: &str| labels_after.iter().any(|x| x.eq_ignore_ascii_case(want));
+    expect_labels.iter().all(|l| seen(l)) && gone_labels.iter().all(|l| !seen(l))
+}
+
+/// Computes mean absolute grayscale delta across the universal bottom-center hotbar band
+/// (`y in 91%..100%`, `x in 33%..67%`), ported from retired `examples/key_probe.rs` so keyboard
+/// encoding probes run strictly inside `RustJobDeckHost`.
+pub fn hotbar_selection_diff_bgra(
+    before_bgra: &[u8],
+    after_bgra: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<f64, String> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|p| p.checked_mul(4))
+        .ok_or_else(|| String::from("frame overflow"))?;
+    if width < 6 || height < 12 || before_bgra.len() != expected || after_bgra.len() != expected {
+        return Err(String::from("invalid bgra dimensions for hotbar diff"));
+    }
+    let (mut s, mut n) = (0u64, 0u64);
+    for y in (height * 91 / 100)..height {
+        for x in (width / 3)..(width * 2 / 3) {
+            let i = ((y * width + x) * 4) as usize;
+            let ga = (u32::from(before_bgra[i])
+                + u32::from(before_bgra[i + 1]) * 2
+                + u32::from(before_bgra[i + 2]))
+                / 4;
+            let gb = (u32::from(after_bgra[i])
+                + u32::from(after_bgra[i + 1]) * 2
+                + u32::from(after_bgra[i + 2]))
+                / 4;
+            s += u64::from(ga.abs_diff(gb));
+            n += 1;
+        }
+    }
+    Ok(s as f64 / (n.max(1) as f64))
+}
+
+/// Summary comparing box-window [`crate::visual_invariant::invariant_mask`] against constant-memory
+/// running-alpha stacked exposure (ported from retired `examples/exposure_experiment.rs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackedInvariantReport {
+    /// Frame count evaluated (`>= 2`).
+    pub frame_count: usize,
+    /// Changed permille from exact box-window `invariant_mask`.
+    pub box_changed_permille: u16,
+    /// Whether box-window motion exceeded the conclusive background-change floor.
+    pub box_conclusive: bool,
+    /// Count of `GRID × GRID` cells classified as stable UI by running-alpha stacked blend.
+    pub stacked_stable_cells: usize,
+    /// Count of `GRID × GRID` cells classified as stable UI by exact box-window `invariant_mask`.
+    pub box_stable_cells: usize,
+}
+
+/// Evaluates both exact box-window [`crate::visual_invariant::invariant_mask`] and constant-memory
+/// running-alpha stacked cell stability over a burst of BGRA frames (`MC-EXPOSURE-20261207`).
+pub fn evaluate_stacked_invariant_exposure(
+    frames: &[&[u8]],
+    width: u32,
+    height: u32,
+    alpha: f64,
+) -> Result<StackedInvariantReport, String> {
+    use crate::visual_invariant::{invariant_mask, GRID, STABLE_RANGE_MAX};
+    let mask = invariant_mask(frames, width, height)?;
+    let (w, h) = (width as usize, height as usize);
+    let blend = alpha.clamp(0.02, 0.95);
+
+    let cell_luma = |bgra: &[u8]| -> Vec<f64> {
+        let mut sum = vec![0.0_f64; GRID * GRID];
+        let mut cnt = vec![0.0_f64; GRID * GRID];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let l = 0.114 * f64::from(bgra[i])
+                    + 0.587 * f64::from(bgra[i + 1])
+                    + 0.299 * f64::from(bgra[i + 2]);
+                let c = (y * GRID / h) * GRID + (x * GRID / w);
+                sum[c] += l;
+                cnt[c] += 1.0;
+            }
+        }
+        sum.iter().zip(&cnt).map(|(s, k)| s / k.max(1.0)).collect()
+    };
+
+    let mut mean = cell_luma(frames[0]);
+    let mut dev = vec![0.0_f64; GRID * GRID];
+    for f in &frames[1..] {
+        let cur = cell_luma(f);
+        for c in 0..(GRID * GRID) {
+            let d = (cur[c] - mean[c]).abs();
+            mean[c] += blend * (cur[c] - mean[c]);
+            dev[c] = (1.0 - blend) * dev[c] + blend * d;
+        }
+    }
+    let thresh = f64::from(STABLE_RANGE_MAX) * 0.35;
+    let stacked_stable_cells = dev.iter().filter(|&&d| d <= thresh).count();
+    let box_stable_cells = mask
+        .ascii()
+        .iter()
+        .map(|row| row.chars().filter(|&ch| ch == '#').count())
+        .sum();
+
+    Ok(StackedInvariantReport {
+        frame_count: frames.len(),
+        box_changed_permille: mask.changed_permille,
+        box_conclusive: mask.conclusive(),
+        stacked_stable_cells,
+        box_stable_cells,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,5 +963,38 @@ mod tests {
                 assert!(rec.stall_bundle_path.is_some());
             }
         }
+
+        // Lifted menu-stack inference, hop verification, hotbar diff, and stacked invariant checks.
+        let lines = vec![
+            crate::ocr_words::OcrLine {
+                text: String::new(),
+                bounds: [100, 100, 220, 130],
+                words: Vec::new(),
+            },
+            crate::ocr_words::OcrLine {
+                text: "Settings".into(),
+                bounds: [100, 140, 220, 170],
+                words: Vec::new(),
+            },
+        ];
+        let stack = vec!["Play".into(), "Settings".into(), "Marketplace".into()];
+        assert_eq!(
+            infer_menu_label_from_stack(&lines, "Play", &stack),
+            Some([160, 115])
+        );
+        assert!(verify_menu_hop_labels(
+            &["Worlds".into()],
+            &["Worlds".into()],
+            &["Play".into()]
+        ));
+
+        let f0 = vec![40u8; 64 * 64 * 4];
+        let mut f1 = f0.clone();
+        for px in &mut f1[(59 * 64 * 4)..(64 * 64 * 4)] {
+            *px = 220;
+        }
+        assert!(hotbar_selection_diff_bgra(&f0, &f1, 64, 64).unwrap() > 15.0);
+        let exp = evaluate_stacked_invariant_exposure(&[&f0, &f1], 64, 64, 0.4).unwrap();
+        assert_eq!(exp.frame_count, 2);
     }
 }

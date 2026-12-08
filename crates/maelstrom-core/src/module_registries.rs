@@ -107,5 +107,6 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::universal_goal::REGISTRY,
     &crate::viewport_grid::REGISTRY,
     &crate::vlm_som_compositor::REGISTRY,
+    &crate::wasd_modulator::REGISTRY,
     &crate::windowed_watchdog::REGISTRY,
 ];

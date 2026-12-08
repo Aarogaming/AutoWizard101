@@ -1065,13 +1065,7 @@ const ACTUATION_NAMES: [&str; 7] = [
 /// work runs through Maelstrom's host (AGENTS.md, "Live work runs through Maelstrom"). They are
 /// being retired into host cards; this list may only shrink. An example removed from it, or
 /// deleted, must drop out of the list in the same change.
-const RETIRING_ACTUATING_EXAMPLES: [&str; 9] = [
-    "crates/maelstrom-platform/examples/exposure_experiment.rs",
-    "crates/maelstrom-platform/examples/hud_phase_probe.rs",
-    "crates/maelstrom-platform/examples/invariant_probe.rs",
-    "crates/maelstrom-platform/examples/key_probe.rs",
-    "crates/maelstrom-platform/examples/mc_train.rs",
-    "crates/maelstrom-platform/examples/menu_hop.rs",
+const RETIRING_ACTUATING_EXAMPLES: [&str; 3] = [
     "crates/maelstrom-platform/examples/settings_controls.rs",
     "crates/maelstrom-platform/examples/settings_vlm.rs",
     "crates/maelstrom-platform/examples/signal_arena_qualification.rs",
