@@ -127,16 +127,15 @@ pub fn evaluate_bar_gauge_bgra(
         let row_base = ((roi.y + dy) as usize) * (frame_w as usize) * 4;
         for dx in 0..roi.width {
             let idx = row_base + ((roi.x + dx) as usize) * 4;
-            let b = bgra[idx] as f64;
-            let g = bgra[idx + 1] as f64;
-            let r = bgra[idx + 2] as f64;
-            // Rec.601 luma weights are the standard brightness projection. The
-            // 64 luma / 28 chroma cutoffs are heuristic defaults that reject dark
-            // background and near-gray pixels; they are not a qualified detector
-            // and must be tuned against replay fixtures before a fact is promoted.
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let b = u32::from(bgra[idx]);
+            let g = u32::from(bgra[idx + 1]);
+            let r = u32::from(bgra[idx + 2]);
+            // Exact integer fixed-point form of Rec.601 `0.299*r + 0.587*g + 0.114*b > 64.0`
+            // (`299*r + 587*g + 114*b > 64_000`) and `chroma > 28` (rejects dark background
+            // and near-gray pixels with zero per-pixel floating-point conversions).
+            let luma_x1000 = 299 * r + 587 * g + 114 * b;
             let chroma = r.max(g).max(b) - r.min(g).min(b);
-            if luma > 64.0 && chroma > 28.0 {
+            if luma_x1000 > 64_000 && chroma > 28 {
                 active += 1;
             }
         }
@@ -680,7 +679,189 @@ pub fn evaluate_manifest_sensors_detailed(
         };
         out.insert(fact_id.clone(), val);
     }
+    // Phase gate: a fact bound to phases is only valid when the same frame shows evidence of one
+    // of them. Without this, a bar gauge measures whatever pixels sit under its ROI (the main
+    // menu's terrain read as full health on 2026-12-07, MC-L1-MAINMENU-NEGATIVE-20261207).
+    if manifest
+        .provides_data
+        .values()
+        .any(|b| !binding_phases(b).is_empty())
+    {
+        let references = detect_phase_references(rois, bgra, frame_w, frame_h, 0);
+        gate_phase_bound_facts(
+            manifest,
+            &mut out,
+            &references,
+            0,
+            DEFAULT_MAX_REFERENCE_AGE_MS,
+        );
+        orbs.retain(|fact, _| matches!(out.get(fact), Some(SensorFactValue::Ratio(_))));
+    }
     (out, orbs)
+}
+
+/// Longest allowed gap between a reading and the phase reference that vouches for it. Ten
+/// Minecraft ticks (50 ms each): long enough to span one capture-plus-evaluate pass, short enough
+/// that a menu opened since the last confirmed gameplay frame invalidates cached vitals.
+pub const DEFAULT_MAX_REFERENCE_AGE_MS: u64 = 500;
+
+/// Minimum [`SlotRowEvidence::score`] that counts as a visible hotbar. Calibrated on live
+/// Minecraft Bedrock frames at 2560x1380 (see `examples/hud_phase_probe.rs` and
+/// `docs/coordination/LIVE_QUALIFICATION_RECORD.md`, MC-PHASE-GATE-20261207).
+pub const GAMEPLAY_SLOT_ROW_MIN_SCORE: f64 = 2.0;
+
+/// Phase evidence by convention: `(phase, roi_key, slots)`. A pack opts in by declaring the ROI
+/// and putting the phase in a binding's `phases`; a phase with no evidence here never confirms,
+/// so its facts stay `Unknown` (fail closed).
+const PHASE_EVIDENCE: &[(&str, &str, u32)] = &[("gameplay", "hud.hotbar", 9)];
+
+/// When a phase was last seen, in the caller's clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseReference {
+    /// Phase name as used in `SensorBinding` `phases`.
+    pub phase: String,
+    /// Time of the frame that showed the evidence.
+    pub observed_at_ms: u64,
+}
+
+/// Periodic-edge evidence for a row of equal slots (a hotbar).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SlotRowEvidence {
+    /// Boundary edge energy divided by (midpoint edge energy + 1).
+    pub score: f64,
+    /// Mean absolute horizontal luma step at the boundaries.
+    pub boundary_energy: f64,
+    /// Same windowed peak taken at slot midpoints; evenly spaced terrain edges hit both.
+    pub midpoint_energy: f64,
+}
+
+/// Scores how strongly `roi` shows `slots` equal cells side by side: vertical edges should peak
+/// at every `width / slots` boundary and stay low at slot midpoints. Terrain and menus have edges
+/// everywhere, so boundary and midpoint windows see the same energy and the score stays near 1.
+pub fn slot_row_evidence_bgra(
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    roi: SensorRoiRect,
+    slots: u32,
+) -> Result<SlotRowEvidence, String> {
+    let expected = (frame_w as usize) * (frame_h as usize) * 4;
+    if bgra.len() != expected {
+        return Err(format!("bgra len {} != expected {expected}", bgra.len()));
+    }
+    if slots < 2
+        || roi.width < slots * 4
+        || roi.height == 0
+        || roi.x + roi.width > frame_w
+        || roi.y + roi.height > frame_h
+    {
+        return Err("slot row roi out of bounds or too small".into());
+    }
+    let luma = |x: u32, y: u32| -> i32 {
+        let i = ((y as usize) * (frame_w as usize) + x as usize) * 4;
+        (29 * i32::from(bgra[i]) + 150 * i32::from(bgra[i + 1]) + 77 * i32::from(bgra[i + 2])) >> 8
+    };
+    let mut column = vec![0f64; roi.width as usize];
+    for dx in 1..roi.width {
+        let mut sum = 0i64;
+        for dy in 0..roi.height {
+            let (x, y) = (roi.x + dx, roi.y + dy);
+            sum += i64::from((luma(x, y) - luma(x - 1, y)).abs());
+        }
+        column[dx as usize] = sum as f64 / f64::from(roi.height);
+    }
+    let pitch = f64::from(roi.width) / f64::from(slots);
+    // Strongest column edge within +-2 px of `at`, so a 1-2 px misregistration still lands.
+    let peak = |at: f64| {
+        let c = at.round() as i64;
+        (c - 2..=c + 2)
+            .filter(|&x| x >= 1 && x < i64::from(roi.width))
+            .map(|x| column[x as usize])
+            .fold(0.0, f64::max)
+    };
+    let boundary_energy =
+        (1..slots).map(|k| peak(f64::from(k) * pitch)).sum::<f64>() / f64::from(slots - 1);
+    let midpoint_energy = (0..slots)
+        .map(|k| peak((f64::from(k) + 0.5) * pitch))
+        .sum::<f64>()
+        / f64::from(slots);
+    // +1 luma step keeps a flat cell interior from dividing by zero.
+    let score = boundary_energy / (midpoint_energy + 1.0);
+    Ok(SlotRowEvidence {
+        score,
+        boundary_energy,
+        midpoint_energy,
+    })
+}
+
+/// Detects which phases this frame shows evidence of, stamping them with `observed_at_ms`.
+pub fn detect_phase_references(
+    rois: &BTreeMap<String, SensorRoiRect>,
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    observed_at_ms: u64,
+) -> Vec<PhaseReference> {
+    PHASE_EVIDENCE
+        .iter()
+        .filter(|(_, roi_key, slots)| {
+            rois.get(*roi_key).is_some_and(|roi| {
+                slot_row_evidence_bgra(bgra, frame_w, frame_h, *roi, *slots)
+                    .is_ok_and(|e| e.score >= GAMEPLAY_SLOT_ROW_MIN_SCORE)
+            })
+        })
+        .map(|(phase, _, _)| PhaseReference {
+            phase: (*phase).to_string(),
+            observed_at_ms,
+        })
+        .collect()
+}
+
+fn binding_phases(binding: &SensorBinding) -> &[String] {
+    match binding {
+        SensorBinding::OcrRegion { phases, .. }
+        | SensorBinding::BarGauge { phases, .. }
+        | SensorBinding::TemplateMatch { phases, .. }
+        | SensorBinding::AudioCue { phases, .. }
+        | SensorBinding::AdapterHook { phases, .. } => phases,
+    }
+}
+
+/// Replaces every phase-bound reading with `Unknown` unless a reference for one of its phases
+/// lies within `max_age_ms` of `observed_at_ms` (either side). Facts with no `phases` pass
+/// through unchanged.
+pub fn gate_phase_bound_facts(
+    manifest: &AdapterManifest,
+    readings: &mut BTreeMap<String, SensorFactValue>,
+    references: &[PhaseReference],
+    observed_at_ms: u64,
+    max_age_ms: u64,
+) {
+    for (fact_id, binding) in &manifest.provides_data {
+        let phases = binding_phases(binding);
+        if phases.is_empty() {
+            continue;
+        }
+        let Some(value) = readings.get_mut(fact_id) else {
+            continue;
+        };
+        if matches!(value, SensorFactValue::Unknown(_)) {
+            continue;
+        }
+        let nearest = references
+            .iter()
+            .filter(|r| phases.contains(&r.phase))
+            .map(|r| r.observed_at_ms.abs_diff(observed_at_ms))
+            .min();
+        let verdict = match nearest {
+            None => Some(format!("phase-unconfirmed:{}", phases.join("|"))),
+            Some(age) if age > max_age_ms => Some(format!("stale-reference:{age}ms")),
+            Some(_) => None,
+        };
+        if let Some(reason) = verdict {
+            *value = SensorFactValue::Unknown(reason);
+        }
+    }
 }
 
 /// Evaluates all `BarGauge` and `OcrRegion` sensors declared in `manifest.provides_data`.
@@ -964,6 +1145,8 @@ pub struct FoveatedSensorSupervisor {
     templates: BTreeMap<String, TemplateAssetBgra>,
     hysteresis_monitors: BTreeMap<String, HysteresisMonitor>,
     cached_readings: BTreeMap<String, (u64, SensorFactValue)>,
+    /// Last time each phase showed evidence, in the `evaluate_tick` clock.
+    phase_seen_ms: BTreeMap<String, u64>,
 }
 
 impl Default for FoveatedSensorSupervisor {
@@ -981,6 +1164,7 @@ impl FoveatedSensorSupervisor {
             templates: BTreeMap::new(),
             hysteresis_monitors: BTreeMap::new(),
             cached_readings: BTreeMap::new(),
+            phase_seen_ms: BTreeMap::new(),
         }
     }
 
@@ -1197,6 +1381,29 @@ impl FoveatedSensorSupervisor {
             readings.insert(fact_id.clone(), val);
         }
 
+        // Phase gate across ticks: remember when each phase was last seen, and void phase-bound
+        // readings (including cached ones) once that reference is older than the allowed gap.
+        for r in detect_phase_references(rois, bgra, frame_w, frame_h, now_ms) {
+            self.phase_seen_ms.insert(r.phase, r.observed_at_ms);
+        }
+        let references: Vec<PhaseReference> = self
+            .phase_seen_ms
+            .iter()
+            .map(|(phase, &at)| PhaseReference {
+                phase: phase.clone(),
+                observed_at_ms: at,
+            })
+            .collect();
+        gate_phase_bound_facts(
+            manifest,
+            &mut readings,
+            &references,
+            now_ms,
+            DEFAULT_MAX_REFERENCE_AGE_MS,
+        );
+        hysteresis_gates
+            .retain(|fact, _| matches!(readings.get(fact), Some(SensorFactValue::Ratio(_))));
+
         FoveatedSensorTickReport {
             readings,
             hysteresis_gates,
@@ -1212,6 +1419,118 @@ impl FoveatedSensorSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GATED: &str = r#"{
+        "schema_version": 1, "game_id": "minecraft", "pack_revision": "t",
+        "provides_data": {
+            "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hud.hearts", "orientation": "horizontal", "phases": ["gameplay"] },
+            "free": { "kind": "bar_gauge", "roi_key": "hud.hearts", "orientation": "horizontal" }
+        }
+    }"#;
+
+    /// 200x60 frame: red hearts bar on top, below it a 180x20 hotbar of 9 gray cells with dark
+    /// 2 px separators (`hotbar = true`) or blocky terrain with 7 px tiles (`hotbar = false`).
+    fn phase_frame(hotbar: bool) -> (Vec<u8>, BTreeMap<String, SensorRoiRect>) {
+        let (w, h) = (200u32, 60u32);
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let (b, g, r) = if y < 10 && x < 90 {
+                    (10, 10, 220)
+                } else if hotbar && (30..50).contains(&y) && (10..190).contains(&x) {
+                    let v = if (x - 10) % 20 < 2 { 30 } else { 140 };
+                    (v, v, v)
+                } else {
+                    // Terrain: one random shade per 7x7 tile.
+                    let tile = (x / 7) * 131 + (y / 7) * 17;
+                    let seed = tile.wrapping_mul(2_654_435_761).rotate_left(5);
+                    let v = 60 + (seed % 120) as u8;
+                    (v / 3, v, v / 2)
+                };
+                bgra[i..i + 4].copy_from_slice(&[b, g, r, 255]);
+            }
+        }
+        let mut rois = BTreeMap::new();
+        let rect = |x, y, width, height| SensorRoiRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        rois.insert("hud.hearts".into(), rect(0, 0, 90, 10));
+        rois.insert("hud.hotbar".into(), rect(10, 30, 180, 20));
+        (bgra, rois)
+    }
+
+    #[test]
+    fn slot_row_evidence_separates_a_hotbar_from_blocky_terrain() {
+        let (on, rois) = phase_frame(true);
+        let (off, _) = phase_frame(false);
+        let roi = rois["hud.hotbar"];
+        let yes = slot_row_evidence_bgra(&on, 200, 60, roi, 9).unwrap();
+        let no = slot_row_evidence_bgra(&off, 200, 60, roi, 9).unwrap();
+        assert!(yes.score >= GAMEPLAY_SLOT_ROW_MIN_SCORE, "{yes:?}");
+        assert!(no.score < GAMEPLAY_SLOT_ROW_MIN_SCORE, "{no:?}");
+    }
+
+    #[test]
+    fn phase_bound_vitals_need_a_visible_hotbar_and_free_facts_do_not() {
+        let manifest = AdapterManifest::from_json(GATED).unwrap();
+        let (menu, rois) = phase_frame(false);
+        let facts = evaluate_manifest_sensors(&manifest, &rois, &menu, 200, 60);
+        assert_eq!(
+            facts["vital.health_ratio"],
+            SensorFactValue::Unknown("phase-unconfirmed:gameplay".into())
+        );
+        assert!(matches!(facts["free"], SensorFactValue::Ratio(_)));
+        let (world, _) = phase_frame(true);
+        let facts = evaluate_manifest_sensors(&manifest, &rois, &world, 200, 60);
+        assert!(matches!(facts["vital.health_ratio"], SensorFactValue::Ratio(r) if r > 0.9));
+    }
+
+    #[test]
+    fn a_reference_older_than_the_limit_makes_the_reading_stale() {
+        let manifest = AdapterManifest::from_json(GATED).unwrap();
+        let refs = [PhaseReference {
+            phase: "gameplay".into(),
+            observed_at_ms: 1_000,
+        }];
+        let mut readings = BTreeMap::from([(
+            "vital.health_ratio".to_string(),
+            SensorFactValue::Ratio(0.5),
+        )]);
+        gate_phase_bound_facts(&manifest, &mut readings, &refs, 1_500, 500);
+        assert_eq!(readings["vital.health_ratio"], SensorFactValue::Ratio(0.5));
+        gate_phase_bound_facts(&manifest, &mut readings, &refs, 1_501, 500);
+        assert_eq!(
+            readings["vital.health_ratio"],
+            SensorFactValue::Unknown("stale-reference:501ms".into())
+        );
+    }
+
+    #[test]
+    fn the_supervisor_voids_cached_vitals_once_the_hotbar_reference_ages_out() {
+        let manifest = AdapterManifest::from_json(GATED).unwrap();
+        let (world, rois) = phase_frame(true);
+        let (menu, _) = phase_frame(false);
+        let mut sup = FoveatedSensorSupervisor::default();
+        let r = sup.evaluate_tick(&manifest, &rois, &world, 200, 60, 100);
+        assert!(matches!(
+            r.readings["vital.health_ratio"],
+            SensorFactValue::Ratio(_)
+        ));
+        let r = sup.evaluate_tick(&manifest, &rois, &menu, 200, 60, 400);
+        assert!(matches!(
+            r.readings["vital.health_ratio"],
+            SensorFactValue::Ratio(_)
+        ));
+        let r = sup.evaluate_tick(&manifest, &rois, &menu, 200, 60, 700);
+        assert_eq!(
+            r.readings["vital.health_ratio"],
+            SensorFactValue::Unknown("stale-reference:600ms".into())
+        );
+    }
 
     #[test]
     fn evaluates_bar_gauge_and_missing_roi_unknown_semantics() {

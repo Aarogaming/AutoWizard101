@@ -22,16 +22,19 @@
     "vital.health_ratio": {
       "kind": "bar_gauge",
       "roi_key": "hud.hearts",
+      "phases": ["gameplay"],
       "orientation": "horizontal"
     },
     "vital.hunger_ratio": {
       "kind": "bar_gauge",
       "roi_key": "hud.hunger",
+      "phases": ["gameplay"],
       "orientation": "horizontal"
     },
     "hud.prompt_text": {
       "kind": "ocr_region",
-      "roi_key": "hud.actionbar"
+      "roi_key": "hud.actionbar",
+      "phases": ["gameplay"]
     }
   },
   "requires_functions": {
