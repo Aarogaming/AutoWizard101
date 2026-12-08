@@ -689,6 +689,197 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     serve_single_named_pipe_request_until(pipe_name, None, handler).map(|_| ())
 }
 
+/// Accepts one client connection on `pipe_name` and serves a persistent framed duplex request
+/// stream over that open handle until the client disconnects cleanly, `handler` signals session
+/// termination (`keep_open == false`, e.g. `{"command":"stop"}`), or `stop_file` appears.
+///
+/// Eliminates the `CreateNamedPipeW` / `ConnectNamedPipe` / `DisconnectNamedPipe` kernel churn and
+/// transient `ERROR_FILE_NOT_FOUND` / `ERROR_PIPE_BUSY` races during 60 Hz persistent client loops
+/// while remaining 100% wire-compatible with single-request clients that close after one reply.
+#[cfg(windows)]
+pub fn serve_persistent_named_pipe_session_until<F: FnMut(&str) -> (String, bool)>(
+    pipe_name: &str,
+    stop_file: Option<&Path>,
+    mut handler: F,
+) -> Result<bool, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{
+        ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        FlushFileBuffers, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+    };
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+
+    if stop_file.is_some_and(Path::exists) {
+        return Ok(false);
+    }
+
+    // SAFETY: Creating an unnamed manual-reset Win32 event with default security attributes.
+    let event = OwnedWinHandle(
+        unsafe { CreateEventW(None, true, false, None) }
+            .map_err(|e| format!("CreateEventW({pipe_name}): {e}"))?,
+    );
+
+    let wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 buffer valid for the duration of `CreateNamedPipeW`.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(wide.as_ptr()),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            MAX_FRAME_BYTES as u32,
+            MAX_FRAME_BYTES as u32,
+            0,
+            None,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
+        return Err(format!("CreateNamedPipeW({pipe_name}) failed"));
+    }
+    let pipe_guard = OwnedWinHandle(handle);
+
+    let mut overlapped = OVERLAPPED {
+        hEvent: event.0,
+        ..Default::default()
+    };
+    // SAFETY: `pipe_guard.0` is an overlapped named-pipe handle and `overlapped` remains alive
+    // on this stack frame until either synchronous completion or `GetOverlappedResult`.
+    if let Err(e) = unsafe { ConnectNamedPipe(pipe_guard.0, Some(&mut overlapped)) } {
+        if e.code() == ERROR_PIPE_CONNECTED.to_hresult() {
+            // Client connected between `CreateNamedPipeW` and `ConnectNamedPipe`.
+        } else if e.code() == ERROR_IO_PENDING.to_hresult() {
+            loop {
+                if stop_file.is_some_and(Path::exists) {
+                    // SAFETY: Cancel pending accept and wait for completion before dropping `overlapped`.
+                    unsafe {
+                        let _ = CancelIoEx(pipe_guard.0, Some(&overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(pipe_guard.0, &overlapped, &mut ignored, true);
+                        let _ = DisconnectNamedPipe(pipe_guard.0);
+                    }
+                    return Ok(false);
+                }
+                // SAFETY: `event.0` is a valid manual-reset event handle owned by `event`.
+                let wait = unsafe { WaitForSingleObject(event.0, PIPE_STOP_POLL_INTERVAL_MS) };
+                if wait == WAIT_OBJECT_0 {
+                    let mut transferred = 0u32;
+                    // SAFETY: `event.0` was signaled for `overlapped`; harvest final status.
+                    unsafe {
+                        GetOverlappedResult(pipe_guard.0, &overlapped, &mut transferred, false)
+                    }
+                    .map_err(|err| format!("ConnectNamedPipe({pipe_name}): {err}"))?;
+                    break;
+                } else if wait == WAIT_TIMEOUT {
+                    continue;
+                } else {
+                    // SAFETY: Cancel pending accept and await completion before unwinding `overlapped`.
+                    unsafe {
+                        let _ = CancelIoEx(pipe_guard.0, Some(&overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(pipe_guard.0, &overlapped, &mut ignored, true);
+                    }
+                    return Err(format!("WaitForSingleObject({pipe_name}) failed: {wait:?}"));
+                }
+            }
+        } else {
+            return Err(format!("ConnectNamedPipe({pipe_name}): {e}"));
+        }
+    }
+
+    if stop_file.is_some_and(Path::exists) {
+        // SAFETY: `pipe_guard.0` is a connected pipe handle; disconnect immediately without replying.
+        unsafe {
+            let _ = DisconnectNamedPipe(pipe_guard.0);
+        }
+        return Ok(false);
+    }
+
+    let mut stream = OverlappedPipeStream {
+        pipe: pipe_guard.0,
+        event: event.0,
+        stop_file,
+    };
+    let mut served_any = false;
+    loop {
+        if stop_file.is_some_and(Path::exists) {
+            // SAFETY: Disconnect cleanly when `stop_file` appears between framed requests.
+            unsafe {
+                if served_any {
+                    let _ = FlushFileBuffers(pipe_guard.0);
+                }
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Ok(served_any);
+        }
+        let req_bytes = match read_frame(&mut stream) {
+            Ok(bytes) => bytes,
+            Err(_) if stop_file.is_some_and(Path::exists) => {
+                // SAFETY: Disconnect cleanly when `stop_file` interrupted a pending client read.
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe_guard.0);
+                }
+                return Ok(served_any);
+            }
+            Err(err) if served_any && err.starts_with("read frame len:") => {
+                // Clean client disconnect at frame boundary after >= 1 completed request(s).
+                // SAFETY: Disconnect completed client pipe session cleanly.
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe_guard.0);
+                }
+                return Ok(true);
+            }
+            Err(err) => {
+                // SAFETY: Disconnect broken/malformed client session before returning frame error.
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe_guard.0);
+                }
+                return Err(err);
+            }
+        };
+        if stop_file.is_some_and(Path::exists) {
+            // SAFETY: `stop_file` appeared before handler execution; disconnect without mutating host.
+            unsafe {
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Ok(served_any);
+        }
+        let req_str = match std::str::from_utf8(&req_bytes) {
+            Ok(s) => s,
+            Err(e) => {
+                // SAFETY: Disconnect broken/non-UTF8 client session before returning frame error.
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe_guard.0);
+                }
+                return Err(format!("utf8 request frame: {e}"));
+            }
+        };
+        let (resp, keep_open) = handler(req_str);
+        if let Err(err) = write_frame(&mut stream, resp.as_bytes()) {
+            // SAFETY: Disconnect broken client pipe session on write error.
+            unsafe {
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Err(err);
+        }
+        served_any = true;
+        if !keep_open {
+            // SAFETY: Flush final reply before disconnecting when handler signaled stop.
+            unsafe {
+                let _ = FlushFileBuffers(pipe_guard.0);
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Ok(true);
+        }
+    }
+}
+
 #[cfg(windows)]
 #[path = "resident_observations.rs"]
 mod resident_observations;
@@ -714,8 +905,10 @@ pub fn serve_named_pipe_loop(
     host: &mut RustJobDeckHost,
 ) -> Result<(), String> {
     while !host.is_stopped() && !stop_file.is_some_and(Path::exists) {
-        match serve_single_named_pipe_request_until(pipe_name, stop_file, |req| {
-            host.handle_command(req, 0)
+        match serve_persistent_named_pipe_session_until(pipe_name, stop_file, |req| {
+            let now_ms = host.effective_host_ms(0).unwrap_or(0);
+            let resp = host.handle_command(req, now_ms);
+            (resp, !host.is_stopped())
         }) {
             Ok(true) => {}
             Ok(false) => break,
@@ -774,15 +967,17 @@ pub fn serve_resident_named_pipe_loop(
             break;
         }
         let mut fatal = None;
-        let served_res = serve_single_named_pipe_request_until(pipe_name, stop_file, |raw| {
+        let served_res = serve_persistent_named_pipe_session_until(pipe_name, stop_file, |raw| {
             let req: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             if req["command"] == "observe-label-once" {
-                return store
+                let reply = store
                     .arm(&req)
                     .unwrap_or_else(|e| serde_json::json!({"ok":false,"error":e}))
                     .to_string();
+                return (reply, !host.is_stopped());
             }
-            let result = host.handle_command(raw, 0);
+            let now_ms = host.effective_host_ms(0).unwrap_or(0);
+            let result = host.handle_command(raw, now_ms);
             host.sync_host_governance();
             for update in updates.try_iter() {
                 if let Err(e) = serde_json::to_value(update)
@@ -790,10 +985,10 @@ pub fn serve_resident_named_pipe_loop(
                     .and_then(|v| store.publish(v))
                 {
                     fatal = Some(e.clone());
-                    return serde_json::json!({"ok":false,"error":e}).to_string();
+                    return (serde_json::json!({"ok":false,"error":e}).to_string(), false);
                 }
             }
-            result
+            (result, !host.is_stopped())
         });
         if let Some(e) = fatal {
             return Err(e);
@@ -865,6 +1060,14 @@ pub struct RustJobDeckHost {
     connected_hwnd: Option<u64>,
     preflight_owner: Option<(u64, u32)>,
     selected_workspace: Option<String>,
+    /// In-memory cache of `(slug, AdapterManifest, Option<hud-calib.json raw>)` for the selected
+    /// workspace so 60 Hz `run_bounded_tick` calls avoid reparsing `manifest.json` and
+    /// `hud-calib.json` from disk every frame. Invalidated on workspace selection/pin/promote.
+    cached_pack: Option<(
+        String,
+        maelstrom_core::adapter_manifest::AdapterManifest,
+        Option<String>,
+    )>,
     audio_loopback_pid: Option<u32>,
     audio_ring: std::sync::Arc<std::sync::Mutex<crate::wasapi_loopback::ProcessAudioRing>>,
     #[cfg(windows)]
@@ -1035,6 +1238,7 @@ impl RustJobDeckHost {
             connected_hwnd: None,
             preflight_owner: None,
             selected_workspace: None,
+            cached_pack: None,
             audio_loopback_pid: None,
             audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096),
@@ -1245,23 +1449,26 @@ impl RustJobDeckHost {
         }
     }
 
-    /// Resolves workspace `hud-calib.json` ROIs for `(width, height)` when the selected workspace
-    /// provides one on disk; returns an empty map when absent or unreadable.
-    fn resolve_selected_workspace_hud_rois(
-        &self,
-        width: u32,
-        height: u32,
-    ) -> std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> {
-        let (Some(slug), Some(games_dir)) =
-            (self.selected_workspace.as_deref(), self.mcp.games_dir())
-        else {
-            return std::collections::BTreeMap::new();
-        };
-        let Ok(calib) = std::fs::read_to_string(games_dir.join(slug).join("hud-calib.json")) else {
-            return std::collections::BTreeMap::new();
-        };
-        crate::adapter_sensors::parse_hud_calib_rois(&calib, width, height, None)
-            .unwrap_or_default()
+    /// Returns the cached `(AdapterManifest, Option<hud-calib.json>)` for `selected_workspace`,
+    /// populating it from disk on cache miss or workspace change.
+    fn cached_or_load_selected_pack(
+        &mut self,
+    ) -> Option<(
+        maelstrom_core::adapter_manifest::AdapterManifest,
+        Option<String>,
+    )> {
+        let slug = self.selected_workspace.as_deref()?.to_string();
+        if let Some((ref cached_slug, ref manifest, ref calib_raw)) = self.cached_pack {
+            if cached_slug == &slug {
+                return Some((manifest.clone(), calib_raw.clone()));
+            }
+        }
+        let manifest = self.mcp.read_workspace_manifest(&slug).ok()?;
+        let calib_raw = self.mcp.games_dir().and_then(|games_dir| {
+            std::fs::read_to_string(games_dir.join(&slug).join("hud-calib.json")).ok()
+        });
+        self.cached_pack = Some((slug, manifest.clone(), calib_raw.clone()));
+        Some((manifest, calib_raw))
     }
 
     fn read_host_clock_us(&self) -> Option<u64> {
@@ -2930,6 +3137,7 @@ impl RustJobDeckHost {
                             None
                         };
                         self.selected_workspace = Some(slug.to_string());
+                        self.cached_pack = None;
                         let sidecars_json: Vec<serde_json::Value> = discovered_sidecars
                             .iter()
                             .map(|sc| {
@@ -3664,10 +3872,17 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "missing-slot" }).to_string();
                 }
                 match self.mcp.read_workspace_manifest(slug) {
-                    Ok(m) if m.requires_functions.contains_key(slot) || m.skeleton_slots.contains_key(slot) => {
+                    Ok(m)
+                        if m.requires_functions.contains_key(slot)
+                            || m.skeleton_slots.contains_key(slot) =>
+                    {
+                        self.cached_pack = None;
                         serde_json::json!({ "ok": true, "slug": slug, "slot": slot, "pinned": true }).to_string()
                     }
-                    Ok(_) => serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") }).to_string(),
+                    Ok(_) => {
+                        serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") })
+                            .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -3686,10 +3901,17 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "slot-and-evidence-required" }).to_string();
                 }
                 match self.mcp.read_workspace_manifest(slug) {
-                    Ok(m) if m.requires_functions.contains_key(slot) || m.skeleton_slots.contains_key(slot) => {
+                    Ok(m)
+                        if m.requires_functions.contains_key(slot)
+                            || m.skeleton_slots.contains_key(slot) =>
+                    {
+                        self.cached_pack = None;
                         serde_json::json!({ "ok": true, "slug": slug, "slot": slot, "promoted": true, "evidence": evidence }).to_string()
                     }
-                    Ok(_) => serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") }).to_string(),
+                    Ok(_) => {
+                        serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") })
+                            .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -3786,11 +4008,119 @@ impl RustJobDeckHost {
                     }
                 } else {
                     if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        // Allow `wait_for_focus_ms` (default 60s) only when target identity is valid
+                        // and at most pre-focus `human_takeover` (not `hard_stop` or `target-identity:`) latched.
+                        let only_takeover = err == "ll-hook-takeover-or-hard-stop"
+                            && !self
+                                .ll_hook_state
+                                .hard_stop
+                                .load(std::sync::atomic::Ordering::Acquire);
+                        if !only_takeover {
+                            return serde_json::json!({ "ok": false, "error": err }).to_string();
+                        }
+                    }
+                    let wait_for_focus_ms = parsed
+                        .get("wait_for_focus_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(
+                            crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_WAIT_FOR_FOCUS_TIMEOUT_MS,
+                        );
+                    let countdown_ms = parsed
+                        .get("countdown_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(
+                            crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_PRE_DISPATCH_COUNTDOWN_MS,
+                        );
+                    // Wait for foreground focus up to `wait_for_focus_ms` (default 60,000 ms), then run
+                    // `countdown_ms` (default 3,000 ms) sustained quiet countdown when a real monotonic
+                    // host clock is injected (`--serve-pipe` / `--run-host`).
+                    if let Some(ref host_clock) = self.host_clock_ms {
+                        let clock = || host_clock();
+                        if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
+                            hwnd,
+                            wait_for_focus_ms,
+                            0,
+                            clock,
+                            || {
+                                self.stopped
+                                    || self.paused
+                                    || self
+                                        .ll_hook_state
+                                        .hard_stop
+                                        .load(std::sync::atomic::Ordering::Acquire)
+                            },
+                        ) {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string();
+                        }
+                        // Clear pre-focus mouse movement only if hard_stop is false, then enforce full
+                        // `countdown_ms` sustained quiet with live takeover/focus verification.
+                        if countdown_ms > 0
+                            && !self
+                                .ll_hook_state
+                                .hard_stop
+                                .load(std::sync::atomic::Ordering::Acquire)
+                        {
+                            self.ll_hook_state
+                                .human_takeover
+                                .store(false, std::sync::atomic::Ordering::Release);
+                            if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
+                                hwnd,
+                                wait_for_focus_ms,
+                                countdown_ms,
+                                clock,
+                                || self.stopped || self.paused || self.ll_latched(),
+                            ) {
+                                return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                    .to_string();
+                            }
+                        }
+                    }
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
                         return serde_json::json!({ "ok": false, "error": err }).to_string();
                     }
-                    match self.live_actuator.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
-                        Ok(()) => serde_json::json!({ "ok": true, "dry_run": false, "action_id": action_id }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    let default_hold_ms =
+                        if action_id == "MoveForward" && self.host_clock_ms.is_some() {
+                            75
+                        } else {
+                            0
+                        };
+                    let hold_ms = parsed
+                        .get("hold_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(default_hold_ms)
+                        .min(5_000);
+                    let hold_res = if let Some(ref host_clock) = self.host_clock_ms {
+                        self.live_actuator
+                            .dispatch_verified_manifest_action_with_hold(
+                                &manifest,
+                                action_id,
+                                hwnd,
+                                &lease_tok,
+                                now_ms,
+                                hold_ms,
+                                || host_clock(),
+                                || self.stopped || self.paused || self.ll_latched(),
+                            )
+                    } else {
+                        self.live_actuator
+                            .dispatch_verified_manifest_action(
+                                &manifest, action_id, hwnd, &lease_tok, now_ms,
+                            )
+                            .map(|()| 0)
+                    };
+                    match hold_res {
+                        Ok(held_ms) => serde_json::json!({
+                            "ok": true,
+                            "dry_run": false,
+                            "action_id": action_id,
+                            "wait_for_focus_ms": wait_for_focus_ms,
+                            "countdown_ms": countdown_ms,
+                            "held_ms": held_ms,
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                            .to_string(),
                     }
                 }
             }
@@ -5020,6 +5350,7 @@ impl RustJobDeckHost {
                 }
                 if report.disposition != OnboardTerminalDisposition::HardBlock {
                     self.selected_workspace = Some(pkt.slug.clone());
+                    self.cached_pack = None;
                     self.switch_target(report.resolved_hwnd);
                     #[cfg(windows)]
                     if parsed
@@ -5139,13 +5470,16 @@ impl RustJobDeckHost {
                         edition_tag,
                     )
                 }) {
-                    Ok((pinned, exe_sha256, updated_manifest_json)) => serde_json::json!({
-                        "ok": true,
-                        "pinned_fingerprint": pinned,
-                        "exe_sha256": exe_sha256,
-                        "updated_manifest_json": updated_manifest_json,
-                    })
-                    .to_string(),
+                    Ok((pinned, exe_sha256, updated_manifest_json)) => {
+                        self.cached_pack = None;
+                        serde_json::json!({
+                            "ok": true,
+                            "pinned_fingerprint": pinned,
+                            "exe_sha256": exe_sha256,
+                            "updated_manifest_json": updated_manifest_json,
+                        })
+                        .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -7627,7 +7961,7 @@ impl RustJobDeckHost {
         let grabbed_wgc_frame = if frame_override.is_none() {
             self.wgc_capturer
                 .as_ref()
-                .and_then(|c| c.try_grab_frame().ok().flatten())
+                .and_then(|c| c.try_grab_shared_frame().ok().flatten())
         } else {
             None
         };
@@ -7662,11 +7996,16 @@ impl RustJobDeckHost {
             .as_ref()
             .map(|f| (f.bytes.as_slice(), f.width, f.height));
 
-        let tick_sensor_report = if let Some(slug) = self.selected_workspace.as_deref() {
-            if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
+        let tick_sensor_report =
+            if let Some((manifest, calib_raw)) = self.cached_or_load_selected_pack() {
                 pooled_frame_ref.map(|(bgra, w, h)| {
                     if rois.is_empty() {
-                        let auto_rois = self.resolve_selected_workspace_hud_rois(w, h);
+                        let auto_rois = calib_raw
+                            .as_deref()
+                            .and_then(|raw| {
+                                crate::adapter_sensors::parse_hud_calib_rois(raw, w, h, None).ok()
+                            })
+                            .unwrap_or_default();
                         self.foveated_sensors
                             .evaluate_tick(&manifest, &auto_rois, bgra, w, h, now_ms)
                     } else {
@@ -7676,10 +8015,7 @@ impl RustJobDeckHost {
                 })
             } else {
                 None
-            }
-        } else {
-            None
-        };
+            };
         let readings = tick_sensor_report.as_ref().map(|r| &r.readings);
         let baseline_us = match (baseline_start_us, self.read_host_clock_us()) {
             (Some(s), Some(e)) => e.saturating_sub(s).min(u32::MAX as u64) as u32,
@@ -7689,7 +8025,6 @@ impl RustJobDeckHost {
 
         self.step_counter += 1;
         let op_id = format!("tick-{}", self.step_counter);
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let audio_ring_len = self.audio_ring.lock().map(|g| g.len()).unwrap_or(0);
 
         // 3. Gate optional closed-loop organ refinement strictly through PGS slack using real
@@ -7742,9 +8077,8 @@ impl RustJobDeckHost {
 
         match self
             .scheduler
-            .run_sequential(&op_id, "host.tick", &cancel, now_ms, |_| {
-                Ok("tick-complete".into())
-            }) {
+            .record_lightweight_tick(self.step_counter, now_ms)
+        {
             Ok(state) => serde_json::json!({
                 "ok": true,
                 "operation_id": op_id,
@@ -14479,5 +14813,74 @@ mod tests {
         assert_eq!(ecs_rep["workspace_id"], "w101", "{ecs_rep}");
         assert_eq!(ecs_rep["command_ok"], true, "{ecs_rep}");
         assert!(ecs_rep["dirty_multiradix_cells"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistent_named_pipe_loop_serves_multi_request_session_and_propagates_host_clock() {
+        use std::fs::OpenOptions;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pipe = format!(
+            r"\\.\pipe\maelstrom-persistent-test-{}-{}",
+            std::process::id(),
+            9917
+        );
+        let clock_val = Arc::new(AtomicU64::new(1_000));
+        let clock_srv = Arc::clone(&clock_val);
+        let data_root = tmp.path().to_path_buf();
+        let server_pipe = pipe.clone();
+        let handle = thread::spawn(move || {
+            let mut host = RustJobDeckHost::open(&data_root, None, None, 1_000)
+                .expect("open host")
+                .with_monotonic_clock(move || clock_srv.fetch_add(16, Ordering::SeqCst));
+            serve_named_pipe_loop(&server_pipe, None, &mut host)
+        });
+
+        let mut client = None;
+        for _ in 0..200 {
+            if let Ok(f) = OpenOptions::new().read(true).write(true).open(&pipe) {
+                client = Some(f);
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut client = client.expect("connect persistent named pipe");
+
+        // Send 5 framed requests over the exact same open Win32 pipe handle without reconnecting!
+        for expected_seq in 1..=4 {
+            write_frame(&mut client, br#"{"command":"host-tick"}"#).expect("write host-tick");
+            let resp_bytes = read_frame(&mut client).expect("read host-tick");
+            let v: serde_json::Value = serde_json::from_slice(&resp_bytes).expect("json");
+            assert_eq!(v["ok"], true, "{v}");
+            assert_eq!(v["operation_id"], format!("tick-{expected_seq}"));
+        }
+
+        // Send stop as the 5th request on the same handle and verify clean server exit.
+        write_frame(&mut client, br#"{"command":"stop"}"#).expect("write stop");
+        let stop_bytes = read_frame(&mut client).expect("read stop");
+        let stop_v: serde_json::Value = serde_json::from_slice(&stop_bytes).expect("json");
+        assert_eq!(stop_v["ok"], true, "{stop_v}");
+        drop(client);
+
+        handle.join().expect("join").expect("serve_named_pipe_loop");
+        assert!(
+            clock_val.load(Ordering::SeqCst) > 1_000,
+            "serve_named_pipe_loop must advance and propagate host monotonic clock"
+        );
+        assert!(
+            tmp.path()
+                .join("operations")
+                .join("seq_highwater.txt")
+                .exists(),
+            "lightweight tick must persist seq_highwater.txt without tick-N directories"
+        );
+        assert!(
+            !tmp.path().join("operations").join("tick-1").exists(),
+            "lightweight tick must not create operations/tick-1 directory"
+        );
     }
 }

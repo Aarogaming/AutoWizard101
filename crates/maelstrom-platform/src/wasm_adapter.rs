@@ -25,10 +25,17 @@ pub const DEFAULT_MAX_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum request or response byte length across `maelstrom-wasm-abi-v1` linear memory calls (`64 KiB`).
 pub const MAX_WASM_ABI_BYTES: usize = 64 * 1024;
 
+/// Maximum compiled `wasmtime::Module` entries cached per [`WasmAdapterHost`] so repeated 60 Hz
+/// sidecar evaluations skip Cranelift JIT compilation (`~5–40 ms` -> `< 50 us`).
+const MAX_COMPILED_WASM_CACHE_ENTRIES: usize = 64;
+
+/// Sandboxed `wasmtime` execution host with fuel metering, `StoreLimits`, and SHA-256-keyed
+/// compiled [`Module`] caching.
 pub struct WasmAdapterHost {
     engine: Engine,
     fuel_budget: u64,
     max_memory_bytes: usize,
+    compiled_cache: std::sync::Mutex<std::collections::BTreeMap<String, Module>>,
 }
 
 impl WasmAdapterHost {
@@ -45,14 +52,39 @@ impl WasmAdapterHost {
             engine,
             fuel_budget,
             max_memory_bytes: max_memory_bytes.max(64 * 1024),
+            compiled_cache: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         })
     }
 
-    /// Loads and executes a sandboxed WASM/WAT adapter module's `evaluate_tick(i32) -> i32`
+    fn get_or_compile_module(&self, wasm_or_wat: &[u8]) -> Result<Module, String> {
+        let digest = sha256_hex(wasm_or_wat);
+        if let Ok(guard) = self.compiled_cache.lock() {
+            if let Some(m) = guard.get(&digest) {
+                return Ok(m.clone());
+            }
+        }
+        let compiled =
+            Module::new(&self.engine, wasm_or_wat).map_err(|e| format!("wasmtime module: {e}"))?;
+        if let Ok(mut guard) = self.compiled_cache.lock() {
+            if guard.len() >= MAX_COMPILED_WASM_CACHE_ENTRIES && !guard.contains_key(&digest) {
+                if let Some(first_key) = guard.keys().next().cloned() {
+                    guard.remove(&first_key);
+                }
+            }
+            guard.insert(digest, compiled.clone());
+        }
+        Ok(compiled)
+    }
+
+    /// Number of unique compiled WASM/WAT digests currently cached in this host.
+    pub fn cached_module_count(&self) -> usize {
+        self.compiled_cache.lock().map(|g| g.len()).unwrap_or(0)
+    }
+
+    /// Loads (or reuses cached compiled module) and executes `evaluate_tick(i32) -> i32`
     /// under strict fuel and linear-memory limits. Traps cleanly on infinite loops or OOM.
     pub fn run_evaluate_tick(&self, wasm_or_wat: &[u8], arg: i32) -> Result<i32, String> {
-        let module =
-            Module::new(&self.engine, wasm_or_wat).map_err(|e| format!("wasmtime module: {e}"))?;
+        let module = self.get_or_compile_module(wasm_or_wat)?;
         self.run_loaded_module(&module, arg)
     }
 
@@ -85,14 +117,23 @@ impl WasmAdapterHost {
         wasm_or_wat: &[u8],
         request: &[u8],
     ) -> Result<Vec<u8>, String> {
+        self.invoke_capability_bytes_with_fuel(wasm_or_wat, request, self.fuel_budget)
+    }
+
+    /// Invokes a cached or freshly compiled WASM/WAT capability module with an explicit per-call `fuel_budget`.
+    pub fn invoke_capability_bytes_with_fuel(
+        &self,
+        wasm_or_wat: &[u8],
+        request: &[u8],
+        fuel_budget: u64,
+    ) -> Result<Vec<u8>, String> {
         if request.len() > MAX_WASM_ABI_BYTES {
             return Err(format!(
                 "wasm request length {} exceeds MAX_WASM_ABI_BYTES ({MAX_WASM_ABI_BYTES})",
                 request.len()
             ));
         }
-        let module =
-            Module::new(&self.engine, wasm_or_wat).map_err(|e| format!("wasmtime module: {e}"))?;
+        let module = self.get_or_compile_module(wasm_or_wat)?;
         let limits: StoreLimits = StoreLimitsBuilder::new()
             .memory_size(self.max_memory_bytes)
             .instances(1)
@@ -102,7 +143,7 @@ impl WasmAdapterHost {
         let mut store = Store::new(&self.engine, limits);
         store.limiter(|state| state);
         store
-            .set_fuel(self.fuel_budget)
+            .set_fuel(fuel_budget)
             .map_err(|e| format!("wasmtime fuel: {e}"))?;
         let instance = wasmtime::Instance::new(&mut store, &module, &[])
             .map_err(|e| format!("wasmtime instantiate: {e}"))?;
@@ -145,6 +186,24 @@ impl WasmAdapterHost {
             .read(&store, resp_ptr, &mut resp)
             .map_err(|e| format!("wasmtime memory read: {e}"))?;
         Ok(resp)
+    }
+}
+
+static SHARED_WASM_HOST: std::sync::OnceLock<Result<WasmAdapterHost, String>> =
+    std::sync::OnceLock::new();
+
+/// Invokes a sandboxed `.wasm`/`.wat` capability module through a process-wide SHA-256-cached
+/// [`WasmAdapterHost`], eliminating repeated Cranelift `Engine`/`Module` compilation across ticks
+/// while creating an isolated, fuel-limited `Store` per call.
+pub fn invoke_shared_cached_capability(
+    wasm_or_wat: &[u8],
+    request: &[u8],
+    fuel_budget: u64,
+) -> Result<Vec<u8>, String> {
+    let host_res = SHARED_WASM_HOST.get_or_init(|| WasmAdapterHost::new(50_000));
+    match host_res {
+        Ok(host) => host.invoke_capability_bytes_with_fuel(wasm_or_wat, request, fuel_budget),
+        Err(e) => Err(e.clone()),
     }
 }
 
@@ -228,6 +287,10 @@ mod tests {
                 i32.add)
         )"#;
         assert_eq!(host.run_evaluate_tick(valid_wat, 35).unwrap(), 42);
+        assert_eq!(host.cached_module_count(), 1);
+        // Second call hits compiled cache without adding duplicate entries.
+        assert_eq!(host.run_evaluate_tick(valid_wat, 8).unwrap(), 15);
+        assert_eq!(host.cached_module_count(), 1);
 
         let infinite_loop_wat = br#"(module
             (func (export "evaluate_tick") (param i32) (result i32)

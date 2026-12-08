@@ -99,7 +99,14 @@ pub struct WgcWindowCapturer {
     session: windows::Graphics::Capture::GraphicsCaptureSession,
     _item: windows::Graphics::Capture::GraphicsCaptureItem,
     frame_seq: std::sync::atomic::AtomicU64,
-    last_frame: std::sync::Mutex<Option<WgcFrame>>,
+    last_frame: std::sync::Mutex<Option<std::sync::Arc<WgcFrame>>>,
+    staging_cache: std::sync::Mutex<
+        Option<(
+            u32,
+            u32,
+            windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        )>,
+    >,
 }
 
 #[cfg(windows)]
@@ -201,17 +208,28 @@ impl WgcWindowCapturer {
             _item: item,
             frame_seq: std::sync::atomic::AtomicU64::new(0),
             last_frame: std::sync::Mutex::new(None),
+            staging_cache: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Returns a shared `Arc<WgcFrame>` handle to the most recently captured usable frame in `O(1)`
+    /// without cloning the underlying multi-megabyte BGRA8 buffer.
+    pub fn latest_cached_shared_frame(&self) -> Option<std::sync::Arc<WgcFrame>> {
+        self.last_frame
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(std::sync::Arc::clone))
     }
 
     /// Returns a clone of the most recently captured usable frame without polling WGC.
     pub fn latest_cached_frame(&self) -> Option<WgcFrame> {
-        self.last_frame.lock().ok().and_then(|g| g.clone())
+        self.latest_cached_shared_frame().map(|f| (*f).clone())
     }
 
-    /// Non-blocking single attempt to grab the next available WGC frame and copy it to CPU BGRA8.
-    /// Propagates non-zero COM `HRESULT` failures; caches every usable frame in `last_frame`.
-    pub fn try_grab_frame(&self) -> Result<Option<WgcFrame>, String> {
+    /// Non-blocking single attempt to grab the next available WGC frame into a shared
+    /// `Arc<WgcFrame>`, reusing a persistent D3D11 staging texture across frames of identical
+    /// dimensions and avoiding the `14+ MiB` `Vec::clone` into `last_frame`.
+    pub fn try_grab_shared_frame(&self) -> Result<Option<std::sync::Arc<WgcFrame>>, String> {
         use std::sync::atomic::Ordering;
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct3D11::{
@@ -250,20 +268,33 @@ impl WgcWindowCapturer {
             return Ok(None);
         }
 
-        let mut staging_desc = desc;
-        staging_desc.Usage = D3D11_USAGE_STAGING;
-        staging_desc.BindFlags = 0;
-        staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-        staging_desc.MiscFlags = 0;
+        let mut staging_guard = self.staging_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let needs_alloc = match staging_guard.as_ref() {
+            Some((cw, ch, _)) => *cw != width || *ch != height,
+            None => true,
+        };
+        if needs_alloc {
+            let mut staging_desc = desc;
+            staging_desc.Usage = D3D11_USAGE_STAGING;
+            staging_desc.BindFlags = 0;
+            staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            staging_desc.MiscFlags = 0;
 
-        let mut staging: Option<ID3D11Texture2D> = None;
-        // SAFETY: `staging_desc` matches `texture` dimensions with `D3D11_USAGE_STAGING | D3D11_CPU_ACCESS_READ`.
-        unsafe {
-            self.d3d_device
-                .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+            let mut created: Option<ID3D11Texture2D> = None;
+            // SAFETY: `staging_desc` matches `texture` dimensions with `D3D11_USAGE_STAGING | D3D11_CPU_ACCESS_READ`.
+            unsafe {
+                self.d3d_device
+                    .CreateTexture2D(&staging_desc, None, Some(&mut created))
+            }
+            .map_err(|e| format!("CreateTexture2D(staging): {e}"))?;
+            let tex = created.ok_or_else(|| "staging texture null".to_string())?;
+            *staging_guard = Some((width, height, tex));
         }
-        .map_err(|e| format!("CreateTexture2D(staging): {e}"))?;
-        let staging = staging.ok_or_else(|| "staging texture null".to_string())?;
+        let Some((_, _, ref staging_ref)) = *staging_guard else {
+            return Err("staging texture cache unexpectedly empty".into());
+        };
+        let staging = staging_ref.clone();
+        drop(staging_guard);
 
         // SAFETY: `staging` and `texture` share identical dimensions and BGRA8 format on `self.d3d_device`.
         unsafe {
@@ -311,10 +342,18 @@ impl WgcWindowCapturer {
         if !captured.is_usable() {
             return Ok(None);
         }
+        let shared = std::sync::Arc::new(captured);
         if let Ok(mut guard) = self.last_frame.lock() {
-            *guard = Some(captured.clone());
+            *guard = Some(std::sync::Arc::clone(&shared));
         }
-        Ok(Some(captured))
+        Ok(Some(shared))
+    }
+
+    /// Non-blocking single attempt to grab the next available WGC frame as an owned [`WgcFrame`].
+    pub fn try_grab_frame(&self) -> Result<Option<WgcFrame>, String> {
+        self.try_grab_shared_frame().map(|opt| {
+            opt.map(|arc| std::sync::Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()))
+        })
     }
 
     /// Waits boundedly (up to `timeout_ms`, capped at [`MAX_WGC_WAIT_MS`]) for the next usable

@@ -207,16 +207,19 @@ impl DurableOperationScheduler {
         &self.damaged_journals
     }
 
-    /// Scans `<data_root>/operations/` for previously persisted host operation journals
-    /// (`step-<N>`, `tick-<N>`, `scan-<N>`) and returns the highest sequence number `N` (`0` if
-    /// none exist). Used on host startup so restarts never reuse or append to an earlier process's
-    /// operation journal (`E-015d`).
+    /// Scans `<data_root>/operations/` (including `seq_highwater.txt` written by high-rate
+    /// lightweight ticks) for previously persisted host operation journals (`step-<N>`, `tick-<N>`,
+    /// `scan-<N>`) and returns the highest sequence number `N` (`0` if none exist). Used on host
+    /// startup so restarts never reuse or append to an earlier process's operation journal (`E-015d`).
     pub fn highest_prefixed_operation_seq(&self) -> u64 {
         let ops_dir = self.data_root.join("operations");
+        let mut max_seq: u64 = fs::read_to_string(ops_dir.join("seq_highwater.txt"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
         let Ok(entries) = fs::read_dir(&ops_dir) else {
-            return 0;
+            return max_seq;
         };
-        let mut max_seq: u64 = 0;
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(s) = name.to_str() else {
@@ -233,6 +236,47 @@ impl DurableOperationScheduler {
             }
         }
         max_seq
+    }
+
+    /// Records a high-rate bounded perception tick (`run_bounded_tick`) under the scheduler's queue
+    /// capacity and session-pacing envelope without creating `operations/tick-<N>/` directories or
+    /// blocking the 60 Hz frame loop on `3x sync_all()` NVMe flushes. Persists the monotonic
+    /// high-water sequence to `operations/seq_highwater.txt` via buffered OS page-cache write so
+    /// host restarts preserve monotonic `step_counter` continuity (`E-015d`).
+    pub fn record_lightweight_tick(
+        &mut self,
+        seq: u64,
+        now_ms: u64,
+    ) -> Result<OperationState, String> {
+        if self.pending_count >= MAX_QUEUE_CAPACITY {
+            return Err("scheduler queue capacity (32) exceeded".into());
+        }
+        if let Some(env) = self.pacing_envelope {
+            if env.must_cooldown(self.active_elapsed_ms) {
+                if let Some(start_ms) = self.cooldown_started_ms {
+                    if now_ms.saturating_sub(start_ms) >= env.cooldown_ms {
+                        self.active_elapsed_ms = 0;
+                        self.cooldown_started_ms = None;
+                    } else {
+                        return Ok(OperationState::Failed);
+                    }
+                } else {
+                    self.cooldown_started_ms = Some(now_ms);
+                    return Ok(OperationState::Failed);
+                }
+            }
+        }
+        let ops_dir = self.data_root.join("operations");
+        fs::create_dir_all(&ops_dir).map_err(|e| format!("create ops dir: {e}"))?;
+        let prev = fs::read_to_string(ops_dir.join("seq_highwater.txt"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if seq > prev {
+            fs::write(ops_dir.join("seq_highwater.txt"), seq.to_string())
+                .map_err(|e| format!("write seq_highwater: {e}"))?;
+        }
+        Ok(OperationState::Succeeded)
     }
 
     pub fn append_journal(

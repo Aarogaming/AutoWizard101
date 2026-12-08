@@ -104,16 +104,20 @@ pub struct DispatchSupervisor {
     state: DispatchState,
     trigger: PauseTrigger,
     paused_at_ms: f64,
+    focus_lost_at_ms: f64,
     countdown_started_at_ms: f64,
     explicit_latch: bool,
     reason: String,
     pub quiet_required_ms: f64,
     pub resume_countdown_ms: f64,
+    /// Soft-coded wait-for-focus budget (ms) before failing closed to `ExplicitlyPaused` (default 60,000 ms).
+    pub focus_wait_timeout_ms: f64,
 }
 
 impl DispatchSupervisor {
     pub const DEFAULT_QUIET_REQUIRED_MS: f64 = 3000.0;
     pub const DEFAULT_RESUME_COUNTDOWN_MS: f64 = 3000.0;
+    pub const DEFAULT_FOCUS_WAIT_TIMEOUT_MS: f64 = 60_000.0;
 
     pub fn new(mode: OperatingMode) -> Self {
         Self {
@@ -121,11 +125,13 @@ impl DispatchSupervisor {
             state: DispatchState::Idle,
             trigger: PauseTrigger::None,
             paused_at_ms: 0.0,
+            focus_lost_at_ms: -1.0,
             countdown_started_at_ms: -1.0,
             explicit_latch: false,
             reason: String::from("idle"),
             quiet_required_ms: Self::DEFAULT_QUIET_REQUIRED_MS,
             resume_countdown_ms: Self::DEFAULT_RESUME_COUNTDOWN_MS,
+            focus_wait_timeout_ms: Self::DEFAULT_FOCUS_WAIT_TIMEOUT_MS,
         }
     }
 
@@ -228,6 +234,9 @@ impl DispatchSupervisor {
         if self.state == DispatchState::ImplicitlyPaused {
             self.trigger = trigger;
             self.paused_at_ms = safe_now;
+            if trigger == PauseTrigger::FocusLost && self.focus_lost_at_ms < 0.0 {
+                self.focus_lost_at_ms = safe_now;
+            }
             self.reason = String::from(trigger.reason_str());
             return;
         }
@@ -235,6 +244,11 @@ impl DispatchSupervisor {
         self.state = DispatchState::ImplicitlyPaused;
         self.trigger = trigger;
         self.paused_at_ms = safe_now;
+        self.focus_lost_at_ms = if trigger == PauseTrigger::FocusLost {
+            safe_now
+        } else {
+            -1.0
+        };
         self.countdown_started_at_ms = -1.0;
         self.reason = String::from(trigger.reason_str());
     }
@@ -306,8 +320,24 @@ impl DispatchSupervisor {
 
         if self.state == DispatchState::ImplicitlyPaused {
             if !is_verified || recovery_required {
+                if self.trigger == PauseTrigger::FocusLost
+                    && self.focus_lost_at_ms >= 0.0
+                    && self.focus_wait_timeout_ms.is_finite()
+                    && self.focus_wait_timeout_ms > 0.0
+                    && (now_ms - self.focus_lost_at_ms) >= self.focus_wait_timeout_ms
+                {
+                    self.explicit_latch = true;
+                    self.state = DispatchState::ExplicitlyPaused;
+                    self.countdown_started_at_ms = -1.0;
+                    self.reason = String::from("focus-wait-timeout");
+                    return;
+                }
                 self.paused_at_ms = now_ms;
-                self.reason = String::from("verification-withheld");
+                self.reason = String::from(if self.trigger == PauseTrigger::FocusLost {
+                    "waiting-for-focus"
+                } else {
+                    "verification-withheld"
+                });
                 return;
             }
             if !self.paused_at_ms.is_finite()
@@ -341,6 +371,7 @@ impl DispatchSupervisor {
             // Countdown complete -> auto-resume to Running
             self.state = DispatchState::Running;
             self.trigger = PauseTrigger::None;
+            self.focus_lost_at_ms = -1.0;
             self.countdown_started_at_ms = -1.0;
             self.reason = String::from("auto-resumed");
         }
@@ -633,5 +664,43 @@ mod tests {
         // Once countdown finishes via observe(), Normal mode resumes cleanly.
         supervisor.observe(6100.0, true, false);
         assert_eq!(supervisor.state(), DispatchState::Running);
+    }
+
+    #[test]
+    fn focus_loss_waits_up_to_one_minute_then_runs_countdown_and_resumes() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        assert_eq!(supervisor.focus_wait_timeout_ms, 60_000.0);
+        supervisor.start(0.0);
+        supervisor.implicit_pause(PauseTrigger::FocusLost, 1_000.0);
+
+        // Still unfocused at 30 s (< 60 s): stays ImplicitlyPaused waiting for focus.
+        supervisor.observe(31_000.0, false, false);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+        assert_eq!(supervisor.reason(), "waiting-for-focus");
+
+        // Focus regained at 31.5 s -> <3s quiet stays ImplicitlyPaused -> at 34.5 s enters ResumePending -> at 37.5 s Running.
+        supervisor.observe(31_500.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+        supervisor.observe(34_500.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+        supervisor.observe(37_500.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::Running);
+    }
+
+    #[test]
+    fn focus_loss_past_one_minute_latches_explicit_pause_fail_closed() {
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        supervisor.implicit_pause(PauseTrigger::FocusLost, 1_000.0);
+
+        // Exceeds 60,000 ms focus-wait budget -> latches ExplicitlyPaused and never auto-resumes.
+        supervisor.observe(61_000.0, false, false);
+        assert_eq!(supervisor.state(), DispatchState::ExplicitlyPaused);
+        assert!(supervisor.explicit_latch());
+        assert_eq!(supervisor.reason(), "focus-wait-timeout");
+
+        supervisor.observe(70_000.0, true, false);
+        assert_eq!(supervisor.state(), DispatchState::ExplicitlyPaused);
+        assert!(!supervisor.may_dispatch(true, false));
     }
 }

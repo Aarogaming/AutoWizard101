@@ -55,18 +55,63 @@ impl ClientProcessProbe for MockClientProcessProbe {
 #[cfg(windows)]
 pub struct WindowsClientProcessProbe;
 
+/// Maximum cached `(pid, process_creation_filetime, path, size, last_write_time) -> sha256_hex`
+/// entries retained in [`EXE_DIGEST_CACHE`] so repeated 60 Hz liveness/dispatch checks avoid
+/// re-reading 40–120 MiB game executables from disk while bounding memory strictly.
+const MAX_EXE_DIGEST_CACHE_ENTRIES: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedExeDigestKey {
+    pid: u32,
+    process_creation_ft: u64,
+    path: std::ffi::OsString,
+    file_size: u64,
+    file_last_write_time: u64,
+}
+
+static EXE_DIGEST_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::VecDeque<(CachedExeDigestKey, String)>>,
+> = std::sync::OnceLock::new();
+
+fn resolve_cached_or_compute_exe_sha256(
+    key: CachedExeDigestKey,
+    compute: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let cache =
+        EXE_DIGEST_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, digest)) = guard.iter().find(|(k, _)| *k == key) {
+            return Some(digest.clone());
+        }
+    }
+    let computed = compute()?;
+    if computed.is_empty() {
+        return None;
+    }
+    if let Ok(mut guard) = cache.lock() {
+        if !guard.iter().any(|(k, _)| *k == key) {
+            if guard.len() >= MAX_EXE_DIGEST_CACHE_ENTRIES {
+                guard.pop_front();
+            }
+            guard.push_back((key, computed.clone()));
+        }
+    }
+    Some(computed)
+}
+
 #[cfg(windows)]
 impl ClientProcessProbe for WindowsClientProcessProbe {
     fn sample_hwnd(&self, hwnd: u64) -> Option<ClientMemorySample> {
         use std::ffi::OsString;
         use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::fs::MetadataExt;
         use windows::core::PWSTR;
-        use windows::Win32::Foundation::{CloseHandle, HWND};
+        use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
         use windows::Win32::System::ProcessStatus::{
             EnumProcessModulesEx, GetModuleInformation, LIST_MODULES_DEFAULT, MODULEINFO,
         };
         use windows::Win32::System::Threading::{
-            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+            GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
             PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
         };
         use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
@@ -120,6 +165,24 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
                 }
             }
 
+            let mut creation_ft = FILETIME::default();
+            let mut exit_ft = FILETIME::default();
+            let mut kernel_ft = FILETIME::default();
+            let mut user_ft = FILETIME::default();
+            let creation_u64 = if GetProcessTimes(
+                handle,
+                &mut creation_ft,
+                &mut exit_ft,
+                &mut kernel_ft,
+                &mut user_ft,
+            )
+            .is_ok()
+            {
+                (u64::from(creation_ft.dwHighDateTime) << 32) | u64::from(creation_ft.dwLowDateTime)
+            } else {
+                0
+            };
+
             let mut buf = vec![0u16; 512];
             let mut size = buf.len() as u32;
             if QueryFullProcessImageNameW(
@@ -131,8 +194,30 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
             .is_ok()
             {
                 let path_os = OsString::from_wide(&buf[..size as usize]);
-                if let Ok(bytes) = std::fs::read(&path_os) {
-                    image_hash = crate::client_preflight::sha256_hex(&bytes);
+                if creation_u64 != 0 {
+                    if let Ok(meta) = std::fs::metadata(&path_os) {
+                        let key = CachedExeDigestKey {
+                            pid,
+                            process_creation_ft: creation_u64,
+                            path: path_os.clone(),
+                            file_size: meta.file_size(),
+                            file_last_write_time: meta.last_write_time(),
+                        };
+                        if let Some(cached_or_fresh) =
+                            resolve_cached_or_compute_exe_sha256(key, || {
+                                std::fs::read(&path_os)
+                                    .ok()
+                                    .map(|bytes| crate::client_preflight::sha256_hex(&bytes))
+                            })
+                        {
+                            image_hash = cached_or_fresh;
+                        }
+                    }
+                }
+                if image_hash.is_empty() {
+                    if let Ok(bytes) = std::fs::read(&path_os) {
+                        image_hash = crate::client_preflight::sha256_hex(&bytes);
+                    }
                 }
             }
 
@@ -477,5 +562,53 @@ mod tests {
             expected_image_sha256: None,
         };
         assert!(verify_target_identity(&probe_a, 0x2001, &bad_manifest, &bad_rule).is_err());
+    }
+
+    #[test]
+    fn exe_digest_cache_hits_on_matching_process_and_invalidates_on_recycle_or_patch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let base_key = CachedExeDigestKey {
+            pid: 4242,
+            process_creation_ft: 133_700_000_000,
+            path: std::ffi::OsString::from("F:\\Mock\\Game.exe"),
+            file_size: 88_000_000,
+            file_last_write_time: 99_000_111,
+        };
+
+        let first = resolve_cached_or_compute_exe_sha256(base_key.clone(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some("aaaa".repeat(16))
+        });
+        assert_eq!(first.as_deref(), Some("aaaa".repeat(16).as_str()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Exact match -> zero recomputation.
+        let second = resolve_cached_or_compute_exe_sha256(base_key.clone(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some("bbbb".repeat(16))
+        });
+        assert_eq!(second, first);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Recycled PID (different creation FILETIME) -> forces fresh SHA-256 read.
+        let mut recycled = base_key.clone();
+        recycled.process_creation_ft += 1;
+        let third = resolve_cached_or_compute_exe_sha256(recycled, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some("cccc".repeat(16))
+        });
+        assert_eq!(third.as_deref(), Some("cccc".repeat(16).as_str()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Patched file on disk (different write time) -> forces fresh SHA-256 read.
+        let mut patched = base_key;
+        patched.file_last_write_time += 10;
+        let fourth = resolve_cached_or_compute_exe_sha256(patched, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some("dddd".repeat(16))
+        });
+        assert_eq!(fourth.as_deref(), Some("dddd".repeat(16).as_str()));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 }

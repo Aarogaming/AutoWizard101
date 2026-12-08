@@ -526,6 +526,17 @@ pub struct SafeActuatorConfig {
     pub auto_release_on_error: bool,
     /// Minimum sleep duration clamp (ms) to avoid CPU thread starvation.
     pub min_sleep_clamp_ms: u64,
+    /// Soft-coded wait-for-focus budget (ms) before failing closed (default 60,000 ms = 1 minute).
+    pub wait_for_focus_timeout_ms: u64,
+    /// Soft-coded pre-dispatch countdown (ms) after focus is held before operating (default 3,000 ms).
+    pub pre_dispatch_countdown_ms: u64,
+}
+
+impl SafeActuatorConfig {
+    /// Default 1-minute (60,000 ms) wait-for-focus timeout before failing closed.
+    pub const DEFAULT_WAIT_FOR_FOCUS_TIMEOUT_MS: u64 = 60_000;
+    /// Default 3-second (3,000 ms) pre-dispatch countdown once foreground focus is confirmed.
+    pub const DEFAULT_PRE_DISPATCH_COUNTDOWN_MS: u64 = 3_000;
 }
 
 impl Default for SafeActuatorConfig {
@@ -536,6 +547,8 @@ impl Default for SafeActuatorConfig {
             enforce_foreground: true,
             auto_release_on_error: true,
             min_sleep_clamp_ms: 1,
+            wait_for_focus_timeout_ms: Self::DEFAULT_WAIT_FOR_FOCUS_TIMEOUT_MS,
+            pre_dispatch_countdown_ms: Self::DEFAULT_PRE_DISPATCH_COUNTDOWN_MS,
         }
     }
 }
@@ -812,6 +825,57 @@ impl FailSafeInputActuator {
         self.release_held_locked(&mut state, hwnd)
     }
 
+    /// Waits up to `wait_for_focus_ms` for `hwnd` to hold OS foreground focus, then runs a
+    /// `countdown_ms` pre-dispatch countdown while continuously verifying focus and `should_abort`.
+    ///
+    /// Uses caller-injected `clock_ms` (constructor-injected monotonic clock in production,
+    /// deterministic counter in tests) and routes sleep through [`Self::sleep_step_ms`] so the
+    /// actuator introduces zero new ambient clock/thread calls.
+    pub fn wait_for_foreground_and_countdown(
+        &self,
+        hwnd: u64,
+        wait_for_focus_ms: u64,
+        countdown_ms: u64,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(), PlatformError> {
+        if !self.config.enforce_foreground {
+            return Ok(());
+        }
+        let started_ms = clock_ms();
+        let mut countdown_started_ms: Option<u64> = None;
+
+        loop {
+            if should_abort() {
+                return Err(PlatformError::AccessDenied(
+                    "focus-wait/countdown aborted by stop or hard-stop latch".into(),
+                ));
+            }
+            let now = clock_ms();
+            if self.backend.is_window_foreground(hwnd) {
+                let cd_start = *countdown_started_ms.get_or_insert(now);
+                if now.saturating_sub(cd_start) >= countdown_ms {
+                    return Ok(());
+                }
+            } else {
+                // Focus lost or not yet acquired: reset countdown and keep waiting up to budget.
+                countdown_started_ms = None;
+                if now.saturating_sub(started_ms) >= wait_for_focus_ms {
+                    return Err(PlatformError::AccessDenied(format!(
+                        "Target window 0x{hwnd:X} did not regain OS foreground focus within {wait_for_focus_ms} ms"
+                    )));
+                }
+            }
+            self.sleep_step_ms(25);
+        }
+    }
+
+    /// Bounded sleep step honoring `min_sleep_clamp_ms`.
+    fn sleep_step_ms(&self, duration_ms: u64) {
+        let dur = duration_ms.max(self.config.min_sleep_clamp_ms);
+        std::thread::sleep(Duration::from_millis(dur));
+    }
+
     /// Dispatches an input event guarded by an active, unexpired `InputLeaseToken`.
     pub fn dispatch_with_lease(
         &self,
@@ -916,6 +980,81 @@ impl FailSafeInputActuator {
                 self.dispatch_with_lease(hwnd, &InputEvent::MouseUp { button }, lease, now_ms)
             }
         }
+    }
+
+    /// Dispatches a `Verified` manifest function binding with a bounded, interruptible key/button
+    /// dwell (`hold_ms`), polling foreground focus and `should_abort` (LL takeover / `VK_ESCAPE` /
+    /// host stop) every `<= 10 ms` and releasing all held inputs immediately on abort.
+    ///
+    /// When `hold_ms == 0`, delegates directly to [`Self::dispatch_verified_manifest_action`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_verified_manifest_action_with_hold(
+        &self,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+        action_id: &str,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        hold_ms: u64,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<u64, PlatformError> {
+        use maelstrom_core::mimicry::{BindingStatus, BindingTrigger};
+
+        if hold_ms == 0 {
+            self.dispatch_verified_manifest_action(manifest, action_id, hwnd, lease, now_ms)?;
+            return Ok(0);
+        }
+
+        let binding = manifest
+            .requires_functions
+            .get(action_id)
+            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
+        if binding.status != BindingStatus::Verified {
+            return Err(PlatformError::AccessDenied(format!(
+                "Binding '{action_id}' is {:?}, not Verified",
+                binding.status
+            )));
+        }
+        let (down_ev, up_ev) = match binding.trigger {
+            BindingTrigger::Key(vk) => (
+                InputEvent::KeyDown { key_code: vk },
+                InputEvent::KeyUp { key_code: vk },
+            ),
+            BindingTrigger::MouseButton(btn) => {
+                let button = btn.saturating_sub(1);
+                (
+                    InputEvent::MouseDown { button },
+                    InputEvent::MouseUp { button },
+                )
+            }
+        };
+
+        self.dispatch_with_lease(hwnd, &down_ev, lease, now_ms)?;
+        let start = clock_ms();
+        loop {
+            if should_abort()
+                || !lease.is_valid(now_ms)
+                || (self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd))
+            {
+                let _ = self.release_all_held(hwnd);
+                return Err(PlatformError::AccessDenied(
+                    "Hold dwell interrupted by takeover, hard-stop, or foreground focus loss"
+                        .into(),
+                ));
+            }
+            let elapsed = clock_ms().saturating_sub(start);
+            if elapsed >= hold_ms {
+                break;
+            }
+            let step = hold_ms.saturating_sub(elapsed).min(10);
+            self.sleep_step_ms(step);
+        }
+        if let Err(err) = self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms) {
+            let _ = self.release_all_held(hwnd);
+            return Err(err);
+        }
+        Ok(clock_ms().saturating_sub(start).max(hold_ms))
     }
 
     /// Dispatches a batch of events sequentially.
@@ -1081,8 +1220,7 @@ impl InputActuator for FailSafeInputActuator {
                 self.backend.post_mouse_move(hwnd, *x, *y)
             }
             InputEvent::Sleep { duration_ms } => {
-                let dur = (*duration_ms).max(self.config.min_sleep_clamp_ms);
-                std::thread::sleep(Duration::from_millis(dur));
+                self.sleep_step_ms(*duration_ms);
                 Ok(())
             }
         };
@@ -1607,6 +1745,7 @@ mod tests {
             enforce_foreground: true,
             auto_release_on_error: true,
             min_sleep_clamp_ms: 0,
+            ..Default::default()
         });
         let hwnd = 0x7777;
         mock.set_foreground(Some(hwnd));
@@ -1670,5 +1809,117 @@ mod tests {
             1
         );
         assert!(actuator.is_clean());
+    }
+
+    #[test]
+    fn wait_for_foreground_and_countdown_waits_then_completes_or_times_out() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        assert_eq!(cfg.wait_for_focus_timeout_ms, 60_000);
+        assert_eq!(cfg.pre_dispatch_countdown_ms, 3_000);
+
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x8888;
+        mock.set_foreground(Some(0x9999));
+
+        // Negative: times out fail-closed when target never regains focus within budget.
+        let ticks = AtomicU64::new(0);
+        let timeout_err = actuator.wait_for_foreground_and_countdown(
+            hwnd,
+            40,
+            20,
+            || ticks.fetch_add(25, Ordering::Relaxed),
+            || false,
+        );
+        assert!(matches!(timeout_err, Err(PlatformError::AccessDenied(_))));
+
+        // Negative: immediate abort when hard-stop / stop latch is set.
+        let abort_err = actuator.wait_for_foreground_and_countdown(hwnd, 5_000, 20, || 0, || true);
+        assert!(matches!(abort_err, Err(PlatformError::AccessDenied(_))));
+
+        // Positive: starts unfocused, regains focus after 2 ticks, then completes 50 ms countdown.
+        let ticks2 = AtomicU64::new(0);
+        let mock_pos = Arc::clone(&mock);
+        actuator
+            .wait_for_foreground_and_countdown(
+                hwnd,
+                2_000,
+                50,
+                || {
+                    let t = ticks2.fetch_add(25, Ordering::Relaxed);
+                    if t >= 50 {
+                        mock_pos.set_foreground(Some(hwnd));
+                    }
+                    t
+                },
+                || false,
+            )
+            .expect("regaining focus within budget must complete countdown");
+    }
+
+    #[test]
+    fn dispatch_verified_manifest_action_with_hold_dwells_and_releases_on_abort() {
+        use maelstrom_core::adapter_manifest::AdapterManifest;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x7777;
+        mock.set_foreground(Some(hwnd));
+
+        let manifest = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "requires_functions": {
+                    "MoveForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Verified", "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .expect("valid manifest json");
+        let lease = InputLeaseToken::acquire(1, "test-hold", 0, 5_000);
+
+        // Positive: 75 ms hold presses W, dwells >= 75 ms, and releases cleanly.
+        let t = AtomicU64::new(0);
+        let held = actuator
+            .dispatch_verified_manifest_action_with_hold(
+                &manifest,
+                "MoveForward",
+                hwnd,
+                &lease,
+                100,
+                75,
+                || t.fetch_add(25, Ordering::Relaxed),
+                || false,
+            )
+            .expect("75 ms hold succeeds");
+        assert!(held >= 75);
+        assert!(actuator.is_clean(), "key must be released after hold dwell");
+
+        // Negative: mid-hold takeover abort immediately releases held W and returns AccessDenied.
+        let t2 = AtomicU64::new(0);
+        let err = actuator.dispatch_verified_manifest_action_with_hold(
+            &manifest,
+            "MoveForward",
+            hwnd,
+            &lease,
+            200,
+            75,
+            || t2.fetch_add(10, Ordering::Relaxed),
+            || t2.load(Ordering::Relaxed) >= 20,
+        );
+        assert!(matches!(err, Err(PlatformError::AccessDenied(_))));
+        assert!(
+            actuator.is_clean(),
+            "mid-hold abort must release all held inputs fail-closed"
+        );
     }
 }

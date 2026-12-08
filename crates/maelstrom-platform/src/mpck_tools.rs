@@ -881,8 +881,11 @@ pub fn mpck_invoke_wasm_sidecar(
         ));
     }
 
-    let wasm_host = WasmAdapterHost::new(fuel_budget.max(1))?;
-    wasm_host.invoke_capability_bytes(&bytes, request_payload)
+    crate::wasm_adapter::invoke_shared_cached_capability(
+        &bytes,
+        request_payload,
+        fuel_budget.max(1),
+    )
 }
 
 /// Decodes and returns the schema-verified [`MpckRoutinesBlock`] (embedded `BuildSpec`s,
