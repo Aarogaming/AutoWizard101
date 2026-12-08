@@ -431,6 +431,257 @@ impl CapabilityProvider<ProfileEngineWorkspace> for WorkspaceEngineProfiler {
     }
 }
 
+/// Anti-cheat / integrity driver classification discovered during Stage-0 Cold-Disk Recon
+/// (`PROP-AUTONOMOUS-COMMISSIONING-01`, `SQVS Gate A4`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AntiCheatClassification {
+    /// No known kernel or client anti-cheat module detected in install or loaded module list.
+    NoneDetected,
+    /// User-mode client integrity check detected; defaults to `Detent 0` unless owner-exempted.
+    ClientIntegrityCheck {
+        /// Matched signature token.
+        provider: String,
+    },
+    /// Kernel-level anti-cheat driver/launcher detected; hard-clamps `max_allowed_detent = 0`
+    /// (`OffSurfaceOnly`) unconditionally prior to opening any process handle.
+    KernelAntiCheat {
+        /// Matched anti-cheat provider (`EasyAntiCheat`, `BattlEye`, `Vanguard`, `RICOCHET`, etc.).
+        provider: String,
+    },
+}
+
+/// Stage-0 anti-cheat pre-check result pairing [`AntiCheatClassification`] with the enforced
+/// `max_allowed_detent` ceiling (`0` = `OffSurfaceOnly`, `2` = reviewed client-side read-only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AntiCheatDetentVerdict {
+    /// Detected anti-cheat tier.
+    pub classification: AntiCheatClassification,
+    /// Hard-clamped maximum Marionette detent (`0` whenever any anti-cheat signature is present).
+    pub max_allowed_detent: u8,
+}
+
+/// Scans install file paths and/or loaded module names for known kernel and client anti-cheat
+/// signatures, hard-clamping `max_allowed_detent = 0` (`OffSurfaceOnly`) before `OpenProcess`.
+#[must_use]
+pub fn detect_anticheat_and_clamp_detent(
+    entries: &[&str],
+    requested_detent: u8,
+) -> AntiCheatDetentVerdict {
+    const KERNEL_AC_SIGNATURES: &[(&str, &str)] = &[
+        ("easyanticheat", "EasyAntiCheat"),
+        ("eaclauncher", "EasyAntiCheat"),
+        ("battleye", "BattlEye"),
+        ("beservice", "BattlEye"),
+        ("beclient", "BattlEye"),
+        ("vgk.sys", "RiotVanguard"),
+        ("vgc.exe", "RiotVanguard"),
+        ("ricochet", "RICOCHET"),
+        ("randgrid.sys", "Randgrid"),
+        ("xigncode", "Xigncode3"),
+        ("gameguard", "nProtectGameGuard"),
+        ("npgg", "nProtectGameGuard"),
+    ];
+    const CLIENT_AC_SIGNATURES: &[(&str, &str)] = &[
+        ("vac", "ValveAntiCheat"),
+        ("punkbuster", "PunkBuster"),
+        ("fairfight", "FairFight"),
+    ];
+
+    for raw in entries {
+        let lower = raw.to_ascii_lowercase();
+        for &(needle, provider) in KERNEL_AC_SIGNATURES {
+            if lower.contains(needle) {
+                return AntiCheatDetentVerdict {
+                    classification: AntiCheatClassification::KernelAntiCheat {
+                        provider: provider.to_string(),
+                    },
+                    max_allowed_detent: 0,
+                };
+            }
+        }
+        for &(needle, provider) in CLIENT_AC_SIGNATURES {
+            if lower.contains(needle) {
+                return AntiCheatDetentVerdict {
+                    classification: AntiCheatClassification::ClientIntegrityCheck {
+                        provider: provider.to_string(),
+                    },
+                    max_allowed_detent: 0,
+                };
+            }
+        }
+    }
+
+    AntiCheatDetentVerdict {
+        classification: AntiCheatClassification::NoneDetected,
+        max_allowed_detent: requested_detent.min(2),
+    }
+}
+
+/// 5-stage autonomous commissioning state machine (`PROP-AUTONOMOUS-COMMISSIONING-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnboardingStage {
+    /// Stage 0: Read-only install/config scan, anti-cheat detent clamp, & static archive priming.
+    ColdDiskRecon,
+    /// Stage 1: HWND geometry, UIPI check, WGC fresh-frame lock, WASAPI floor, & cursor regime.
+    EnvelopeHandshake,
+    /// Stage 2: Read/adapt-first HUD scale, Auto-Font-Atlas glyph bootstrap, & hover menu probe.
+    PassiveSurfaceDiscovery,
+    /// Stage 3: Stepped gaze impulse + zero-motion HUD extraction + Box-Step keymap/slip ID.
+    SomaticCalibration,
+    /// Stages 4 & 5: Tethered visual-inertial breadcrumb SLAM & figure-8 steering calibration.
+    SpatialSelfPlay {
+        /// Safe tether radius around spawn in centimeters (`e.g. 1600 = 16.0 m`).
+        tether_radius_cm: u32,
+    },
+    /// Workspace fully commissioned for standard `Play` / `CO-PILOT` execution.
+    CommissionedReady,
+}
+
+/// Discovered camera and movement control topology from Stage-3 somatic impulses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ControlTopology {
+    /// Pointer-locked FPS/TPS free-look (`Minecraft`, `Skyrim`).
+    FirstOrThirdPersonGazeLock,
+    /// Right-mouse-held camera orbit (`Wizard101`, `WoW`).
+    RmbOrbit3D,
+    /// Unlocked cursor click-to-move isometric/ARPG.
+    IsometricClickToMove,
+    /// `A`/`D` rotates camera yaw uniformly across sky and ground (`Wizard101` keyboard turn).
+    TankTurnKeyboard,
+    /// 2D side-scroller or top-down viewport (`Dodge`, *Tetris*).
+    TwoDimensionalSideOrTop,
+    /// Pure 2D desktop or menu cursor interface (`DesktopMetaSpace` / `DiegeticInterface`).
+    PureCursorInterface,
+}
+
+/// Empirically measured somatic kinematics profile written upon Stage-3 graduation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelfCalibratedKinematics {
+    /// Identified camera/locomotion archetype.
+    pub detected_topology: ControlTopology,
+    /// Horizontal rotational gain in radians per mouse count (`> 0.0` for 3D cameras).
+    pub rad_per_mouse_count_x: f64,
+    /// Vertical rotational gain in radians per mouse count.
+    pub rad_per_mouse_count_y: f64,
+    /// Whether positive vertical mouse delta pitches the camera upward (`invert_y`).
+    pub invert_y: bool,
+    /// Observed camera settling lag in milliseconds.
+    pub camera_smoothing_lag_ms: f64,
+    /// Minimum key hold duration reliably sampled across frames (`ms`).
+    pub min_reliable_tap_ms: u64,
+    /// Post-release optical-flow slip ratio (`0.0` = instant stop, high on ice/boats).
+    pub stopping_slip_ratio: f64,
+}
+
+/// Deterministic `OnboardingFSM` enforcing **Read/Adapt-First** and **Ask-Before-Moving**
+/// (`Observe` cannot enter actuating `SomaticCalibration`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OnboardingFsm {
+    /// Target workspace slug.
+    pub workspace_slug: String,
+    /// Current commissioning stage.
+    pub stage: OnboardingStage,
+    /// Enforced Marionette detent ceiling from Stage 0.
+    pub max_allowed_detent: u8,
+    /// Require explicit operator `Calibrate` approval before Stage-3 movement (`default = true`).
+    pub ask_before_moving: bool,
+    /// Populated once Stage 3 completes.
+    pub calibrated_kinematics: Option<SelfCalibratedKinematics>,
+}
+
+impl OnboardingFsm {
+    /// Creates a new `OnboardingFsm` starting at [`OnboardingStage::ColdDiskRecon`] with
+    /// `ask_before_moving = true` and `max_allowed_detent = 0` until Stage 0 completes.
+    #[must_use]
+    pub fn new(workspace_slug: impl Into<String>) -> Self {
+        Self {
+            workspace_slug: workspace_slug.into(),
+            stage: OnboardingStage::ColdDiskRecon,
+            max_allowed_detent: 0,
+            ask_before_moving: true,
+            calibrated_kinematics: None,
+        }
+    }
+
+    /// Completes Stage 0 (`ColdDiskRecon`), clamping `max_allowed_detent` against detected anti-cheat.
+    pub fn complete_cold_disk_recon(
+        &mut self,
+        entries: &[&str],
+        requested_detent: u8,
+    ) -> AntiCheatDetentVerdict {
+        let verdict = detect_anticheat_and_clamp_detent(entries, requested_detent);
+        self.max_allowed_detent = verdict.max_allowed_detent;
+        if self.stage == OnboardingStage::ColdDiskRecon {
+            self.stage = OnboardingStage::EnvelopeHandshake;
+        }
+        verdict
+    }
+
+    /// Completes Stage 1 (`EnvelopeHandshake`) once WGC fresh-frame capture and window geometry pass.
+    pub fn complete_envelope_handshake(
+        &mut self,
+        wgc_healthy: bool,
+    ) -> Result<OnboardingStage, String> {
+        if !wgc_healthy {
+            return Err(String::from(
+                "envelope handshake requires healthy WGC capture",
+            ));
+        }
+        if self.stage == OnboardingStage::EnvelopeHandshake {
+            self.stage = OnboardingStage::PassiveSurfaceDiscovery;
+        }
+        Ok(self.stage)
+    }
+
+    /// Transitions from Stage 2 (`PassiveSurfaceDiscovery`) into Stage 3 (`SomaticCalibration`),
+    /// failing closed when `permission == Observe`, spawn is not yet active, or `threat_pressure_permille > 50`.
+    pub fn try_enter_somatic_calibration(
+        &mut self,
+        permission: OnboardPermissionMode,
+        embodied_spawn_confirmed: bool,
+        operator_confirmed_move: bool,
+        threat_pressure_permille: u16,
+    ) -> Result<OnboardingStage, String> {
+        if !permission.actuates() {
+            return Err(String::from(
+                "Observe mode cannot enter SomaticCalibration; grant Calibrate permission",
+            ));
+        }
+        if !embodied_spawn_confirmed {
+            return Err(String::from(
+                "waiting for EmbodiedAvatar spawn before somatic impulses",
+            ));
+        }
+        if self.ask_before_moving && !operator_confirmed_move {
+            return Err(String::from(
+                "ask_before_moving requires operator confirmation before Stage 3 impulses",
+            ));
+        }
+        if threat_pressure_permille > 50 {
+            return Err(format!(
+                "threat_pressure_permille ({threat_pressure_permille}) > 50; deferring somatic self-test"
+            ));
+        }
+        self.stage = OnboardingStage::SomaticCalibration;
+        Ok(self.stage)
+    }
+
+    /// Commits calibrated Stage-3 kinematics and advances to tethered spatial self-play or ready.
+    pub fn commit_somatic_kinematics(
+        &mut self,
+        kinematics: SelfCalibratedKinematics,
+        tether_radius_cm: u32,
+    ) -> OnboardingStage {
+        self.calibrated_kinematics = Some(kinematics);
+        self.stage = if tether_radius_cm > 0 {
+            OnboardingStage::SpatialSelfPlay { tether_radius_cm }
+        } else {
+            OnboardingStage::CommissionedReady
+        };
+        self.stage
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,5 +771,46 @@ mod tests {
         assert!(patch.hunks[0]
             .file_path
             .ends_with("candidate-menu-graph.json"));
+    }
+
+    #[test]
+    fn test_anticheat_clamps_detent_zero_and_onboarding_fsm_enforces_ask_before_moving() {
+        let eac = detect_anticheat_and_clamp_detent(
+            &["Game.exe", "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe"],
+            2,
+        );
+        assert_eq!(eac.max_allowed_detent, 0);
+        assert!(matches!(
+            eac.classification,
+            AntiCheatClassification::KernelAntiCheat { .. }
+        ));
+
+        let clean = detect_anticheat_and_clamp_detent(&["Minecraft.Windows.exe"], 2);
+        assert_eq!(clean.max_allowed_detent, 2);
+
+        let mut fsm = OnboardingFsm::new("mc");
+        let _ = fsm.complete_cold_disk_recon(&["EasyAntiCheat.dll"], 2);
+        assert_eq!(fsm.max_allowed_detent, 0);
+        assert_eq!(fsm.stage, OnboardingStage::EnvelopeHandshake);
+
+        fsm.complete_envelope_handshake(true).expect("handshake");
+        assert_eq!(fsm.stage, OnboardingStage::PassiveSurfaceDiscovery);
+
+        // Observe mode and unconfirmed ask_before_moving both fail closed.
+        assert!(fsm
+            .try_enter_somatic_calibration(OnboardPermissionMode::Observe, true, true, 0)
+            .is_err());
+        assert!(fsm
+            .try_enter_somatic_calibration(OnboardPermissionMode::Calibrate, true, false, 0)
+            .is_err());
+        assert!(fsm
+            .try_enter_somatic_calibration(OnboardPermissionMode::Calibrate, true, true, 120)
+            .is_err());
+
+        assert_eq!(
+            fsm.try_enter_somatic_calibration(OnboardPermissionMode::Calibrate, true, true, 10)
+                .expect("enter somatic"),
+            OnboardingStage::SomaticCalibration
+        );
     }
 }

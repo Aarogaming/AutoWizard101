@@ -255,6 +255,85 @@ impl Win32LayeredWindow {
 
         Ok(())
     }
+
+    /// Applies or clears DWM capture-cloaking (`WDA_EXCLUDEFROMCAPTURE = 0x11`) on the Tactical
+    /// Glass layered window (`PROP-TACTICAL-GLASS-01`) so `Windows.Graphics.Capture` sees 100%
+    /// raw game pixels directly beneath Maelstrom's HUD/reticle overlay without self-feedback.
+    pub fn set_capture_cloak(&self, cloak_enabled: bool) -> Result<(), PlatformError> {
+        let hwnd = self
+            .hwnd
+            .ok_or_else(|| PlatformError::Generic("Window handle not present".into()))?;
+        apply_tactical_glass_capture_cloak(hwnd.0 as usize as u64, cloak_enabled)
+    }
+}
+
+/// Win32 `WDA_EXCLUDEFROMCAPTURE` display affinity value (`0x0000_0011`, Windows 10 2004+),
+/// instructing DWM to render the Tactical Glass window onto the physical monitor while omitting
+/// it from `Windows.Graphics.Capture` and BitBlt desktop captures (`PROP-TACTICAL-GLASS-01`).
+pub const WDA_EXCLUDEFROMCAPTURE_RAW: u32 = 0x0000_0011;
+
+/// Win32 `HTTRANSPARENT` hit-test code (`-1`) passing cursor events straight through Tactical Glass.
+pub const GLASS_HTTRANSPARENT: i32 = -1;
+
+/// Win32 `HTCLIENT` hit-test code (`1`) intercepting cursor events on Tactical Glass widgets/laser.
+pub const GLASS_HTCLIENT: i32 = 1;
+
+/// Evaluates the Win32 `WM_NCHITTEST` return code (`HTTRANSPARENT = -1` vs `HTCLIENT = 1`) for the
+/// 4-mode Tactical Glass membrane (`PROP-TACTICAL-GLASS-01`).
+#[must_use]
+pub const fn tactical_glass_nchittest_code(
+    permeability: maelstrom_core::focus_mux::MembranePermeability,
+    in_widget_bounds: bool,
+    alt_shift_held: bool,
+) -> i32 {
+    if maelstrom_core::focus_mux::should_intercept_glass_point(
+        permeability,
+        in_widget_bounds,
+        alt_shift_held,
+    ) {
+        GLASS_HTCLIENT
+    } else {
+        GLASS_HTTRANSPARENT
+    }
+}
+
+/// Configures DWM `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE` when `cloak_enabled == true`,
+/// `WDA_NONE` when `false`) on a top-level layered window owned by the current process.
+pub fn apply_tactical_glass_capture_cloak(
+    hwnd_raw: u64,
+    cloak_enabled: bool,
+) -> Result<(), PlatformError> {
+    if hwnd_raw == 0 {
+        return Err(PlatformError::Generic(
+            "cannot apply capture cloak to null HWND".into(),
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY,
+        };
+        let affinity = if cloak_enabled {
+            WINDOW_DISPLAY_AFFINITY(WDA_EXCLUDEFROMCAPTURE_RAW)
+        } else {
+            WINDOW_DISPLAY_AFFINITY(0)
+        };
+        let hwnd = HWND(hwnd_raw as usize as *mut core::ffi::c_void);
+        // SAFETY: `SetWindowDisplayAffinity` validates `hwnd` and current-process ownership in
+        // User32, returning a typed `windows::core::Result<()>` on invalid handles without UB.
+        unsafe {
+            SetWindowDisplayAffinity(hwnd, affinity).map_err(|e| {
+                PlatformError::Generic(format!("SetWindowDisplayAffinity failed: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cloak_enabled;
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -680,5 +759,31 @@ mod tests {
         let close_ev = manager.dispatch_click(close_x, close_y).unwrap();
         assert_eq!(close_ev, DeckbookOverlayEvent::CloseRequested);
         assert!(!manager.coordinator().is_book_expanded);
+    }
+
+    #[test]
+    fn tactical_glass_hit_test_and_null_cloak_fail_closed() {
+        use maelstrom_core::focus_mux::MembranePermeability;
+        assert_eq!(
+            tactical_glass_nchittest_code(MembranePermeability::PassThroughAr, true, true),
+            GLASS_HTTRANSPARENT
+        );
+        assert_eq!(
+            tactical_glass_nchittest_code(MembranePermeability::SemiPermeableWidgets, true, false),
+            GLASS_HTCLIENT
+        );
+        assert_eq!(
+            tactical_glass_nchittest_code(MembranePermeability::SemiPermeableWidgets, false, false),
+            GLASS_HTTRANSPARENT
+        );
+        assert_eq!(
+            tactical_glass_nchittest_code(MembranePermeability::TelestratorLaser, false, true),
+            GLASS_HTCLIENT
+        );
+        assert_eq!(
+            tactical_glass_nchittest_code(MembranePermeability::FullGlassIntercept, false, false),
+            GLASS_HTCLIENT
+        );
+        assert!(apply_tactical_glass_capture_cloak(0, true).is_err());
     }
 }

@@ -284,6 +284,117 @@ pub struct StudioShellState {
     /// Interactive `BuildSpec` phase DAG & fail-closed `DeckCard` (`decks.json`) authoring workbench (`ROADMAP` O3.2).
     #[serde(default)]
     pub deck_authoring: DeckAuthoringWorkbenchState,
+    /// Active 4-Ring progressive-disclosure viewport tier (`PROP-STUDIO-PROGRESSIVE-UI-01`).
+    #[serde(default)]
+    pub ux_ring: UserExperienceRing,
+    /// Optional `Ctrl+K` AI Steward proposal drawer state (`PROP-STUDIO-STEWARD-01`).
+    #[serde(default)]
+    pub steward_drawer: StewardDrawerState,
+}
+
+/// Four-ring progressive-disclosure UX complexity ladder (`PROP-STUDIO-PROGRESSIVE-UI-01`).
+///
+/// Defaults to [`UserExperienceRing::Player`] (`Ring 0`) so casual players see a clean 2-pane
+/// tactical dashboard without memory offsets, PLC ladder rungs, or MCP telemetry clutter.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum UserExperienceRing {
+    /// Ring 0 (Default): Clean game viewport + plain-English status pill & Stop/Play button.
+    #[default]
+    Player,
+    /// Ring 1: Unlocks visual card Deck Builder and recorded replay timeline scrubber.
+    Tinkerer,
+    /// Ring 2: Unlocks numeric threshold sliders, governor dials, and `Calibrate` trial workbench.
+    Tuner,
+    /// Ring 3: Full industrial workbench (Shadow-ECS, PLC ladder rungs, memory drift, MCP vault).
+    Architect,
+}
+
+/// Studio panes gated by [`UserExperienceRing`] (`PROP-STUDIO-PROGRESSIVE-UI-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StudioProgressivePane {
+    /// Core live/replay game viewport + ghost reticle.
+    QuickPlayViewport,
+    /// Plain-English status banner + 1-click Stop/Observe/Play mode selector.
+    PlainEnglishStatus,
+    /// Visual card & routine Deck Builder (`decks.json` / `BuildSpec` DAG).
+    CardDeckBuilder,
+    /// TAStudio-style replay scrubber & pinned Socratic spans.
+    ReplayTimeline,
+    /// Valence/CVT threshold dials & ROI sensitivity sliders.
+    ThresholdSliders,
+    /// `Calibrate`-mode somatic & visual trial runner (`P-48`).
+    CalibrationTrials,
+    /// Shadow-ECS `[A#]` affordances & dual-plane entity inspector.
+    ShadowEcsInspector,
+    /// Synthesized PLC ladder-logic rungs & crystallized Markov fault rules.
+    PlcLadderRungs,
+    /// Marionette pointer-chain drift & conformal calibration monitors.
+    MemoryDriftPointers,
+    /// Raw `.mpck` audit chain, WASM sidecars, and 91-tool MCP vault.
+    McpVaultAudit,
+}
+
+/// Returns the ordered subset of Studio panes visible at `ring` (`PROP-STUDIO-PROGRESSIVE-UI-01`).
+#[must_use]
+pub fn visible_panes_for_ux_ring(ring: UserExperienceRing) -> Vec<StudioProgressivePane> {
+    let mut panes = vec![
+        StudioProgressivePane::QuickPlayViewport,
+        StudioProgressivePane::PlainEnglishStatus,
+    ];
+    if ring >= UserExperienceRing::Tinkerer {
+        panes.push(StudioProgressivePane::CardDeckBuilder);
+        panes.push(StudioProgressivePane::ReplayTimeline);
+    }
+    if ring >= UserExperienceRing::Tuner {
+        panes.push(StudioProgressivePane::ThresholdSliders);
+        panes.push(StudioProgressivePane::CalibrationTrials);
+    }
+    if ring >= UserExperienceRing::Architect {
+        panes.push(StudioProgressivePane::ShadowEcsInspector);
+        panes.push(StudioProgressivePane::PlcLadderRungs);
+        panes.push(StudioProgressivePane::MemoryDriftPointers);
+        panes.push(StudioProgressivePane::McpVaultAudit);
+    }
+    panes
+}
+
+/// Translates internal diagnostic/fault codes into calm, actionable plain English for Ring 0/1
+/// operators (`PROP-STUDIO-PROGRESSIVE-UI-01`).
+#[must_use]
+pub fn translate_fault_plain_english(fault_code: &str) -> String {
+    match fault_code.trim() {
+        "ANCHOR_DRIFT" => String::from(
+            "HUD layout shifted (possible resolution or UI scale change). Run Quick Calibrate to re-align.",
+        ),
+        "KEEP_OUT_VETO" => String::from(
+            "Paused before clicking a protected menu (Store, Delete, or Settings safety boundary).",
+        ),
+        "TTF_CRITICAL" => String::from(
+            "Health or resource reserve is running low — shifting to defensive recovery.",
+        ),
+        "FOCUS_LOST" => String::from(
+            "Game window is in the background — waiting quietly until you return.",
+        ),
+        "BIMODAL_STALL" => String::from(
+            "Action had mixed results (possible animation cooldown or lag) — pausing for verification.",
+        ),
+        other => format!("Paused safely for check ({other})."),
+    }
+}
+
+/// Non-blocking `Ctrl+K` AI Steward proposal drawer state (`PROP-STUDIO-STEWARD-01`).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StewardDrawerState {
+    /// Whether the `Ctrl+K` Steward drawer is currently expanded.
+    pub is_open: bool,
+    /// Monotonic attempt counter; replies with `< active_attempt_seq` are dropped as stale.
+    pub active_attempt_seq: u64,
+    /// Operator question or fault-explanation prompt.
+    pub prompt_input: String,
+    /// Currently pending `Candidate`-only Steward proposal awaiting operator Preview or Discard.
+    pub pending_proposal: Option<maelstrom_platform::steward_provider::StewardProposal>,
+    /// Last routing or refusal-fallback status message.
+    pub status_banner: Option<String>,
 }
 
 /// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
@@ -643,6 +754,8 @@ impl Default for StudioShellState {
             diego_observer: DiegoObserverPaneState::default(),
             shadow_ecs_inspector: ShadowEcsInspectorState::default(),
             deck_authoring: DeckAuthoringWorkbenchState::default(),
+            ux_ring: UserExperienceRing::Player,
+            steward_drawer: StewardDrawerState::default(),
         }
     }
 }
@@ -1252,6 +1365,42 @@ impl StudioShellState {
         };
         self.build_spec_view.last_portfolio_summary = Some(summary.clone());
         summary
+    }
+
+    /// Opens the `Ctrl+K` Steward drawer, increments `active_attempt_seq`, clears any prior
+    /// unaccepted draft, and records `prompt` (`PROP-STUDIO-STEWARD-01`).
+    pub fn begin_steward_attempt(&mut self, prompt: impl Into<String>) -> u64 {
+        self.steward_drawer.is_open = true;
+        self.steward_drawer.active_attempt_seq =
+            self.steward_drawer.active_attempt_seq.saturating_add(1);
+        self.steward_drawer.prompt_input = prompt.into();
+        self.steward_drawer.pending_proposal = None;
+        self.steward_drawer.active_attempt_seq
+    }
+
+    /// Accepts a [`maelstrom_platform::steward_provider::StewardProposal`] into the `Ctrl+K` drawer
+    /// **only** if `proposal.attempt_seq == active_attempt_seq`, enforcing `"Candidate"` ceiling
+    /// and dropping stale out-of-order responses (`PROP-STUDIO-STEWARD-01`).
+    pub fn ingest_steward_proposal_if_fresh(
+        &mut self,
+        mut proposal: maelstrom_platform::steward_provider::StewardProposal,
+    ) -> bool {
+        if proposal.attempt_seq != self.steward_drawer.active_attempt_seq {
+            return false;
+        }
+        proposal.proposal_status = String::from("Candidate");
+        self.steward_drawer.status_banner = Some(format!(
+            "Candidate proposal ready from {} ({:?})",
+            proposal.endpoint_id, proposal.locality
+        ));
+        self.steward_drawer.pending_proposal = Some(proposal);
+        true
+    }
+
+    /// Discards any pending `Candidate` Steward proposal without touching workspace files.
+    pub fn discard_steward_proposal(&mut self) {
+        self.steward_drawer.pending_proposal = None;
+        self.steward_drawer.status_banner = Some(String::from("Discarded Steward draft."));
     }
 
     /// Populates `episode_timeline` and computes Ghost A/B divergence diffs (O3.3).
@@ -4112,5 +4261,62 @@ mod tests {
                 shell.render_build_spec_dag_and_deck_editor_panel(ui);
             });
         });
+    }
+
+    #[test]
+    fn progressive_ux_rings_plain_english_faults_and_steward_drawer_drop_stale_attempts() {
+        let mut shell = StudioShellState::default();
+        assert_eq!(shell.ux_ring, UserExperienceRing::Player);
+        assert_eq!(visible_panes_for_ux_ring(shell.ux_ring).len(), 2);
+        shell.ux_ring = UserExperienceRing::Tinkerer;
+        assert_eq!(visible_panes_for_ux_ring(shell.ux_ring).len(), 4);
+        shell.ux_ring = UserExperienceRing::Tuner;
+        assert_eq!(visible_panes_for_ux_ring(shell.ux_ring).len(), 6);
+        shell.ux_ring = UserExperienceRing::Architect;
+        assert_eq!(visible_panes_for_ux_ring(shell.ux_ring).len(), 10);
+
+        let plain = translate_fault_plain_english("KEEP_OUT_VETO");
+        assert!(plain.contains("protected menu"));
+
+        // Open Ctrl+K Steward drawer and advance attempt sequence twice (`seq = 2`).
+        let seq1 = shell.begin_steward_attempt("Why did navigation pause?");
+        assert_eq!(seq1, 1);
+        assert!(shell.steward_drawer.is_open);
+        let seq2 = shell.begin_steward_attempt("Suggest calmer turn gain");
+        assert_eq!(seq2, 2);
+
+        // Out-of-order stale reply from `seq = 1` must be dropped!
+        let stale = maelstrom_platform::steward_provider::StewardProposal::new_candidate(
+            1,
+            "local-ollama",
+            maelstrom_platform::steward_provider::StewardLocality::SameHost,
+            maelstrom_platform::steward_provider::StewardTaskKind::ExplainFault,
+            "Stale answer",
+            None,
+        );
+        assert!(!shell.ingest_steward_proposal_if_fresh(stale));
+        assert!(shell.steward_drawer.pending_proposal.is_none());
+
+        // Matching reply (`seq = 2`) is accepted as Candidate-only and can be discarded cleanly.
+        let fresh = maelstrom_platform::steward_provider::StewardProposal::new_candidate(
+            2,
+            "lan-rig",
+            maelstrom_platform::steward_provider::StewardLocality::RemoteHost,
+            maelstrom_platform::steward_provider::StewardTaskKind::TuneThresholds,
+            "Lower mouse_deg_per_count by 8%",
+            Some(r#"{"mouse_deg_per_count":0.138}"#.into()),
+        );
+        assert!(shell.ingest_steward_proposal_if_fresh(fresh));
+        assert_eq!(
+            shell
+                .steward_drawer
+                .pending_proposal
+                .as_ref()
+                .unwrap()
+                .proposal_status,
+            "Candidate"
+        );
+        shell.discard_steward_proposal();
+        assert!(shell.steward_drawer.pending_proposal.is_none());
     }
 }

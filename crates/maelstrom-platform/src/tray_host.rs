@@ -172,6 +172,73 @@ impl TrayHostController {
     }
 }
 
+/// Receipt emitted by [`stage_verified_shadow_runner`] (`PROP-TRAY-SUPERVISOR-01`) when staging a
+/// SHA-256-verified shadow copy of `maelstrom-runner.exe` so `cargo build --release` never contends
+/// with a locked running `--serve-pipe` PE image.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ShadowRunnerStageReceipt {
+    /// Destination path (`maelstrom-runner-live.exe`, or `maelstrom-runner-next.exe` when the live
+    /// slot is currently held open by the resident supervisor).
+    pub shadow_exe_path: std::path::PathBuf,
+    /// Verified lowercase 64-hex SHA-256 digest of the staged binary.
+    pub sha256_hex: String,
+    /// File size in bytes.
+    pub bytes_copied: u64,
+    /// `true` when staged to `maelstrom-runner-next.exe` for cutover on quiescent restart.
+    pub deferred_to_next_slot: bool,
+}
+
+/// Verifies `source_exe`'s SHA-256 digest (against `expected_sha256` when supplied) and atomically
+/// stages it into `shadow_dir/maelstrom-runner-live.exe` (falling back cleanly to
+/// `maelstrom-runner-next.exe` if the OS reports `maelstrom-runner-live.exe` is currently mapped).
+pub fn stage_verified_shadow_runner(
+    source_exe: &std::path::Path,
+    shadow_dir: &std::path::Path,
+    expected_sha256: Option<&str>,
+) -> Result<ShadowRunnerStageReceipt, String> {
+    let bytes = std::fs::read(source_exe)
+        .map_err(|e| format!("read source runner '{}': {e}", source_exe.display()))?;
+    if bytes.is_empty() {
+        return Err("refusing to stage empty runner binary".into());
+    }
+    let actual_hex = maelstrom_core::virtual_patch::sha256_hex(&bytes);
+
+    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        if !actual_hex.eq_ignore_ascii_case(expected) {
+            return Err(format!(
+                "runner SHA-256 mismatch: expected {expected}, actual {actual_hex}"
+            ));
+        }
+    }
+
+    std::fs::create_dir_all(shadow_dir)
+        .map_err(|e| format!("create shadow dir '{}': {e}", shadow_dir.display()))?;
+    let tmp_path = shadow_dir.join("maelstrom-runner-stage.tmp");
+    std::fs::write(&tmp_path, &bytes)
+        .map_err(|e| format!("write staging tmp '{}': {e}", tmp_path.display()))?;
+
+    let live_path = shadow_dir.join("maelstrom-runner-live.exe");
+    match std::fs::rename(&tmp_path, &live_path) {
+        Ok(()) => Ok(ShadowRunnerStageReceipt {
+            shadow_exe_path: live_path,
+            sha256_hex: actual_hex,
+            bytes_copied: bytes.len() as u64,
+            deferred_to_next_slot: false,
+        }),
+        Err(_) => {
+            let next_path = shadow_dir.join("maelstrom-runner-next.exe");
+            std::fs::rename(&tmp_path, &next_path)
+                .map_err(|e| format!("stage shadow runner '{}': {e}", next_path.display()))?;
+            Ok(ShadowRunnerStageReceipt {
+                shadow_exe_path: next_path,
+                sha256_hex: actual_hex,
+                bytes_copied: bytes.len() as u64,
+                deferred_to_next_slot: true,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +257,30 @@ mod tests {
         #[cfg(windows)]
         assert!(ctrl.sync_hwnd(0, TrayStatus::Observing).is_err());
         assert_eq!(ctrl.status(), TrayStatus::Observing);
+    }
+
+    #[test]
+    fn stage_verified_shadow_runner_verifies_sha256_and_rejects_tampered_digest() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src = tmp.path().join("maelstrom-runner.exe");
+        std::fs::write(&src, b"MZ-synthetic-runner-payload").expect("write src");
+
+        let bad = stage_verified_shadow_runner(
+            &src,
+            &tmp.path().join("shadow"),
+            Some("0000000000000000000000000000000000000000000000000000000000000000"),
+        );
+        assert!(bad.is_err(), "tampered digest must fail closed");
+
+        let ok = stage_verified_shadow_runner(&src, &tmp.path().join("shadow"), None)
+            .expect("stage clean runner");
+        assert!(ok.shadow_exe_path.exists());
+        assert_eq!(ok.bytes_copied, 27);
+        assert!(!ok.deferred_to_next_slot);
+
+        let exact =
+            stage_verified_shadow_runner(&src, &tmp.path().join("shadow"), Some(&ok.sha256_hex))
+                .expect("matching sha256 stages");
+        assert_eq!(exact.sha256_hex, ok.sha256_hex);
     }
 }

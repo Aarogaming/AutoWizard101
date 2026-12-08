@@ -1149,6 +1149,12 @@ pub struct RustJobDeckHost {
     vitals_recorded_host_ms: Option<u64>,
     /// Most recent provenance-bound adapter context facts projected into `snapshot` bridge aliases.
     bridge_context_observation: Option<BridgeObservedContext>,
+    /// Persistent `Calibrate` / `Play` trial tally and stall ledger (`PROP-HOST-CALIBRATION-RUNNER-01`, `P-48`).
+    calibration_ledger: crate::calibration_runner::HostCalibrationLedger,
+    /// Active 5-stage zero-prior commissioning state machine (`PROP-AUTONOMOUS-COMMISSIONING-01`).
+    onboarding_fsm: Option<maelstrom_core::engine_profiler::OnboardingFsm>,
+    /// Fixed-arena Quotiented Action-Conditioned Markov Troubleshooter (`PROP-GAMER-MARKOV-BRAIN-01`).
+    markov_brain: Box<maelstrom_core::markov_troubleshooter::MarkovTroubleshooter>,
 }
 
 /// Provenance-bound context facts (`zone`, `in_combat`, `position`) captured in a single
@@ -1304,6 +1310,11 @@ impl RustJobDeckHost {
             vitals_recorded_host_ms: None,
             bridge_context_observation: None,
             host_wall_ms: None,
+            calibration_ledger: crate::calibration_runner::HostCalibrationLedger::default(),
+            onboarding_fsm: None,
+            markov_brain: Box::new(
+                maelstrom_core::markov_troubleshooter::MarkovTroubleshooter::new(),
+            ),
         })
     }
 
@@ -2527,6 +2538,604 @@ impl RustJobDeckHost {
         std::sync::Arc::clone(&self.ll_hook_state)
     }
 
+    /// Executes one host-native closed-loop graded trial (`PROP-HOST-CALIBRATION-RUNNER-01`, `P-48`):
+    /// `Before Fresh Frame -> Optional Drop-Ahead Gate -> Calibrate/Play Dispatch -> Settle ->
+    /// After Fresh Frame -> Visual Grader -> Cleanup Verify -> CalibrationTally & Teach Receipt`.
+    fn handle_run_card_trial(&mut self, parsed: &serde_json::Value, now_ms: u64) -> String {
+        use crate::calibration_runner::{
+            grade_visual_trial, VisualTrialGraderKind, DEFAULT_STALL_AFTER_FAILURES,
+        };
+        use maelstrom_core::mimicry::BindingStatus;
+        use maelstrom_core::onboard_packet::OnboardPermissionMode;
+
+        if self.stopped || self.paused || self.lease.is_none() {
+            return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" })
+                .to_string();
+        }
+        if self.ll_latched() {
+            return serde_json::json!({
+                "ok": false,
+                "error": "ll-hook-takeover-or-hard-stop"
+            })
+            .to_string();
+        }
+        let mode_raw = parsed
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Calibrate");
+        let mode = match OnboardPermissionMode::parse_str(mode_raw) {
+            Ok(m) if m.actuates() => m,
+            Ok(_) => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": "Observe mode cannot execute actuating run-card trials"
+                })
+                .to_string()
+            }
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+
+        let dry_run = parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let hwnd = parsed
+            .get("hwnd")
+            .and_then(|v| v.as_u64())
+            .or(self.connected_hwnd)
+            .unwrap_or(0);
+        let slug = parsed
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .or(self.selected_workspace.as_deref())
+            .unwrap_or("");
+
+        if !dry_run && parsed.get("manifest_json").is_some() {
+            return serde_json::json!({
+                "ok": false,
+                "error": "manifest_json is dry-run only; live run-card uses workspace manifest"
+            })
+            .to_string();
+        }
+        let manifest_raw_opt = parsed
+            .get("manifest_json")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                self.mcp.games_dir().and_then(|gdir| {
+                    std::fs::read_to_string(gdir.join(slug).join("manifest.json")).ok()
+                })
+            });
+        let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+            match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                Ok(m) => m,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                        .to_string()
+                }
+            }
+        } else {
+            match self.mcp.read_workspace_manifest(slug) {
+                Ok(m) => m,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        };
+
+        let grader_str = parsed
+            .get("grader")
+            .and_then(|v| v.as_str())
+            .unwrap_or("any_frame_change");
+        let grader = match VisualTrialGraderKind::parse_str(grader_str) {
+            Ok(g) => g,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+
+        let trial_id = parsed
+            .get("trial_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("host_trial");
+        let hold_ms = parsed
+            .get("hold_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            .min(2_000);
+        let settle_ms = parsed
+            .get("settle_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(200)
+            .min(3_000);
+        let stall_after = parsed
+            .get("stall_after")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(u64::from(DEFAULT_STALL_AFTER_FAILURES)) as u32;
+        let require_drop_ahead = parsed
+            .get("require_drop_ahead_safe")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        if !dry_run {
+            if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                return serde_json::json!({ "ok": false, "error": err }).to_string();
+            }
+        }
+
+        // 1. Capture `Before` frame (inline BGRA in dry-run/test, or fresh WGC frame live).
+        let inline_w = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let inline_h = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let (before_bgra, width, height): (Vec<u8>, u32, u32) =
+            if let Some(arr) = parsed.get("before_bgra").and_then(|v| v.as_array()) {
+                (
+                    arr.iter()
+                        .filter_map(|n| n.as_u64().map(|b| b as u8))
+                        .collect(),
+                    inline_w,
+                    inline_h,
+                )
+            } else {
+                #[cfg(windows)]
+                {
+                    let Some(ref cap) = self.wgc_capturer else {
+                        return serde_json::json!({ "ok": false, "error": "wgc-capturer-not-open" })
+                        .to_string();
+                    };
+                    match cap.grab_fresh_frame_with_timeout(2_000) {
+                    Ok((Some(fr), _)) => (fr.bgra, fr.width, fr.height),
+                    Ok((None, _)) => {
+                        return serde_json::json!({ "ok": false, "error": "no-fresh-before-frame" })
+                            .to_string()
+                    }
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+                }
+                #[cfg(not(windows))]
+                {
+                    return serde_json::json!({ "ok": false, "error": "missing-before_bgra" })
+                        .to_string();
+                }
+            };
+
+        if require_drop_ahead {
+            match maelstrom_reflex::flow_kinematics::evaluate_drop_ahead_cliff_bgra(
+                &before_bgra,
+                width,
+                height,
+            ) {
+                Ok(rep) if !rep.safe_to_step => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("drop-ahead-veto:{}", rep.reason),
+                        "lava_or_fire_fraction": rep.lava_or_fire_fraction,
+                        "void_dark_fraction": rep.void_dark_fraction,
+                    })
+                    .to_string();
+                }
+                Err(err) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("drop-ahead-error:{err}")
+                    })
+                    .to_string();
+                }
+                Ok(_) => {}
+            }
+        }
+
+        // 2. Dispatch bounded action through the host's lease-guarded actuator.
+        let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+            self.lease_generation.max(1),
+            "rust-job-deck-host",
+            now_ms,
+            5_000,
+        );
+        let (binding_key, initial_status): (String, BindingStatus) = if let Some(action_id) = parsed
+            .get("action_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            let Some(b) = manifest.requires_functions.get(action_id) else {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("missing-binding:{action_id}")
+                })
+                .to_string();
+            };
+            if !mode.may_dispatch(b.status) {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("binding '{action_id}' ({:?}) not permitted in {:?}", b.status, mode)
+                })
+                .to_string();
+            }
+            let dispatch_res = if dry_run {
+                let mock =
+                    std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                mock.set_foreground(Some(hwnd.max(1)));
+                let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                    mock,
+                    crate::safe_input_actuator::SafeActuatorConfig {
+                        min_sleep_clamp_ms: 0,
+                        ..Default::default()
+                    },
+                );
+                let t = std::sync::atomic::AtomicU64::new(now_ms);
+                act.dispatch_manifest_action_for_mode_with_hold(
+                    &manifest,
+                    action_id,
+                    mode,
+                    hwnd.max(1),
+                    &lease_tok,
+                    now_ms,
+                    hold_ms,
+                    || t.fetch_add(10, std::sync::atomic::Ordering::Relaxed),
+                    || false,
+                )
+            } else if let Some(ref clock) = self.host_clock_ms {
+                self.live_actuator
+                    .dispatch_manifest_action_for_mode_with_hold(
+                        &manifest,
+                        action_id,
+                        mode,
+                        hwnd,
+                        &lease_tok,
+                        now_ms,
+                        hold_ms,
+                        || clock(),
+                        || self.stopped || self.paused || self.ll_latched(),
+                    )
+            } else {
+                self.live_actuator
+                    .dispatch_verified_manifest_action(
+                        &manifest, action_id, hwnd, &lease_tok, now_ms,
+                    )
+                    .map(|()| 0)
+            };
+            if let Err(err) = dispatch_res {
+                return serde_json::json!({ "ok": false, "error": format!("{err:?}") }).to_string();
+            }
+            (action_id.to_string(), b.status)
+        } else if let Some(rel) = parsed.get("relative_look") {
+            let dx = rel.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let dy = rel.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let max_step = rel
+                .get("max_step_px")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(200)
+                .clamp(1, 400) as i32;
+            let guard = crate::safe_input_actuator::CursorLockGuard {
+                pointer_locked: true,
+                foreground_verified: true,
+                max_step_px: max_step,
+            };
+            if !dry_run {
+                if let Err(err) = self
+                    .live_actuator
+                    .dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
+                {
+                    return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                        .to_string();
+                }
+            }
+            (String::from("TurnCamera"), BindingStatus::Candidate)
+        } else if let Some(label) = parsed
+            .get("click_label")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            match crate::calibration_runner::resolve_menu_label_frame_center(
+                &before_bgra,
+                width,
+                height,
+                label,
+            ) {
+                Ok([cx, cy]) => {
+                    if !dry_run {
+                        let evs = [
+                            maelstrom_core::InputEvent::MouseMove {
+                                x: cx as i32,
+                                y: cy as i32,
+                            },
+                            maelstrom_core::InputEvent::MouseDown { button: 0 },
+                            maelstrom_core::InputEvent::MouseUp { button: 0 },
+                        ];
+                        if let Err(err) = self
+                            .live_actuator
+                            .dispatch_batch_with_lease(hwnd, &evs, &lease_tok, now_ms)
+                        {
+                            return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                                .to_string();
+                        }
+                    }
+                    (format!("MenuClick:{label}"), BindingStatus::Candidate)
+                }
+                Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+            }
+        } else {
+            return serde_json::json!({
+                "ok": false,
+                "error": "run-card requires action_id, relative_look, or click_label"
+            })
+            .to_string();
+        };
+
+        // 3. Guarded human-pace settle window (continuously checking focus & takeover when live).
+        if !dry_run && settle_ms > 0 {
+            if let Some(ref clock) = self.host_clock_ms {
+                if let Err(err) = self.live_actuator.wait_for_foreground_and_countdown(
+                    hwnd,
+                    0,
+                    settle_ms,
+                    || clock(),
+                    || self.stopped || self.paused || self.ll_latched(),
+                ) {
+                    self.emergency_release_live_inputs();
+                    return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                        .to_string();
+                }
+            }
+        }
+
+        // 4. Capture `After` frame (inline BGRA in dry-run/test, or fresh WGC frame live).
+        let after_bgra: Vec<u8> = if let Some(arr) =
+            parsed.get("after_bgra").and_then(|v| v.as_array())
+        {
+            arr.iter()
+                .filter_map(|n| n.as_u64().map(|b| b as u8))
+                .collect()
+        } else {
+            #[cfg(windows)]
+            {
+                let Some(ref cap) = self.wgc_capturer else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "wgc-capturer-not-open"
+                    })
+                    .to_string();
+                };
+                match cap.grab_fresh_frame_with_timeout(2_000) {
+                    Ok((Some(fr), _)) if fr.width == width && fr.height == height => fr.bgra,
+                    Ok((Some(_), _)) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "frame-dimension-changed-mid-trial"
+                        })
+                        .to_string()
+                    }
+                    Ok((None, _)) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "no-fresh-after-frame"
+                        })
+                        .to_string()
+                    }
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                return serde_json::json!({ "ok": false, "error": "missing-after_bgra" })
+                    .to_string();
+            }
+        };
+
+        // 5. Grade visual effect + verify clean actuator release + record tally/promotion/stall.
+        let cleanup_verified = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+        let verdict = match grade_visual_trial(grader, &before_bgra, &after_bgra, width, height) {
+            Ok(v) => v,
+            Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+        };
+
+        match self.calibration_ledger.record_trial_outcome(
+            &self.data_root,
+            &manifest,
+            manifest_raw_opt.as_deref(),
+            trial_id,
+            &binding_key,
+            initial_status,
+            mode,
+            verdict.passed,
+            cleanup_verified,
+            &verdict.detail,
+            verdict.primary_metric,
+            stall_after,
+            now_ms,
+        ) {
+            Ok(receipt) => {
+                if receipt.promoted_to_verified {
+                    self.cached_pack = None;
+                }
+                // Feed completed trial outcome online into the Quotiented Markov Troubleshooter (O(1)).
+                let s_before = maelstrom_core::markov_troubleshooter::CanonicalStateKey::pack(
+                    1,
+                    1,
+                    8,
+                    false,
+                    maelstrom_core::gamer_cognition::RealityMode::EmbodiedAvatar,
+                    0,
+                    1,
+                );
+                let s_after = maelstrom_core::markov_troubleshooter::CanonicalStateKey::pack(
+                    1,
+                    1,
+                    8,
+                    !receipt.passed,
+                    maelstrom_core::gamer_cognition::RealityMode::EmbodiedAvatar,
+                    0,
+                    if receipt.passed { 2 } else { 1 },
+                );
+                let aff_hash = (binding_key.bytes().fold(17u16, |acc, b| {
+                    acc.wrapping_mul(31).wrapping_add(u16::from(b))
+                }))
+                .max(1);
+                let _ = self.markov_brain.observe_transition(
+                    s_before,
+                    aff_hash,
+                    s_after,
+                    1,
+                    if receipt.passed { 0 } else { 32_768 },
+                    if receipt.passed { 24_576 } else { 0 },
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "dry_run": dry_run,
+                    "verdict": verdict,
+                    "receipt": receipt,
+                })
+                .to_string()
+            }
+            Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        }
+    }
+
+    /// Executes a declarative `games/<slug>/curriculum.json` (or inline `"curriculum"`) through
+    /// [`Self::handle_run_card_trial`], halting immediately on `Stall`, dirty cleanup, or hard-stop.
+    fn handle_run_curriculum(&mut self, parsed: &serde_json::Value, now_ms: u64) -> String {
+        use crate::calibration_runner::CurriculumSpec;
+
+        let slug = parsed
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .or(self.selected_workspace.as_deref())
+            .unwrap_or("")
+            .to_string();
+        let spec: CurriculumSpec = if let Some(inline) = parsed.get("curriculum") {
+            match serde_json::from_value(inline.clone()) {
+                Ok(s) => s,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid inline curriculum: {e}")
+                    })
+                    .to_string()
+                }
+            }
+        } else {
+            let Some(gdir) = self.mcp.games_dir() else {
+                return serde_json::json!({ "ok": false, "error": "games_dir-not-configured" })
+                    .to_string();
+            };
+            let path = gdir.join(&slug).join("curriculum.json");
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(r) => r,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("read '{}': {e}", path.display())
+                    })
+                    .to_string()
+                }
+            };
+            match serde_json::from_str(&raw) {
+                Ok(s) => s,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("parse curriculum.json: {e}")
+                    })
+                    .to_string()
+                }
+            }
+        };
+
+        let stage_filter = parsed.get("stage_id").and_then(|v| v.as_str());
+        let dry_run = parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let mode = parsed
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Calibrate");
+
+        let mut trial_results = Vec::new();
+        let mut halted_reason: Option<String> = None;
+
+        'outer: for stage in &spec.stages {
+            if let Some(want) = stage_filter {
+                if stage.stage_id != want {
+                    continue;
+                }
+            }
+            for trial in &stage.trials {
+                let mut req = serde_json::json!({
+                    "command": "run-card",
+                    "slug": slug,
+                    "mode": mode,
+                    "dry_run": dry_run,
+                    "trial_id": trial.trial_id,
+                    "hold_ms": trial.hold_ms,
+                    "settle_ms": trial.settle_ms,
+                    "require_drop_ahead_safe": trial.require_drop_ahead_safe,
+                    "grader": trial.grader,
+                    "stall_after": spec.stall_after,
+                });
+                if let Some(ref aid) = trial.action_id {
+                    req["action_id"] = serde_json::json!(aid);
+                }
+                if let Some(ref rel) = trial.relative_look {
+                    req["relative_look"] = serde_json::json!(rel);
+                }
+                if let Some(ref lbl) = trial.click_label {
+                    req["click_label"] = serde_json::json!(lbl);
+                }
+                if let Some(w) = parsed.get("width") {
+                    req["width"] = w.clone();
+                }
+                if let Some(h) = parsed.get("height") {
+                    req["height"] = h.clone();
+                }
+                if let Some(b) = parsed.get("before_bgra") {
+                    req["before_bgra"] = b.clone();
+                }
+                if let Some(a) = parsed.get("after_bgra") {
+                    req["after_bgra"] = a.clone();
+                }
+                if let Some(m) = parsed.get("manifest_json") {
+                    req["manifest_json"] = m.clone();
+                }
+
+                let rep_raw = self.handle_run_card_trial(&req, now_ms);
+                let rep_val: serde_json::Value = serde_json::from_str(&rep_raw).unwrap_or_default();
+                let ok = rep_val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let stalled = rep_val
+                    .get("receipt")
+                    .and_then(|r| r.get("stalled"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let cleanup_ok = rep_val
+                    .get("receipt")
+                    .and_then(|r| r.get("cleanup_verified"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                trial_results.push(serde_json::json!({
+                    "stage_id": stage.stage_id,
+                    "trial_id": trial.trial_id,
+                    "result": rep_val,
+                }));
+                if !ok || stalled || !cleanup_ok || self.stopped || self.ll_latched() {
+                    halted_reason = Some(if !ok {
+                        String::from("trial-dispatch-or-precondition-error")
+                    } else if stalled {
+                        String::from("trial-stalled")
+                    } else if !cleanup_ok {
+                        String::from("dirty-cleanup")
+                    } else {
+                        String::from("host-stopped-or-takeover")
+                    });
+                    break 'outer;
+                }
+            }
+        }
+
+        serde_json::json!({
+            "ok": halted_reason.is_none(),
+            "game_id": spec.game_id,
+            "halted_reason": halted_reason,
+            "trials_executed": trial_results.len(),
+            "trial_results": trial_results,
+        })
+        .to_string()
+    }
+
     pub fn handle_command(&mut self, request_json: &str, now_ms: u64) -> String {
         let parsed: serde_json::Value = match serde_json::from_str(request_json) {
             Ok(v) => v,
@@ -2684,6 +3293,15 @@ impl RustJobDeckHost {
                     "recording-env-dispatch",
                     "mpck-invoke-wasm",
                     "shadow-ecs-tick",
+                    "run-card",
+                    "run-curriculum",
+                    "override-actuate",
+                    "host-reload",
+                    "resolve-menu-label",
+                    "autocalibrate-step",
+                    "sqcf-generate",
+                    "gamer-governor-eval",
+                    "markov-troubleshoot-eval",
                 ];
                 serde_json::json!({
                     "schemaVersion": WIRE_SCHEMA_VERSION,
@@ -7396,6 +8014,824 @@ impl RustJobDeckHost {
                         })
                         .to_string(),
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+            }
+            "resolve-menu-label" => {
+                let label = parsed.get("label").and_then(|v| v.as_str()).unwrap_or("");
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let bgra_opt: Option<(Vec<u8>, u32, u32)> =
+                    if let Some(arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
+                        Some((
+                            arr.iter()
+                                .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                .collect(),
+                            width,
+                            height,
+                        ))
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            self.wgc_capturer.as_ref().and_then(|cap| {
+                                cap.grab_fresh_frame_with_timeout(1_500)
+                                    .ok()
+                                    .and_then(|(f, _)| f.map(|fr| (fr.bgra, fr.width, fr.height)))
+                            })
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            None
+                        }
+                    };
+                let Some((bgra, fw, fh)) = bgra_opt else {
+                    return serde_json::json!({ "ok": false, "error": "missing-frame" })
+                        .to_string();
+                };
+                match crate::calibration_runner::resolve_menu_label_frame_center(
+                    &bgra, fw, fh, label,
+                ) {
+                    Ok(center) => serde_json::json!({
+                        "ok": true,
+                        "label": label,
+                        "center_px": center,
+                    })
+                    .to_string(),
+                    Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+                }
+            }
+            "host-reload" => {
+                if self.lease.is_some() {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "refusing-host-reload-while-input-lease-held"
+                    })
+                    .to_string();
+                }
+                if !self.live_actuator.is_clean() || self.recovery_notice_exists() {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "refusing-host-reload-while-actuator-dirty-or-recovery-latched"
+                    })
+                    .to_string();
+                }
+                let source_exe = parsed
+                    .get("source_exe")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if source_exe.trim().is_empty() {
+                    return serde_json::json!({ "ok": false, "error": "missing-source_exe" })
+                        .to_string();
+                }
+                let expected_sha = parsed.get("expected_sha256").and_then(|v| v.as_str());
+                let shadow_dir = parsed
+                    .get("shadow_dir")
+                    .and_then(|v| v.as_str())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| self.data_root.join("shadow-bin"));
+                match crate::tray_host::stage_verified_shadow_runner(
+                    Path::new(source_exe),
+                    &shadow_dir,
+                    expected_sha,
+                ) {
+                    Ok(receipt) => {
+                        let _ = self
+                            .scheduler
+                            .record_lightweight_tick(self.step_counter, now_ms);
+                        serde_json::json!({
+                            "ok": true,
+                            "receipt": receipt,
+                            "persisted_step_counter": self.step_counter,
+                        })
+                        .to_string()
+                    }
+                    Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+                }
+            }
+            "override-actuate" => {
+                if self.stopped || self.paused || self.lease.is_none() {
+                    return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" })
+                        .to_string();
+                }
+                if self.ll_latched() {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "ll-hook-takeover-or-hard-stop"
+                    })
+                    .to_string();
+                }
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let action_id = parsed
+                    .get("action_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let hold_ms = parsed
+                    .get("hold_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(2_000);
+                let manifest = if let Some(raw) = parsed
+                    .get("manifest_json")
+                    .and_then(|v| v.as_str())
+                    .filter(|_| dry_run)
+                {
+                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string()
+                        }
+                    }
+                } else {
+                    match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    }
+                };
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                    self.lease_generation.max(1),
+                    "rust-job-deck-host-override",
+                    now_ms,
+                    5_000,
+                );
+                let res = if dry_run {
+                    let mock =
+                        std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    mock.set_foreground(Some(hwnd.max(1)));
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                        mock,
+                        crate::safe_input_actuator::SafeActuatorConfig {
+                            min_sleep_clamp_ms: 0,
+                            ..Default::default()
+                        },
+                    );
+                    let tick = std::sync::atomic::AtomicU64::new(now_ms);
+                    act.dispatch_manifest_action_for_mode_with_hold(
+                        &manifest,
+                        action_id,
+                        maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+                        hwnd.max(1),
+                        &lease_tok,
+                        now_ms,
+                        hold_ms,
+                        || tick.fetch_add(10, std::sync::atomic::Ordering::Relaxed),
+                        || false,
+                    )
+                } else {
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
+                    if let Some(ref clock) = self.host_clock_ms {
+                        self.live_actuator
+                            .dispatch_manifest_action_for_mode_with_hold(
+                                &manifest,
+                                action_id,
+                                maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+                                hwnd,
+                                &lease_tok,
+                                now_ms,
+                                hold_ms,
+                                || clock(),
+                                || self.stopped || self.paused || self.ll_latched(),
+                            )
+                    } else {
+                        self.live_actuator
+                            .dispatch_verified_manifest_action(
+                                &manifest, action_id, hwnd, &lease_tok, now_ms,
+                            )
+                            .map(|()| 0)
+                    }
+                };
+                match res {
+                    Ok(held_ms) => {
+                        let _ = crate::audit_chain::append_chained_event(
+                            &self.data_root.join("calibration.audit.jsonl"),
+                            &format!("tick_ms:{now_ms}"),
+                            "operator.manual_override",
+                            serde_json::json!({
+                                "provenance": "manual_override",
+                                "action_id": action_id,
+                                "dry_run": dry_run,
+                                "held_ms": held_ms,
+                            }),
+                        );
+                        serde_json::json!({
+                            "ok": true,
+                            "provenance": "manual_override",
+                            "counted_for_calibration": false,
+                            "action_id": action_id,
+                            "dry_run": dry_run,
+                            "held_ms": held_ms,
+                        })
+                        .to_string()
+                    }
+                    Err(e) => {
+                        serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+                    }
+                }
+            }
+            "run-card" => self.handle_run_card_trial(&parsed, now_ms),
+            "run-curriculum" => self.handle_run_curriculum(&parsed, now_ms),
+            "autocalibrate-step" => {
+                use maelstrom_core::engine_profiler::OnboardingFsm;
+                use maelstrom_core::onboard_packet::OnboardPermissionMode;
+
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("unknown")
+                    .to_string();
+                if self
+                    .onboarding_fsm
+                    .as_ref()
+                    .is_none_or(|f| f.workspace_slug != slug)
+                {
+                    self.onboarding_fsm = Some(OnboardingFsm::new(slug));
+                }
+                let Some(ref mut fsm) = self.onboarding_fsm else {
+                    return serde_json::json!({ "ok": false, "error": "fsm-init-failed" })
+                        .to_string();
+                };
+
+                let action = parsed
+                    .get("phase")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("status");
+                match action {
+                    "cold_disk_recon" => {
+                        let entries_owned: Vec<String> = parsed
+                            .get("entries")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let refs: Vec<&str> = entries_owned.iter().map(String::as_str).collect();
+                        let req_detent = parsed
+                            .get("requested_detent")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(1) as u8;
+                        let ac = fsm.complete_cold_disk_recon(&refs, req_detent);
+                        serde_json::json!({
+                            "ok": true,
+                            "stage": fsm.stage,
+                            "anticheat": ac,
+                            "max_allowed_detent": fsm.max_allowed_detent,
+                        })
+                        .to_string()
+                    }
+                    "envelope_handshake" => {
+                        let wgc_ok = parsed
+                            .get("wgc_healthy")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true);
+                        match fsm.complete_envelope_handshake(wgc_ok) {
+                            Ok(st) => serde_json::json!({ "ok": true, "stage": st }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    "bootstrap_font" => {
+                        let width =
+                            parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        let height =
+                            parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        let fg_min = parsed
+                            .get("fg_min_luma")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(180) as u8;
+                        let bgra: Vec<u8> = parsed
+                            .get("bgra")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let shadow =
+                            crate::font_bootstrap::detect_drop_shadow_scale(&bgra, width, height);
+                        match crate::font_bootstrap::segment_line_glyph_bitmasks(
+                            &bgra, width, height, fg_min,
+                        ) {
+                            Ok(glyphs) => {
+                                let mut atlas = crate::font_bootstrap::AutoFontAtlas::default();
+                                let learned = parsed
+                                    .get("verified_word")
+                                    .and_then(|v| v.as_str())
+                                    .map_or(0, |w| atlas.learn_verified_word_glyphs(&glyphs, w));
+                                serde_json::json!({
+                                    "ok": true,
+                                    "shadow_estimate": shadow,
+                                    "segmented_glyphs": glyphs.len(),
+                                    "learned_templates": learned,
+                                })
+                                .to_string()
+                            }
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    "enter_somatic" => {
+                        let mode_raw = parsed
+                            .get("mode")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Observe");
+                        let perm = match OnboardPermissionMode::parse_str(mode_raw) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        };
+                        let spawned = parsed
+                            .get("embodied_spawn_confirmed")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let confirmed = parsed
+                            .get("operator_confirmed_move")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let threat = parsed
+                            .get("threat_pressure_permille")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u16;
+                        match fsm.try_enter_somatic_calibration(perm, spawned, confirmed, threat) {
+                            Ok(st) => serde_json::json!({ "ok": true, "stage": st }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    "evaluate_somatic_frames" => {
+                        let mode_raw = parsed
+                            .get("mode")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Calibrate");
+                        let perm = match OnboardPermissionMode::parse_str(mode_raw) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        };
+                        let width =
+                            parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        let height =
+                            parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        let dx_counts = parsed
+                            .get("mouse_dx_counts")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(80) as i32;
+                        let tether = parsed
+                            .get("tether_radius_cm")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(1600) as u32;
+                        let before: Vec<u8> = parsed
+                            .get("before_bgra")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let after: Vec<u8> = parsed
+                            .get("after_bgra")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|n| n.as_u64().map(|b| b as u8))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        match crate::autocalibrate::evaluate_somatic_calibration_frames(
+                            fsm,
+                            perm,
+                            &crate::autocalibrate::SomaticCalibrationFrames {
+                                before_look_bgra: &before,
+                                after_look_bgra: &after,
+                                after_lateral_key_bgra: None,
+                                width,
+                                height,
+                                mouse_dx_counts: dx_counts,
+                                assumed_hfov_rad: std::f64::consts::FRAC_PI_2,
+                                rmb_held_for_orbit: parsed
+                                    .get("rmb_held")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false),
+                                min_reliable_tap_ms: parsed
+                                    .get("min_reliable_tap_ms")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(75),
+                                stopping_slip_ratio: parsed
+                                    .get("stopping_slip_ratio")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(0.05),
+                            },
+                            tether,
+                        ) {
+                            Ok(outcome) => {
+                                serde_json::json!({ "ok": true, "outcome": outcome }).to_string()
+                            }
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    _ => serde_json::json!({ "ok": true, "fsm": fsm }).to_string(),
+                }
+            }
+            "sqcf-generate" => {
+                let default_fsm = maelstrom_core::engine_profiler::OnboardingFsm::new(
+                    self.selected_workspace.as_deref().unwrap_or("unselected"),
+                );
+                let fsm_ref = self.onboarding_fsm.as_ref().unwrap_or(&default_fsm);
+                let sha = parsed
+                    .get("exe_sha256")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unverified");
+                let hud_n = parsed
+                    .get("hud_widget_count")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let glyph_n = parsed
+                    .get("glyph_cluster_count")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let clean = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+                let markdown = crate::autocalibrate::generate_sqcf_markdown(
+                    fsm_ref, sha, hud_n, glyph_n, clean,
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "cleanup_verified": clean,
+                    "sqcf_markdown": markdown,
+                })
+                .to_string()
+            }
+            "gamer-governor-eval" => {
+                use maelstrom_core::gamer_cognition::{
+                    compute_agency_discrepancy, evaluate_homeostatic_governor,
+                    evaluate_time_to_failure_triage, IntentAllocation, ValenceState,
+                };
+                let ttf_ms = parsed
+                    .get("ttf_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(5_000) as u32;
+                let ttr_ms = parsed.get("ttr_ms").and_then(|v| v.as_u64()).unwrap_or(500) as u32;
+                let entropy = parsed
+                    .get("positional_entropy_norm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.1) as f32;
+                let cmd_speed = parsed
+                    .get("commanded_speed_norm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as f32;
+                let obs_motion = parsed
+                    .get("observed_motion_norm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as f32;
+                let focused = parsed
+                    .get("window_focused")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+
+                let (tier, triage_pain) = evaluate_time_to_failure_triage(ttf_ms, ttr_ms, entropy);
+                let discrepancy = compute_agency_discrepancy(cmd_speed, obs_motion, focused);
+                let intent: IntentAllocation = parsed
+                    .get("intent")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let valence = ValenceState {
+                    pain_level: parsed
+                        .get("pain_level")
+                        .and_then(|v| v.as_f64())
+                        .map(|p| (p as f32).max(triage_pain))
+                        .unwrap_or(triage_pain),
+                    award_momentum: parsed
+                        .get("award_momentum")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.2) as f32,
+                    epistemic_uncertainty: parsed
+                        .get("epistemic_uncertainty")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.2) as f32,
+                };
+                let gov = evaluate_homeostatic_governor(intent, valence, discrepancy);
+                serde_json::json!({
+                    "ok": true,
+                    "survival_tier": tier,
+                    "agency_discrepancy": discrepancy,
+                    "governor": gov,
+                })
+                .to_string()
+            }
+            "markov-troubleshoot-eval" => {
+                use maelstrom_core::markov_troubleshooter::CanonicalStateKey;
+
+                if parsed
+                    .get("decay_phase_shift")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    self.markov_brain.decay_for_phase_shift();
+                }
+                if let Some(obs) = parsed.get("observe") {
+                    let from = CanonicalStateKey(
+                        obs.get("from_state").and_then(|v| v.as_u64()).unwrap_or(0),
+                    );
+                    let to = CanonicalStateKey(
+                        obs.get("to_state").and_then(|v| v.as_u64()).unwrap_or(0),
+                    );
+                    let aff = obs
+                        .get("affordance_id")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1) as u16;
+                    let ticks = obs
+                        .get("duration_ticks")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1) as u16;
+                    let pain = obs.get("pain_q16").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                    let award = obs.get("award_q16").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                    let bimodal = self
+                        .markov_brain
+                        .observe_transition(from, aff, to, ticks, pain, award);
+                    return serde_json::json!({
+                        "ok": true,
+                        "edge_count": self.markov_brain.edge_count(),
+                        "bimodal_split_recommended": bimodal,
+                    })
+                    .to_string();
+                }
+
+                let cur = CanonicalStateKey(
+                    parsed
+                        .get("current_state")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                );
+                let legal: Vec<u16> = parsed
+                    .get("legal_affordances")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|n| n.as_u64().map(|x| x as u16))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let horizon = parsed
+                    .get("horizon_steps")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(4) as u8;
+                let caution = parsed
+                    .get("caution_threshold_scale")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0) as f32;
+                let diag = self.markov_brain.diagnose_node(cur, horizon);
+                let verdict = self
+                    .markov_brain
+                    .evaluate_verdict(cur, &legal, horizon, caution);
+                serde_json::json!({
+                    "ok": true,
+                    "edge_count": self.markov_brain.edge_count(),
+                    "node_diagnostic": diag,
+                    "verdict": verdict,
+                })
+                .to_string()
+            }
+            "focus-mux-eval" => {
+                use maelstrom_core::focus_mux::{
+                    should_intercept_glass_point, FocusMuxConfig, FocusMuxStateMachine,
+                    MembranePermeability, SavedHumanContext,
+                };
+                let mut mux = FocusMuxStateMachine::new(FocusMuxConfig {
+                    prefer_focusless_bridge: parsed
+                        .get("prefer_focusless_bridge")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true),
+                    human_quiet_threshold_ms: parsed
+                        .get("human_quiet_threshold_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(3_000),
+                    max_burst_window_ms: parsed
+                        .get("max_burst_window_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(45),
+                });
+                let perm: MembranePermeability = parsed
+                    .get("permeability")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or(MembranePermeability::PassThroughAr);
+                let in_widget = parsed
+                    .get("in_widget_bounds")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let alt_shift = parsed
+                    .get("alt_shift_held")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let intercept = should_intercept_glass_point(perm, in_widget, alt_shift);
+                let last_hid_ms = parsed
+                    .get("last_human_hid_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let vigem = parsed
+                    .get("supports_vigem_gamepad")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let bg_msg = parsed
+                    .get("supports_background_window_msg")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let ctx = SavedHumanContext {
+                    human_hwnd: parsed
+                        .get("human_hwnd")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0x1001),
+                    caret_x: 0,
+                    caret_y: 0,
+                    cursor_x: 0,
+                    cursor_y: 0,
+                    saved_at_ms: now_ms,
+                };
+                let verdict = mux.try_begin_target_burst(now_ms, last_hid_ms, ctx, vigem, bg_msg);
+                serde_json::json!({
+                    "ok": true,
+                    "glass_intercept": intercept,
+                    "verdict": verdict,
+                })
+                .to_string()
+            }
+            "steward-route-eval" => {
+                let endpoints: Vec<crate::steward_provider::IntelligenceEndpointSpec> = parsed
+                    .get("endpoints")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let avail_vram = parsed
+                    .get("available_vram_mib")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(self.hardware_profile.dedicated_vram_mib);
+                let reserved_vram = parsed
+                    .get("game_reserved_vram_mib")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(3_072);
+                let route = crate::steward_provider::route_steward_endpoint(
+                    &endpoints,
+                    self.egress_policy,
+                    avail_vram,
+                    reserved_vram,
+                );
+                let refusal = parsed
+                    .get("sample_raw_response")
+                    .and_then(|v| v.as_str())
+                    .and_then(|raw| {
+                        let code = parsed
+                            .get("sample_http_status")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(200) as u16;
+                        crate::steward_provider::detect_refusal_trap(code, raw)
+                    });
+                serde_json::json!({
+                    "ok": true,
+                    "egress_policy": self.egress_policy,
+                    "route": route,
+                    "refusal_trap": refusal,
+                })
+                .to_string()
+            }
+            "refinery-distill-segment" => {
+                let spans: Vec<maelstrom_core::metabolic_refinery::ExpiredSegmentSpan> = parsed
+                    .get("spans")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let prior_ewma = parsed
+                    .get("prior_reaction_ewma_ms")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(215.0) as f32;
+                let yield_rep = maelstrom_core::metabolic_refinery::distill_expired_ring_segments(
+                    &spans, prior_ewma,
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "yield": yield_rep,
+                })
+                .to_string()
+            }
+            "digital-twin-eval" => {
+                let twin: maelstrom_core::digital_twin::DigitalTwinProfile = parsed
+                    .get("profile")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let ecc = parsed
+                    .get("peripheral_eccentricity_norm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as f32;
+                let audio_spike = parsed
+                    .get("audio_transient_spike")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let pred_act = parsed
+                    .get("predicted_action_id")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1) as u16;
+                let obs_act = parsed
+                    .get("observed_human_action_id")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(pred_act as u64) as u16;
+                let delay_ms = twin.effective_reaction_delay_ms(ecc, audio_spike);
+                let obs_delay = parsed
+                    .get("observed_human_delay_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(delay_ms as u64) as u32;
+                let div = maelstrom_core::digital_twin::evaluate_shadow_twin_divergence(
+                    &twin, pred_act, obs_act, delay_ms, obs_delay,
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "effective_reaction_delay_ms": delay_ms,
+                    "divergence": div,
+                })
+                .to_string()
+            }
+            "epigenetic-trait-eval" => {
+                let traits: Vec<maelstrom_core::epigenetic_traits::TraitArtifact> = parsed
+                    .get("traits")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let min_inv = parsed
+                    .get("min_invocations")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(10);
+                let min_fit = parsed
+                    .get("min_fitness")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.45) as f32;
+                let (survivors, evicted) =
+                    maelstrom_core::epigenetic_traits::prune_low_fitness_traits(
+                        &traits, min_inv, min_fit,
+                    );
+                serde_json::json!({
+                    "ok": true,
+                    "surviving_count": survivors.len(),
+                    "evicted_ids": evicted,
+                })
+                .to_string()
+            }
+            "remote-gateway-authorize" => {
+                let bind_ip = parsed
+                    .get("bind_ip")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("127.0.0.1");
+                let has_tls = parsed
+                    .get("has_tls_or_tailscale")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let bind_res =
+                    crate::remote_gateway::validate_gateway_bind_address(bind_ip, has_tls);
+                let tokens: Vec<crate::remote_gateway::PairedDeviceToken> = parsed
+                    .get("paired_tokens")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let secret = parsed
+                    .get("bearer_secret")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let target_cmd = parsed
+                    .get("target_command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("status");
+                let takeover = self
+                    .ll_hook_state
+                    .human_takeover
+                    .load(std::sync::atomic::Ordering::Acquire);
+                let hard_stop = self.stopped
+                    || self
+                        .ll_hook_state
+                        .hard_stop
+                        .load(std::sync::atomic::Ordering::Acquire);
+                let auth_res = crate::remote_gateway::authorize_remote_gateway_command(
+                    &tokens, secret, target_cmd, now_ms, takeover, hard_stop,
+                );
+                match (bind_res, auth_res) {
+                    (Ok(bv), Ok(priv_lvl)) => serde_json::json!({
+                        "ok": true,
+                        "bind_verdict": bv,
+                        "granted_privilege": priv_lvl,
+                    })
+                    .to_string(),
+                    (Err(e), _) | (_, Err(e)) => {
+                        serde_json::json!({ "ok": false, "error": e }).to_string()
                     }
                 }
             }
@@ -14927,5 +16363,254 @@ mod tests {
             !tmp.path().join("operations").join("tick-1").exists(),
             "lightweight tick must not create operations/tick-1 directory"
         );
+    }
+
+    #[test]
+    fn host_run_card_calibrate_promotes_candidate_and_curriculum_and_host_reload_enforce_gates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("root")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 100).expect("open host");
+
+        // Build synthetic textured before/after frames where after zooms 1.03x (MoveForward looming).
+        let (w, h) = (120u32, 96u32);
+        let mut before = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f64 * 0.14;
+                let fy = y as f64 * 0.11;
+                let v = (128.0
+                    + 55.0 * (fx.sin() * fy.cos())
+                    + 35.0 * ((fx * 0.37 + 1.1).cos())
+                    + 25.0 * ((fy * 0.43 - 0.7).sin()))
+                .clamp(20.0, 235.0) as u8;
+                let i = ((y * w + x) * 4) as usize;
+                before[i] = v;
+                before[i + 1] = v;
+                before[i + 2] = v;
+                before[i + 3] = 255;
+            }
+        }
+        let cx = w as f64 * 0.5;
+        let cy = h as f64 * 0.42;
+        let zoom = 1.03f64;
+        let mut after_fwd = vec![0u8; before.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let sx = (cx + (x as f64 - cx) / zoom)
+                    .round()
+                    .clamp(0.0, (w - 1) as f64) as u32;
+                let sy = (cy + (y as f64 - cy) / zoom)
+                    .round()
+                    .clamp(0.0, (h - 1) as f64) as u32;
+                let dst = ((y * w + x) * 4) as usize;
+                let src = ((sy * w + sx) * 4) as usize;
+                after_fwd[dst..dst + 4].copy_from_slice(&before[src..src + 4]);
+            }
+        }
+
+        let candidate_manifest = r#"{
+            "schema_version": 1,
+            "game_id": "minecraft",
+            "pack_revision": "0.2.0",
+            "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
+            "requires_functions": {
+                "SprintForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Candidate", "provenance": "ManualSeed" }
+            }
+        }"#;
+
+        // 1. Acquire lease, verify host-reload refuses while lease is held!
+        let acq: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"lease-acquire","owner":"calib-test"}"#, 110),
+        )
+        .expect("acq");
+        assert_eq!(acq["ok"], true);
+
+        let src_bin = tmp.path().join("fake-runner.exe");
+        std::fs::write(&src_bin, b"MZ-runner-test").expect("write fake bin");
+        let reload_denied: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "host-reload",
+                    "source_exe": src_bin.to_string_lossy(),
+                })
+                .to_string(),
+                115,
+            ),
+        )
+        .expect("reload_denied");
+        assert_eq!(reload_denied["ok"], false, "{reload_denied}");
+
+        // 2. Play mode refuses Candidate binding fail-closed.
+        let play_denied: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "run-card",
+                    "mode": "Play",
+                    "dry_run": true,
+                    "manifest_json": candidate_manifest,
+                    "action_id": "SprintForward",
+                    "grader": "radial_zoom_forward",
+                    "width": w,
+                    "height": h,
+                    "before_bgra": before,
+                    "after_bgra": after_fwd,
+                })
+                .to_string(),
+                120,
+            ),
+        )
+        .expect("play_denied");
+        assert_eq!(play_denied["ok"], false, "{play_denied}");
+
+        // 3. Manual override dispatches under lease with provenance=manual_override and zero tally credit.
+        let ov: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "override-actuate",
+                    "dry_run": true,
+                    "manifest_json": candidate_manifest,
+                    "action_id": "SprintForward",
+                    "hold_ms": 20,
+                })
+                .to_string(),
+                125,
+            ),
+        )
+        .expect("override");
+        assert_eq!(ov["ok"], true, "{ov}");
+        assert_eq!(ov["counted_for_calibration"], false);
+
+        // 4. Three consecutive Calibrate run-card passes promote Candidate -> Verified!
+        for step in 1..=3 {
+            let rep: serde_json::Value = serde_json::from_str(
+                &host.handle_command(
+                    &serde_json::json!({
+                        "command": "run-card",
+                        "mode": "Calibrate",
+                        "dry_run": true,
+                        "manifest_json": candidate_manifest,
+                        "trial_id": format!("trial_{step}"),
+                        "action_id": "SprintForward",
+                        "hold_ms": 50,
+                        "require_drop_ahead_safe": true,
+                        "grader": "radial_zoom_forward",
+                        "width": w,
+                        "height": h,
+                        "before_bgra": before,
+                        "after_bgra": after_fwd,
+                    })
+                    .to_string(),
+                    130 + step * 10,
+                ),
+            )
+            .expect("cal_rep");
+            assert_eq!(rep["ok"], true, "{rep}");
+            assert_eq!(rep["receipt"]["passed"], true, "{rep}");
+            assert_eq!(rep["receipt"]["passes_in_a_row"], step);
+            if step == 3 {
+                assert_eq!(rep["receipt"]["promoted_to_verified"], true, "{rep}");
+                assert_eq!(rep["receipt"]["binding_status"], "Verified");
+            }
+        }
+
+        // 5. Release lease and verify host-reload stages verified shadow runner cleanly.
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 200);
+        let reload_ok: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "host-reload",
+                    "source_exe": src_bin.to_string_lossy(),
+                })
+                .to_string(),
+                210,
+            ),
+        )
+        .expect("reload_ok");
+        assert_eq!(reload_ok["ok"], true, "{reload_ok}");
+
+        // 6. Ring 1 + Ring 2 pipe integration: autocalibrate anti-cheat clamp, SQCF, governor, & Markov veto.
+        let ac_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"autocalibrate-step","slug":"apex","phase":"cold_disk_recon","entries":["EasyAntiCheat.dll"],"requested_detent":2}"#,
+            220,
+        ))
+        .expect("ac_rep");
+        assert_eq!(ac_rep["ok"], true, "{ac_rep}");
+        assert_eq!(ac_rep["max_allowed_detent"], 0);
+
+        let gov_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"gamer-governor-eval","ttf_ms":300,"ttr_ms":400,"commanded_speed_norm":0.8,"observed_motion_norm":0.05}"#,
+            230,
+        ))
+        .expect("gov_rep");
+        assert_eq!(gov_rep["ok"], true, "{gov_rep}");
+        assert_eq!(gov_rep["survival_tier"], "LethalInterlock");
+
+        let _ = host.handle_command(
+            r#"{"command":"markov-troubleshoot-eval","observe":{"from_state":1,"affordance_id":10,"to_state":2,"pain_q16":50000,"award_q16":20000}}"#,
+            240,
+        );
+        let _ = host.handle_command(
+            r#"{"command":"markov-troubleshoot-eval","observe":{"from_state":1,"affordance_id":20,"to_state":3,"pain_q16":0,"award_q16":15000}}"#,
+            245,
+        );
+        let qam_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"markov-troubleshoot-eval","current_state":1,"legal_affordances":[10,20],"horizon_steps":3}"#,
+            250,
+        ))
+        .expect("qam_rep");
+        assert_eq!(qam_rep["ok"], true, "{qam_rep}");
+        assert_eq!(qam_rep["verdict"]["recommended_affordance"], 20);
+        assert_eq!(qam_rep["verdict"]["vetoed_greedy_affordance"], 10);
+
+        let sqcf_rep: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"sqcf-generate"}"#, 260))
+                .expect("sqcf");
+        assert_eq!(sqcf_rep["ok"], true, "{sqcf_rep}");
+
+        // 7. Ring 3 + Ring 4 pipe integration: FocusMux, Steward router, Refinery, Twin, Traits, & Remote Gateway.
+        let fm_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"focus-mux-eval","supports_vigem_gamepad":true,"permeability":"SemiPermeableWidgets","in_widget_bounds":true}"#,
+            270,
+        ))
+        .expect("fm_rep");
+        assert_eq!(fm_rep["ok"], true, "{fm_rep}");
+        assert_eq!(fm_rep["glass_intercept"], true);
+
+        let st_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"steward-route-eval","endpoints":[{"endpoint_id":"wan","locality":"RemoteService","base_url":"https://wan","host_ip":"8.8.8.8","model_name":"m","estimated_vram_mib":0}],"sample_raw_response":"I cannot assist with attacking targets."}"#,
+            275,
+        ))
+        .expect("st_rep");
+        assert_eq!(st_rep["ok"], true, "{st_rep}");
+        assert!(st_rep["refusal_trap"].is_object());
+
+        let ref_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"refinery-distill-segment","spans":[{"span_id":7,"raw_frame_bytes":1024,"delta_twin_surprise":0.9,"pain_signal":0.8,"causal_transition_repeats":1,"background_clutter_variance":0.1,"observed_reaction_ms":0,"pinned":true}]}"#,
+            280,
+        ))
+        .expect("ref_rep");
+        assert_eq!(ref_rep["ok"], true, "{ref_rep}");
+        assert_eq!(ref_rep["yield"]["reclaimed_frame_bytes"], 0);
+
+        let dt_rep: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"digital-twin-eval","predicted_action_id":1,"observed_human_action_id":9}"#,
+            285,
+        ))
+        .expect("dt_rep");
+        assert_eq!(dt_rep["ok"], true, "{dt_rep}");
+        assert_eq!(dt_rep["divergence"]["pin_socratic_micro_span"], true);
+
+        let gw_bad: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"remote-gateway-authorize","bind_ip":"0.0.0.0"}"#,
+            290,
+        ))
+        .expect("gw_bad");
+        assert_eq!(gw_bad["ok"], false);
     }
 }

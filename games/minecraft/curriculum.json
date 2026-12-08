@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "game_id": "minecraft",
+  "graduate_after": 3,
+  "stall_after": 5,
+  "stages": [
+    {
+      "stage_id": "stage1_look_yaw",
+      "description": "Calibrate reversible horizontal mouse look without player translation",
+      "trials": [
+        {
+          "trial_id": "yaw_right_100",
+          "relative_look": { "dx": 100, "dy": 0, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "yaw_left_100",
+          "relative_look": { "dx": -100, "dy": 0, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage2_guarded_walk",
+      "description": "Verify forward looming and reverse contraction after drop-ahead cliff check",
+      "trials": [
+        {
+          "trial_id": "move_forward_pulse",
+          "action_id": "MoveForward",
+          "hold_ms": 200,
+          "settle_ms": 250,
+          "require_drop_ahead_safe": true,
+          "grader": "radial_zoom_forward"
+        },
+        {
+          "trial_id": "move_backward_pulse",
+          "action_id": "MoveBackward",
+          "hold_ms": 200,
+          "settle_ms": 250,
+          "grader": "radial_zoom_backward"
+        }
+      ]
+    }
+  ]
+}

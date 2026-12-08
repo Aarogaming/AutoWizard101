@@ -1086,21 +1086,21 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
 
 ### Extracted Proposals (2026-12-07)
 
-#### `PROP-TRAY-SUPERVISOR-01` — 1-click `WinSta0\Default` taskbar tray supervisor, shadow-binary hot-reload, and cross-environment MCP-to-pipe bridge (`proposed`)
+#### `PROP-TRAY-SUPERVISOR-01` — 1-click `WinSta0\Default` taskbar tray supervisor, shadow-binary hot-reload, and cross-environment MCP-to-pipe bridge (`built offline`)
 - Layer: control / bootstrap (`crates/maelstrom-platform/src/{tray_host.rs, runner_main.rs, deck_pipe_server.rs, rust_installer.rs}`).
 - Intent: Desktop/Start-Menu `WinSta0\Default` tray supervisor (`TrayHostController`, zero `schtasks`) spawning `--serve-pipe ... --with-ll-hooks` from a shadow copy (`maelstrom-runner-live.exe`) so rebuilds never hit Windows `.exe` locks; adds hash-verified `"host-reload"` pipe verb (refuses reload while `lease_held` or `!actuator_clean`, swaps verified binary, preserves durable journals) and exposes the deterministic named pipe to both local Studio and sandboxed agents (`--serve-mcp`).
 - Evidence gate: Offline SHA-256 verification before swap, refusal while lease/keys active, journal continuity across reload, and unsigned/tampered binary rejection.
 - Duplication: Extends `tray_host.rs`, `deck_pipe_server.rs`, and `rust_installer.rs`; preserves single `UserInputLease`.
-- Status: proposed.
+- Status: built offline (`stage_verified_shadow_runner` in `tray_host.rs` + `"host-reload"` in `deck_pipe_server.rs`; live tray cutover open).
 
-#### `PROP-REMOTE-GATEWAY-01` — authenticated Tailscale/TLS "Remote Play" and mobile companion gateway (`proposed`)
-- Layer: control (`crates/maelstrom-platform/src/{data_server.rs, deck_pipe_server.rs, mcp_host.rs}`).
+#### `PROP-REMOTE-GATEWAY-01` — authenticated Tailscale/TLS "Remote Play" and mobile companion gateway (`built offline`)
+- Layer: control (`crates/maelstrom-platform/src/{remote_gateway.rs, data_server.rs, deck_pipe_server.rs, mcp_host.rs}`).
 - Intent: Opt-in authenticated gateway in front of `LoopbackBroadcastServer` and `RustJobDeckHost::handle_command` (bound to Tailscale/WireGuard or paired mTLS/Bearer QR/PIN device tokens — never unauthenticated raw LAN TCP). Maps paired devices to `McpToolPrivilege` ceilings (`Observe` live HUD/Constellation/SoM stream; `Propose` card stacking, `deck-add`/`deck-remove`, schedule edits, `pause`/`stop`; gated `Actuate`). Local human sovereignty always wins (`<50 ms` `WH_KEYBOARD_LL`/`WH_MOUSE_LL` takeover, `Escape` hard-stop, `F12` Boss-Key, 60s wait-for-focus + 3s countdown, and `keep_out_semantics`). Any future TLS/WebSocket crate in `control` requires a 4-vector rubric verdict first (`0/0/0/0` preserved in `kernel`).
 - Evidence gate: Unauthenticated/expired/under-privileged token rejection (`0` mutations), `EgressPolicy::LocalOnly` binding check, `<50 ms` remote `stop` key release, and local `human_takeover`/`hard_stop` overriding remote `Actuate`.
 - Duplication: Reuses `RustJobDeckHost` JSON contracts and `LoopbackBroadcastServer`; zero second mobile API or second input owner.
-- Status: proposed.
+- Status: built offline (`remote_gateway.rs` + `"remote-gateway-authorize"` in `deck_pipe_server.rs`; external TLS listener crate deferred pending 4-vector admission).
 
-#### `PROP-STUDIO-STEWARD-01` — contract-gated in-house Studio Steward (`StewardContextSnapshot -> StewardProposal`) and 3-locality intelligence provider router (`SameHost | RemoteHost | RemoteService`) (`proposed`)
+#### `PROP-STUDIO-STEWARD-01` — contract-gated in-house Studio Steward (`StewardContextSnapshot -> StewardProposal`) and 3-locality intelligence provider router (`SameHost | RemoteHost | RemoteService`) (`built offline`)
 - Layer: kernel contracts (`crates/maelstrom-core/src/{intelligence_ladder.rs, privacy_gate.rs, virtual_patch.rs, replay_scorecard.rs}`) + control provider router (`crates/maelstrom-platform/src/{menu_vlm.rs, steward_provider.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent:
   - **Contract-Only Foreman:** Context-injected (`StudioView`, `playhead_tick`, `MarionetteDetent`/`OnboardPermissionMode`, selected `CardSpec`/`BuildSpec`, recent Dashcam ring-buffer faults, active `NativeLabel` leaves) emitting typed `StewardProposal` diffs (`Explain`, `PatchCard`, `PatchTuningTable`, `TagReplaySpan`, `TriageEvidenceBatch`) — never raw OS input. Every `PatchCard`/`PatchTuningTable` stages as `BindingStatus::Candidate` (`CandidatePatchSet`), runs offline shadow replay (`replay_scorecard.rs`) before rendering inline (`Preview in Shadow` / `Apply to Draft` / `Discard`), and passes `TruthGateInput` (ignoring `reported_model_confidence`).
@@ -1109,9 +1109,9 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
   - **Progressive UI Presence:** Phase 1 ships zero-clutter text `Ctrl+K` inline command bar + 320px collapsible Steward drawer in `studio_shell.rs` (and mobile text check-ins via `PROP-REMOTE-GATEWAY-01`); Phase 2 adds opt-in `Ctrl+Space` push-to-talk STT replay tagging (`TagReplaySpan`) in `CO-PILOT` mode.
 - Evidence gate: `EgressPolicy` unit tests (`LocalOnly` allows `SameHost` + allowlisted `RemoteHost` LAN/Tailscale and blocks `RemoteService` with `0` bytes sent), `SameHost` VRAM headroom refusal test, `Candidate`-only diff + shadow replay pass-rate attachment test, and stale-attempt rejection test.
 - Duplication: Unifies `intelligence_ladder.rs`, `privacy_gate.rs`, `menu_vlm.rs`, `vlm_som_compositor.rs`, `virtual_patch.rs`, `studio_shell.rs`, and pattern imports from `docs/AARONEOUS_MAELSTROM_REUSE_REVIEW.md` with zero cross-repo Cargo dependency.
-- Status: proposed.
+- Status: built offline (`steward_provider.rs`, `StewardDrawerState` stale-attempt guard in `studio_shell.rs`, and `"steward-route-eval"` in `deck_pipe_server.rs`; Phase 2 STT push-to-talk parked).
 
-#### `PROP-STUDIO-PROGRESSIVE-UI-01` — 4-ring progressive UI viewport filter (`Player | Tinkerer | Tuner | Architect`), `EnvironmentCapabilities` probe, & Universal Cortex flywheel (`proposed`)
+#### `PROP-STUDIO-PROGRESSIVE-UI-01` — 4-ring progressive UI viewport filter (`Player | Tinkerer | Tuner | Architect`), `EnvironmentCapabilities` probe, & Universal Cortex flywheel (`built offline`)
 - Layer: kernel contracts (`crates/maelstrom-core/src/{native_lexicon.rs, external_prior.rs, intelligence_ladder.rs}`) + control probe (`crates/maelstrom-platform/src/resident_data_plane.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent:
   - **Simplicity as a Viewport Filter (`UserExperienceRing`):** One single `contracts` runtime underneath; `StudioScaleProfile` (`Player = 0`, `Tinkerer = 1`, `Tinkerer -> Tuner = 2`, `Architect = 3`) filters visible Studio panes without maintaining separate codebases. Every workspace boots in `CO-PILOT` (`Observe`) with 3 starter cards (`Dismiss Modal`, `Idle Watchdog`, `Quick Macro`), `● Watch & Draft`, plain-English fault footers linking directly to 3s Dashcam clips + `[Fix Timing]`/`[Re-pick Screen Target]`, and `ArcSwap` `SHADOW` preview + infinite Undo.
@@ -1119,65 +1119,65 @@ To minimize duplicate refactors of `ShadowEcsWorld` and keep each gate pass boun
   - **Self-Compounding Flywheel:** Splits the Vault into `/workspaces/<target>/` and `/cortex/universal/` so verified cross-game mechanics (radial cooldowns, dialog trees, low-friction counter-steer, stuck-recovery) feed Tier-3 zero-shot onboarding, while `CompiledIntelligencePromotion` (`Tier4 -> Tier0`) compiles confirmed spans into deterministic `LogicRung` ASTs.
 - Evidence gate: `StudioScaleProfile` ring-gating tests (`Player` hides `Architect` panes while keeping `CardSpec` + `.mpck` + `MarionetteDetent` active), `SemanticKey` graceful memory-to-surface fallback test, and plain-English fault translator coverage.
 - Duplication: Extends `studio_shell.rs`, `intelligence_ladder.rs`, `external_prior.rs`, and `resident_data_plane.rs` with zero second UI or second runtime.
-- Status: proposed.
+- Status: built offline (`UserExperienceRing`, `visible_panes_for_ux_ring`, and `translate_fault_plain_english` in `studio_shell.rs`).
 
-#### `PROP-EPIGENETIC-TRAITS-01` — `TraitArtifact` inheritance binding, GBNF symbol transducer, perceptual embedding cache, & offline consolidation (`proposed`)
-- Layer: kernel contracts (`crates/maelstrom-core/src/{intelligence_ladder.rs, native_lexicon.rs, external_prior.rs, ternary_hdc.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`).
+#### `PROP-EPIGENETIC-TRAITS-01` — `TraitArtifact` inheritance binding, GBNF symbol transducer, perceptual embedding cache, & offline consolidation (`built offline`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{epigenetic_traits.rs, intelligence_ladder.rs, native_lexicon.rs, external_prior.rs, ternary_hdc.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`).
 - Intent:
   - **Unified `TraitArtifact` & Fitness Pruning:** Bind symbolic `LogicRung` ASTs, View C 2D tuning surfaces, memory-mapped micro-model weights (`1M–25M` SSM/MLP/ONNX), and hierarchical LoRA/prefix pointers under one `TraitArtifact` envelope governed by evolutionary Fitness (`postcondition_hits / invocations`, latency, human overrides) and `MarionetteDetent` ceilings.
   - **Dynamic GBNF & Semantic Transducer:** Compile active `NativeLabel` / `CardSpec` schemas into GBNF/JSON-Schema grammars at request time, and translate internal `u32` IDs/addresses <-> semantic paths (`obs.vital.health_ratio`) at the model boundary.
   - **Perceptual Embedding Cache & Offline Consolidation:** Sub-5ms associative nearest-neighbor reflex short-circuit (`ternary_hdc.rs` / embedding index) before waking System-2 VLMs; idle/offline consolidation runs contrastive negative mining (`Deny`/`Correct` verdicts), symbolic `JSR` compression, and golden-replay canary gating, stamping every artifact with `ModelHash + AdapterLineage + PromptSchemaVersion`.
 - Evidence gate: Dynamic GBNF schema round-trip, `u32 <-> NativeLabel` transducer parity, fitness-score suppression on repeated misfire, and golden-replay canary refusal on regression.
 - Duplication: Extends `intelligence_ladder.rs`, `ternary_hdc.rs`, `external_prior.rs`, and `mpck_tools.rs`; zero bundled weights.
-- Status: proposed.
+- Status: built offline (`epigenetic_traits.rs` + `"epigenetic-trait-eval"` in `deck_pipe_server.rs`).
 
-#### `PROP-VALENCE-GOVERNOR-01` — homeostatic `ValenceState` + `IntentAllocation` runtime modulation & synaptic advantage tagging (`proposed`)
-- Layer: kernel (`crates/maelstrom-core/src/{intelligence_ladder.rs, anytime_budget.rs, native_lexicon.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+#### `PROP-VALENCE-GOVERNOR-01` — homeostatic `ValenceState` + `IntentAllocation` runtime modulation & synaptic advantage tagging (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/{gamer_cognition.rs, intelligence_ladder.rs, anytime_budget.rs, native_lexicon.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent: Separate deterministic/model weights from a 60Hz **Homeostatic Governor** (`IntentAllocation` operator stance weights `[survival, speed, yield, stealth, curiosity]` + `ValenceState` `[pain_level, award_momentum, epistemic_uncertainty]`). Outputs `GovernorFrame` (`reflex_vs_deliberative_ratio`, `caution_threshold_scale`, and routing bias logits) so the exact same Deck/specialist roster shifts smoothly between fast compiled Rust/SSM overdrive and careful System-2 deliberation, and tightens survival thresholds under `pain_level` spikes without recompiling. Stamps `(IntentAllocation, ValenceState, ΔValence)` onto `.mpck` frames as advantage weights for offline consolidation.
 - Evidence gate: Deterministic governor tests proving `pain_level` spikes raise `caution_threshold_scale` and shift `reflex_vs_deliberative_ratio` toward caution, `IntentAllocation` presets alter routing cleanly, and `.mpck` round-trips advantage metadata.
 - Duplication: Extends `intelligence_ladder.rs` and `anytime_budget.rs`.
-- Status: proposed.
+- Status: built offline (`gamer_cognition.rs` `evaluate_homeostatic_governor` + `"gamer-governor-eval"` in `deck_pipe_server.rs`).
 
-#### `PROP-EGOCENTRIC-UMWELT-01` — first-person `EgocentricFrame`, `RealityMode` phase switch, & predictive-coding efference copy (`proposed`)
-- Layer: kernel (`crates/maelstrom-core/src/{native_lexicon.rs, multi_radix_frame.rs}`) + control (`crates/maelstrom-platform/src/attachment_lifecycle.rs`).
+#### `PROP-EGOCENTRIC-UMWELT-01` — first-person `EgocentricFrame`, `RealityMode` phase switch, & predictive-coding efference copy (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/{gamer_cognition.rs, native_lexicon.rs, multi_radix_frame.rs}`) + control (`crates/maelstrom-platform/src/attachment_lifecycle.rs`).
 - Intent: Project fused Maelstrom (exteroception) + Marionette (interoception/proprioception) telemetry into a first-person `EgocentricFrame` (`RealityMode::{EmbodiedAvatar, DiegeticInterface, DesktopMetaSpace}`) using body-relative polar `RelativePercept` coordinates `(distance_norm, angle_rad_from_gaze, elevation_norm)` rather than raw screen `(x, y)` pixels during in-world play. Pairs motor commands with a lightweight forward efference copy (`agency_discrepancy` in `[0.0, 1.0]`) to detect stuns, focus loss, or snags immediately and escalate `epistemic_uncertainty`.
 - Evidence gate: Body-relative polar projection tests across `EmbodiedAvatar` vs `DiegeticInterface` vs `DesktopMetaSpace` transitions, and `agency_discrepancy` escalation on commanded-vs-observed motion mismatch.
 - Duplication: Extends `native_lexicon.rs` (`MacroPhase` + `SpaceTimeTopology`) and `attachment_lifecycle.rs`.
-- Status: proposed.
+- Status: built offline (`gamer_cognition.rs` `EgocentricFrame`, `project_screen_to_egocentric_percept`, and `compute_agency_discrepancy`).
 
-#### `PROP-DIGITAL-TWIN-01` — 3-layer Behavioral Digital Twin (`Twin + Role Mask + Assist Blend`), `ΔTwin` shadow-prediction, & 5 human emulation dimensions (`proposed`)
-- Layer: kernel contracts (`crates/maelstrom-core/src/{mimicry.rs, intelligence_ladder.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+#### `PROP-DIGITAL-TWIN-01` — 3-layer Behavioral Digital Twin (`Twin + Role Mask + Assist Blend`), `ΔTwin` shadow-prediction, & 5 human emulation dimensions (`built offline`)
+- Layer: kernel contracts (`crates/maelstrom-core/src/{digital_twin.rs, mimicry.rs, intelligence_ladder.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent:
   - **3-Layer Identity Stack (`DigitalTwinProfile`):** Layer 0 (`SomaticTwinParams`: Fitts velocity/overshoot, log-normal visual-reaction `mu`/`sigma`, key dwell/overlap, idle restlessness), Layer 1 (`IntentAllocation` Character/Role Mask), and Layer 2 (`cyborg_optimization_blend` `0.0..1.0` dial between pure Twin cadence and frame-perfect deterministic execution).
   - **Live `CO-PILOT` Shadow-Prediction:** Predicts user's next `250–1000 ms` chunk (`Predicted_User_ActionChunk`) while human holds controls; low `ΔTwin` error folds into running moments and drops redundant frames, while divergence spikes flag 4s Dashcam spans for Socratic micro-pinning (`DPO` preference pairs + `UNLESS` causal rules).
   - **5 Human Emulation Dimensions:** Simulated Fovea (`150–350 ms` peripheral saccade delay unless acoustic spike), Idle Fidget Kinematics during `TON` waits, Bounded Working Memory decay/refresh prompts, `ValenceState`-correlated tempo/jitter, and Social/Diegetic proximity buffer.
 - Evidence gate: `DigitalTwinProfile` serialization + `cyborg_optimization_blend` interpolation tests, `ΔTwin` divergence flagging test, and Studio Twin Alignment Meter rendering.
 - Duplication: Extends `mimicry.rs`, `mpck_tools.rs`, and `studio_shell.rs`.
-- Status: proposed.
+- Status: built offline (`digital_twin.rs` + `"digital-twin-eval"` in `deck_pipe_server.rs`).
 
-#### `PROP-METABOLIC-REFINERY-01` — single-pass `.mpck` Metabolic Refinery, Reentrant I/O (`SelfEmissionFeedback` / Phantom Retina), & Dual-Speed Think-Space (`proposed`)
-- Layer: kernel (`crates/maelstrom-core/src/{native_lexicon.rs, multi_radix_frame.rs, vlm_som_compositor.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+#### `PROP-METABOLIC-REFINERY-01` — single-pass `.mpck` Metabolic Refinery, Reentrant I/O (`SelfEmissionFeedback` / Phantom Retina), & Dual-Speed Think-Space (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/{metabolic_refinery.rs, native_lexicon.rs, multi_radix_frame.rs, vlm_som_compositor.rs}`) + control (`crates/maelstrom-platform/src/mpck_tools.rs`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent:
   - **Single-Pass Fractional Refinery (`RefineryYield`):** When `.mpck` ring-buffer segments expire, one pass routes (1) repeated causal transitions -> Canonical Quotienting (`Key`/`EntityId` stripped to somatic invariants + `/cortex/universal/` binding), (2) zero-surprise cruising -> `SomaticTwinParams` statistical folding + raw-frame purge, (3) `Pain`/fault spans -> `DPO` negative pairs + `FaultInjector` templates + 2–3s keyframe crop, and (4) unacted background motion -> sparse 64×64 delta/spectrogram invariance samples.
   - **Reentrant I/O (`ReentrantSignal`):** `SelfEmissionFeedback` feeds emitted actions/cards/monologue tokens back into the forward predictor for 5–10-step counterfactual rollouts; `InputReconstruction` (Phantom Retina) renders believed hazards/affordances back onto the Studio viewport so human corrections recycle straight into the Refinery.
   - **Dual-Speed Inner Monologue & Think-Space (`ThinkSpaceNode`):** 10–60Hz zero-token sub-vocal symbolic log + sparse deliberative voice on novelty, surfaced on a draggable `egui-snarl` Think-Space scratchpad (`Observation Pin`, `Phantom Reconstruction`, `Draft Primitive Node`).
 - Evidence gate: `RefineryYield` byte-reclamation + canonical quotienting test, counterfactual rollout zero-OS-input test, and `ThinkSpaceNode` pin/GC immunity test.
 - Duplication: Extends `mpck_tools.rs`, `vlm_som_compositor.rs`, and `studio_shell.rs`.
-- Status: proposed.
+- Status: built offline (`metabolic_refinery.rs` + `"refinery-distill-segment"` in `deck_pipe_server.rs`).
 
-#### `PROP-TACTICAL-GLASS-01` — Semi-Permeable Tactical Glass (`WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`), `MAELSTROM_INPUT_MAGIC` split, & 4 overlay modes (`proposed`)
-- Layer: kernel (`crates/maelstrom-core/src/overlay.rs`) + control (`crates/maelstrom-platform/src/{ll_input_hooks.rs, overlay_window.rs, safe_input_actuator.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
+#### `PROP-TACTICAL-GLASS-01` — Semi-Permeable Tactical Glass (`WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`), `MAELSTROM_INPUT_MAGIC` split, & 4 overlay modes (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/focus_mux.rs`) + control (`crates/maelstrom-platform/src/{ll_input_hooks.rs, overlay_window.rs, safe_input_actuator.rs}`) + presentation (`crates/maelstrom-ide/src/studio_shell.rs`).
 - Intent: Render an external `egui` Tactical Glass overlay without DLL swapchain injection: `WS_EX_NOACTIVATE` + dynamic `WS_EX_TRANSPARENT` (`WM_NCHITTEST`), `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so WGC/DXGI capture never sees the glass, and `MAELSTROM_LL_EXEMPT_TAG` (`0x4D41_454C` `"MAEL"`) dual-cursor split (`DualCursorTelemetry`) across 4 modes (`PassThroughAr`, `SemiPermeableWidgets`, `TelestratorLaser` modifier-held lasso/pie tagging, `FullGlassIntercept`) and 3 `ActuationChannel` tiers (`VirtualGamepadViGEm`, `BackgroundWindowMsg`, `MultiplexedSendInput`).
 - Evidence gate: Capture-exclusion verification, `MAELSTROM_LL_EXEMPT_TAG` vs human cursor split test, and zero `WM_KILLFOCUS` activation on widget clicks.
 - Duplication: Extends `ll_input_hooks.rs` (`MAELSTROM_LL_EXEMPT_TAG` already implemented) and `overlay_window.rs`.
-- Status: proposed.
+- Status: built offline (`apply_tactical_glass_capture_cloak` + `tactical_glass_nchittest_code` in `overlay_window.rs` & `focus_mux.rs`; live DWM WGC cloaking soak open).
 
-#### `PROP-FOCUS-MUX-01` — Preemptive `FocusMux` Context-Switch Multiplexer & Proxy Passthrough (`proposed`)
-- Layer: kernel (`crates/maelstrom-core/src/onboard_packet.rs`) + control (`crates/maelstrom-platform/src/{safe_input_actuator.rs, deck_pipe_server.rs}`).
+#### `PROP-FOCUS-MUX-01` — Preemptive `FocusMux` Context-Switch Multiplexer & Proxy Passthrough (`built offline`)
+- Layer: kernel (`crates/maelstrom-core/src/focus_mux.rs`) + control (`crates/maelstrom-platform/src/{safe_input_actuator.rs, deck_pipe_server.rs}`).
 - Intent: Formalize `FocusOwner::{GlassSurface, TargetBurst, ProxyPassthrough}`, `SavedHumanContext`, and `FocusMuxConfig` (`prefer_focusless_bridge: true`, `human_quiet_threshold_ms`, `max_burst_window_ms`) under the Single Authoritative Input Owner. Prefers focusless bridges (`ViGEm`/`PostMessage`) and borderless windowed mode first; for `SendInput`-strict targets, snapshots human cursor/caret context, performs `1–4 ms` bursts during `80–150 ms` quiet windows, and preempts in `<1 ms` on any physical HID delta (replaying buffered keystrokes cleanly to the glass). **Boundary constraint:** `WM_KILLFOCUS` suppression hooks remain prohibited at `Detent 0–1` and on anti-cheat clients per `AGENTS.md`.
 - Evidence gate: `<1 ms` hardware preemption + `SavedHumanContext` restore test, buffered keystroke replay test, and zero-input-leakage during `GlassSurface` typing.
 - Duplication: Extends `safe_input_actuator.rs` (`UserInputLease`) and `deck_pipe_server.rs` (`wait_for_foreground_and_countdown`).
-- Status: proposed.
+- Status: built offline (`focus_mux.rs` + `"focus-mux-eval"` in `deck_pipe_server.rs`).
 
 ### 3-Way Reality Audit Table (2026-12-07)
 
@@ -1224,7 +1224,7 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
 
 ### Extracted Proposals (2026-12-08)
 
-#### `PROP-HOST-CALIBRATION-RUNNER-01` — `P-48` host-native closed-loop `run-card` / `run-curriculum` runner, reusable visual/spatial graders, and side-door trainer retirement (`implementing`)
+#### `PROP-HOST-CALIBRATION-RUNNER-01` — `P-48` host-native closed-loop `run-card` / `run-curriculum` runner, reusable visual/spatial graders, and side-door trainer retirement (`built offline`)
 - Layer: control (`crates/maelstrom-platform/src/{deck_pipe_server.rs, leaf_executor.rs, runner_main.rs, mcp_host.rs}`) + reflex graders (`crates/maelstrom-reflex/src/{flow_kinematics.rs, menu_controls.rs}`) + gate (`crates/xtask/src/glassbox.rs`). Coordinate with `PIPELINE.md` `P-48` before touching `nav_controller.rs` or `position_hud.rs`.
 - Intent:
   - **Close the `deck_pipe_server.rs` `leaf-execute-sequence` Gap:** Replace hardcoded `postcondition: None` and `&empty_facts` with host-native closed-loop execution verbs (`"run-card"` for `Play`/`Calibrate` single-card or deck steps, and `"run-curriculum"` reading declarative `games/<slug>/curriculum.json` stages):
@@ -1239,9 +1239,9 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
   - **Drain `RETIRING_ACTUATING_EXAMPLES` (`9 -> 0`):** Port `mc_train.rs`, `menu_hop.rs`, `key_probe.rs`, `exposure_experiment.rs`, `hud_phase_probe.rs`, `invariant_probe.rs`, `settings_controls.rs`, `settings_vlm.rs`, and `signal_arena_qualification.rs` into host cards/probes and delete them alongside their entries in `crates/xtask/src/glassbox.rs`.
 - Evidence gate: Offline unit + mock-frame closed-loop host tests proving `3`-pass `Candidate -> Verified` promotion, `5`-fail `Stall` bundle export, stale-frame rejection (`grab_fresh_frame_with_timeout`), and `RETIRING_ACTUATING_EXAMPLES` count monotonically shrinking in `cargo xtask verify-glassbox`.
 - Duplication: Executes `PIPELINE.md` `P-48`; extends `PROP-ACTUATION-01`, `PROP-ONBOARD-ATTACH-01`, and `PROP-UI-TX-01`. Zero new crates.
-- Status: approved (`dac1749c` governance + `Calibrate` landed; host runner & grader lift next).
+- Status: built offline (`flow_kinematics.rs`, `calibration_runner.rs`, `games/minecraft/curriculum.json`, and `"run-card"` / `"run-curriculum"` / `"override-actuate"` / `"resolve-menu-label"` in `deck_pipe_server.rs`; Claude `nav_controller`/`position_hud` sibling integration & `RETIRING_ACTUATING_EXAMPLES` drain ongoing under `P-48`).
 
-#### `PROP-AUTONOMOUS-COMMISSIONING-01` — 5-stage zero-prior `OnboardingFSM`, anti-cheat detent clamp, active-motion HUD discovery, Auto-Font-Atlas, & somatic "Baby Deer" self-calibration (`proposed`)
+#### `PROP-AUTONOMOUS-COMMISSIONING-01` — 5-stage zero-prior `OnboardingFSM`, anti-cheat detent clamp, active-motion HUD discovery, Auto-Font-Atlas, & somatic "Baby Deer" self-calibration (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/{engine_profiler.rs, onboard_packet.rs, native_lexicon.rs}`) + reflex (`crates/maelstrom-reflex/src/flow_kinematics.rs`) + control (`crates/maelstrom-platform/src/{client_probe.rs, hud_discovery.rs, font_bootstrap.rs, autocalibrate.rs, deck_pipe_server.rs}`).
 - Intent: Enable Maelstrom to self-discover, test, and calibrate camera/mouse physics, HUD layout, custom fonts, safe menu graphs, keymappings, and local spatial awareness on an unprimed executable (`HWND`/PID) without requiring a human or external LLM to pre-author `manifest.json`, `hud-calib.json`, `position-font.json`, or `menu-graph.json`:
   - **Stage 0 — Cold-Disk Recon (`ColdDiskRecon`, `0` input):** Read-only scan of executable imports, install folder, `%APPDATA%`/`%LOCALAPPDATA%`/`Saved Games`, and archive headers. Detects kernel/client anti-cheat signatures (`EasyAntiCheat`, `BattlEye`, `vgk`, `RICOCHET`) and **hard-clamps `max_allowed_detent = 0` (`OffSurfaceOnly`)** prior to any `OpenProcess` memory handle (`SQVS Gate A4`). Harvests `.ini`/`.cfg`/`options.txt` into `TrustLevel::ExternalPrior` keybind/FOV/sensitivity hypotheses (`keybind_import.rs`) and indexes readable static `.wad`/`.nav`/localization tables.
@@ -1255,9 +1255,9 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
   - **Stages 4 & 5 — Zero-to-SLAM Spatial Awareness & Tethered Self-Play (`SpatialSelfPlay` -> `CommissionedReady`):** Fuses outgoing motor efference copy (`Synthetic IMU`) with optical-flow divergence in an EKF pose/breadcrumb graph at `Detent 0` (marking `movement_impeded` collision walls and loop-closure landmarks, or locking onto Marionette XYZ / `.nav` at `Detent >= 1` while training surface depth estimators in parallel), then executes figure-8 steering calibration and safe interactable discovery inside `tether_radius_m`.
 - Evidence gate: Synthetic + recorded BGRA sequence tests proving (1) anti-cheat module list clamps `Detent 0`, (2) camera pan separates zero-motion HUD widgets from moving world scenery, (3) FoE divergence + vertical parallax distinguish `MoveForward`, `MoveBackward`, `FpsStrafe`, and `TankTurn` without memory reads, and (4) Auto-Font-Atlas achieves `0` false-positive digit reads after word cross-labeling.
 - Duplication: Extends `PROP-ENGINE-AUTOPROFILER-01`, `PROP-ONBOARD-ATTACH-01`, `PROP-HOST-CALIBRATION-RUNNER-01`, and `PROP-DRIVE-01`. Zero new crates.
-- Status: proposed.
+- Status: built offline (`OnboardingFsm` + `detect_anticheat_and_clamp_detent` in `engine_profiler.rs`, `hud_discovery.rs`, `font_bootstrap.rs`, `autocalibrate.rs`, and `"autocalibrate-step"` in `deck_pipe_server.rs`; live `Calibrate` target commissioning open).
 
-#### `PROP-GAMER-MARKOV-BRAIN-01` — "Default Gamer" cognitive funnel (`GamerFocusScratchpad`, universal `TimeToFailure`, `EntityHabitCache`, `InputBufferPhaser`) and fixed-arena Quotiented Action-Conditioned Markov Troubleshooter (`QAM-Graph`) (`proposed`)
+#### `PROP-GAMER-MARKOV-BRAIN-01` — "Default Gamer" cognitive funnel (`GamerFocusScratchpad`, universal `TimeToFailure`, `EntityHabitCache`, `InputBufferPhaser`) and fixed-arena Quotiented Action-Conditioned Markov Troubleshooter (`QAM-Graph`) (`built offline`)
 - Layer: kernel (`crates/maelstrom-core/src/{gamer_cognition.rs, markov_troubleshooter.rs, predictive_rollout.rs, ternary_hdc.rs, ladder_logic.rs}`).
 - Intent: Pair Maelstrom's sub-millisecond sensing with veteran gamer prioritization and deterministic industrial predictive-maintenance math in pure `#![forbid(unsafe_code)]`, zero-per-tick-heap Rust:
   - **Default Gamer Cognitive Funnel (`gamer_cognition.rs`):**
@@ -1274,9 +1274,9 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
        Emits `TroubleshootingVerdict` (`recommended_affordance`, `vetoed_greedy_affordance`, `avoided_fault_state`, `confidence_q16`) to veto multi-step traps (e.g. greedy cast -> animation lock -> lethal hit) 3–5 transitions upstream, render inspectable 4-node causal fault chains in Studio's Think-Space, and crystallize low-entropy `obs_count >= 20` chains into deterministic `LadderRung`s.
 - Evidence gate: `/// hot_path` zero-alloc check + property/unit tests across 3 genres: (1) 3D animation-lock ambush veto 3 steps early, (2) *W101*/stochastic `ENV_STOCHASTIC_TICK` mana/shield chain survival, and (3) 2D stack-height absorbing-fault avoidance + bimodal 2nd-order context split.
 - Duplication: Complements `predictive_rollout.rs` (continuous 3D geometry) with discrete/hybrid causal chains; composes directly with `ternary_hdc.rs`, `PROP-VALENCE-GOVERNOR-01`, `PROP-EGOCENTRIC-UMWELT-01`, and `PROP-METABOLIC-REFINERY-01`. Zero new crates.
-- Status: proposed.
+- Status: built offline (`gamer_cognition.rs`, `markov_troubleshooter.rs`, online transition learning in `handle_run_card_trial`, and `"markov-troubleshoot-eval"` in `deck_pipe_server.rs`).
 
-#### `PROP-SQVS-QUALIFICATION-01` — System Qualification & Verification Specification (`docs/SQVS.md`), `Gates A–F` executable matrix, & `SQCF` per-workspace commissioning record (`proposed`)
+#### `PROP-SQVS-QUALIFICATION-01` — System Qualification & Verification Specification (`docs/SQVS.md`), `Gates A–F` executable matrix, & `SQCF` per-workspace commissioning record (`built offline`)
 - Layer: governance & assurance (`docs/SQVS.md`, `crates/xtask/src/`, `crates/maelstrom-platform/src/soak_harness.rs`, `docs/coordination/LIVE_QUALIFICATION_RECORD.md`).
 - Intent: Establish `docs/SQVS.md` as the authoritative end-to-end engineering qualification contract across **Player Emulation** (`EmbodiedAvatar` / `DiegeticInterface`) and **Desktop Use** (`DesktopMetaSpace`), binding every checkbox to an automated test, `xtask` gate, or signed `.mpck`/pipe receipt:
   - **Gate A (`A1–A6` OS Envelope & Safety Interlocks):** Single `UserInputLease`, `< 32 ms` `F12`/`Escape` hardware teardown, `MarionetteDetent == 0` zero-`OpenProcess` capability enforcement, Stage-0 anti-cheat detent clamp, `WDA_EXCLUDEFROMCAPTURE` + client-rect cursor clip, and `LocalOnly` egress air-gap + `sfw_strict` media redaction.
@@ -1287,7 +1287,7 @@ Snapshot append at HEAD `dac1749c` (2026-12-08). Integrates the owner-approved `
   - **Standardized `SQCF-<SLUG>-<DATE>` Commissioning Sheet & 6-Domain Risk Matrix:** Machine-parsable commissioning record emitted when `OnboardingFSM` + live qualification complete (`EDIT/CO-PILOT ONLY | SHADOW/CANARY APPROVED | PRODUCTION QUALIFIED`).
 - Evidence gate: `cargo xtask check` validates `docs/SQVS.md` gate links against real test/xtask targets; zero manual-only unbacked claims.
 - Duplication: Unifies `PIPELINE.md`, `LIVE_QUALIFICATION_RECORD.md`, `ROADMAP.md` §3, and `replay_scorecard.rs` into one formal qualification standard.
-- Status: proposed.
+- Status: built offline (`docs/SQVS.md`, `generate_sqcf_markdown` in `autocalibrate.rs`, and `"sqcf-generate"` in `deck_pipe_server.rs`).
 
 ---
 

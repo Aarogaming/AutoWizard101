@@ -1057,6 +1057,79 @@ impl FailSafeInputActuator {
         Ok(clock_ms().saturating_sub(start).max(hold_ms))
     }
 
+    /// Dispatches a manifest binding gated by [`maelstrom_core::onboard_packet::OnboardPermissionMode::may_dispatch`]
+    /// (`Calibrate` permits `Provisional | Candidate | Verified`; `Play` permits only `Verified`;
+    /// `Observe` permits nothing) with interruptible `hold_ms` dwell.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_manifest_action_for_mode_with_hold(
+        &self,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+        action_id: &str,
+        mode: maelstrom_core::onboard_packet::OnboardPermissionMode,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        hold_ms: u64,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<u64, PlatformError> {
+        use maelstrom_core::mimicry::BindingTrigger;
+
+        let binding = manifest
+            .requires_functions
+            .get(action_id)
+            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
+        if !mode.may_dispatch(binding.status) {
+            return Err(PlatformError::AccessDenied(format!(
+                "Binding '{action_id}' ({:?}) not permitted under {:?}",
+                binding.status, mode
+            )));
+        }
+        let (down_ev, up_ev) = match binding.trigger {
+            BindingTrigger::Key(vk) => (
+                InputEvent::KeyDown { key_code: vk },
+                InputEvent::KeyUp { key_code: vk },
+            ),
+            BindingTrigger::MouseButton(btn) => {
+                let button = btn.saturating_sub(1);
+                (
+                    InputEvent::MouseDown { button },
+                    InputEvent::MouseUp { button },
+                )
+            }
+        };
+
+        self.dispatch_with_lease(hwnd, &down_ev, lease, now_ms)?;
+        if hold_ms == 0 {
+            self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms)?;
+            return Ok(0);
+        }
+        let start = clock_ms();
+        loop {
+            if should_abort()
+                || !lease.is_valid(now_ms)
+                || (self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd))
+            {
+                let _ = self.release_all_held(hwnd);
+                return Err(PlatformError::AccessDenied(
+                    "Hold dwell interrupted by takeover, hard-stop, or foreground focus loss"
+                        .into(),
+                ));
+            }
+            let elapsed = clock_ms().saturating_sub(start);
+            if elapsed >= hold_ms {
+                break;
+            }
+            let step = hold_ms.saturating_sub(elapsed).min(10);
+            self.sleep_step_ms(step);
+        }
+        if let Err(err) = self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms) {
+            let _ = self.release_all_held(hwnd);
+            return Err(err);
+        }
+        Ok(clock_ms().saturating_sub(start).max(hold_ms))
+    }
+
     /// Dispatches a batch of events sequentially.
     ///
     /// Halts and executes `release_all_held` immediately upon the first failure.
