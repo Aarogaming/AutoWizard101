@@ -46,6 +46,7 @@ pub mod knowledge_db;
 pub mod leaf_executor;
 pub mod legacy_asset_catalog;
 pub mod ll_input_hooks;
+pub mod local_inference_transport;
 pub mod loop_timing;
 #[cfg(feature = "w101-builtin")]
 pub mod macro_cli;
@@ -90,6 +91,7 @@ pub mod telemetry_oracle;
 pub mod trace_recorder;
 pub mod tray_host;
 pub mod user_input_lease;
+pub mod virtual_gamepad;
 pub mod visual_invariant;
 pub mod wasapi_loopback;
 pub mod wasm_adapter;

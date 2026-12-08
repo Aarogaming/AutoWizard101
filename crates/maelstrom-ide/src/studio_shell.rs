@@ -2149,6 +2149,54 @@ impl StudioShellState {
         );
     }
 
+    /// Paints the `Ctrl+K` Steward/Vibe drawer chips, grounded ambiguity pins, plain-English
+    /// `GambitReceipt` lines and side-quest toasts. Read-only over `StewardDrawerState`; no
+    /// inference request, input dispatch or file write occurs here.
+    pub fn render_steward_drawer_pane(&self, ui: &mut egui::Ui) {
+        let drawer = &self.steward_drawer;
+        if !drawer.is_open {
+            return;
+        }
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Steward / Vibe Compiler");
+                ui.label(format!("attempt {}", drawer.active_attempt_seq));
+            });
+            if let Some(banner) = &drawer.status_banner {
+                ui.label(banner.as_str());
+            }
+            let mut chips = Vec::new();
+            if let Some((start, end)) = drawer.attached_recording_span {
+                chips.push(format!("📼 {start}..{end}"));
+            }
+            if drawer.pinned_observation.is_some() {
+                chips.push("📍 pinned observation".to_string());
+            }
+            if let Some(card) = &drawer.active_job_card {
+                chips.push(format!("🃏 {}", card.target_workspace_id));
+            }
+            if !chips.is_empty() {
+                ui.horizontal(|ui| {
+                    for chip in chips {
+                        ui.label(chip);
+                    }
+                });
+            }
+            for pin in &drawer.pending_ambiguity_pins {
+                ui.label(format!("Show-Me: {}", pin.prompt_to_operator));
+            }
+            if let Some(receipt) = &drawer.latest_gambit_receipt {
+                ui.label(format!("Gambit: {:?}", receipt));
+            }
+            for quest in &drawer.pitched_side_quests {
+                ui.label(format!("Side quest: {}", quest.quest_id));
+            }
+            for line in drawer.monologue_stream.iter().rev().take(4) {
+                ui.label(line.as_str());
+            }
+        });
+    }
+
     /// Renders the 4-zone Obsidian/Cyan Maelstrom Studio dashboard inside an `egui::Ui`.
     pub fn render_studio_shell(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -2703,6 +2751,7 @@ impl StudioShellState {
         });
 
         ui.separator();
+        self.render_steward_drawer_pane(ui);
         self.render_shadow_ecs_inspector_panel(ui);
         ui.separator();
         self.render_build_spec_dag_and_deck_editor_panel(ui);

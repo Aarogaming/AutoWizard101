@@ -3311,6 +3311,8 @@ impl RustJobDeckHost {
                     "build-spec-validate",
                     "portfolio-schedule-eval",
                     "mpck-inspect-routines",
+                    "virtual-gamepad-report",
+                    "local-inference-probe",
                     "data-load-workspace-knowledge",
                     "data-knowledge-summary",
                     "data-ingest-adapter-snapshot",
@@ -7296,6 +7298,76 @@ impl RustJobDeckHost {
                     }
                     (Err(e), _) => serde_json::json!({ "ok": false, "error": format!("invalid candidates: {e}") }).to_string(),
                     (_, Err(e)) => serde_json::json!({ "ok": false, "error": format!("invalid context: {e}") }).to_string(),
+                }
+            }
+            "virtual-gamepad-report" => {
+                // Observe-only report encoder: never opens a device or dispatches input.
+                use maelstrom_core::wasd_modulator::{SomaticControlFrame, TractionEnvelope};
+                let somatic = parsed.get("somatic_frame");
+                let traction = parsed.get("traction_envelope");
+                match (somatic, traction) {
+                    (Some(s), Some(t)) => match (
+                        serde_json::from_value::<SomaticControlFrame>(s.clone()),
+                        serde_json::from_value::<TractionEnvelope>(t.clone()),
+                    ) {
+                        (Ok(frame), Ok(envelope)) => {
+                            let report = crate::virtual_gamepad::GamepadReport::from_somatic(
+                                frame, envelope,
+                            );
+                            let bytes = report.encode_xusb();
+                            serde_json::json!({
+                                "ok": true, "observe_only": true,
+                                "backend": "unavailable", "backend_available": false,
+                                "report": report, "xusb_bytes": bytes.to_vec(),
+                            })
+                            .to_string()
+                        }
+                        (a, b) => serde_json::json!({
+                            "ok": false, "error": "invalid somatic_frame or traction_envelope",
+                            "detail": format!("{a:?} {b:?}"),
+                        })
+                        .to_string(),
+                    },
+                    _ => serde_json::json!({
+                        "ok": false, "error": "somatic_frame and traction_envelope required",
+                    })
+                    .to_string(),
+                }
+            }
+            "local-inference-probe" => {
+                // Bounds-only validation of a loopback/private-LAN endpoint. No HTTP is sent.
+                use crate::local_inference_transport::LocalInferenceEndpoint;
+                use maelstrom_core::privacy_gate::EgressPolicy;
+                let endpoint = LocalInferenceEndpoint {
+                    endpoint_id: parsed
+                        .get("endpoint_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    host: parsed
+                        .get("host")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    port: parsed.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16,
+                    path: parsed
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("/v1/chat/completions")
+                        .to_string(),
+                    model: parsed
+                        .get("model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    egress_policy: EgressPolicy::LocalOnly,
+                };
+                match endpoint.validate() {
+                    Ok(addr) => serde_json::json!({
+                        "ok": true, "observe_only": true, "endpoint": addr.to_string(),
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
             "mpck-inspect-routines" => {
