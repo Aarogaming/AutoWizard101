@@ -42,6 +42,7 @@ pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod engine_profiler;
 pub mod epigenetic_traits;
+pub mod executive_state;
 pub mod external_prior;
 pub mod focus_mux;
 pub mod folio;

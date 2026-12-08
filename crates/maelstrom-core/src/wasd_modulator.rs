@@ -473,6 +473,53 @@ impl WasdSigmaDeltaModulator {
         WasdChord::default().diff_edges_from(prev)
     }
 
+    /// Pre-warms internal $\Sigma\Delta$ phase accumulators and dwell counters from a trailing
+    /// live `CO-PILOT` velocity vector (`PROP-LONGRUN-RESILIENCE-01` §1 **Bumpless Transfer**) so
+    /// switching `Observe/CoPilot -> Play` glides across the handoff without a micro-stutter.
+    ///
+    /// /// hot_path
+    pub fn seed_bumpless_transfer(
+        &mut self,
+        trailing_intent: PlanarMoveIntent,
+        cfg: &VectorModulatorConfig,
+    ) {
+        let (duty_x, duty_y, _) = Self::compute_octant_duties_q15(trailing_intent, cfg, None);
+        self.acc_x = duty_x >> 1;
+        self.acc_y = duty_y >> 1;
+        self.state_x = if duty_x >= SOLID_CARRIER_THRESHOLD_Q15 {
+            if trailing_intent.strafe_x_q15 > 0 {
+                1
+            } else if trailing_intent.strafe_x_q15 < 0 {
+                -1
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        self.state_y = if duty_y >= SOLID_CARRIER_THRESHOLD_Q15 {
+            if trailing_intent.forward_y_q15 > 0 {
+                1
+            } else if trailing_intent.forward_y_q15 < 0 {
+                -1
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        self.hold_ticks_x = cfg.min_dwell_up_ticks;
+        self.hold_ticks_y = cfg.min_dwell_up_ticks;
+        self.last_chord = WasdChord {
+            w: self.state_y > 0,
+            s: self.state_y < 0,
+            d: self.state_x > 0,
+            a: self.state_x < 0,
+            walk_mod: trailing_intent.pace_gear == PaceGear::Creep,
+            sprint_mod: trailing_intent.pace_gear == PaceGear::Sprint,
+        };
+    }
+
     /// Exact $1/\sqrt{2}$ diagonal speed-normalization compensation:
     /// When `W` is held $100\%$ and `D` is held for fraction $d$, average velocity is
     /// $V_x = d/\sqrt{2}$ and $V_y = (1 - d) + d/\sqrt{2}$; solving $V_x / V_y = d_{\text{target}}$
@@ -618,6 +665,282 @@ pub fn split_heading_for_topology(
     }
 }
 
+/// Set-1 physical hardware scan code for top-left `W` (`0x11`, layout-independent: `Z` on AZERTY).
+pub const SCANCODE_W: u8 = 0x11;
+/// Set-1 physical hardware scan code for `A` (`0x1E`, `Q` on AZERTY).
+pub const SCANCODE_A: u8 = 0x1E;
+/// Set-1 physical hardware scan code for `S` (`0x1F`).
+pub const SCANCODE_S: u8 = 0x1F;
+/// Set-1 physical hardware scan code for `D` (`0x20`).
+pub const SCANCODE_D: u8 = 0x20;
+/// Set-1 physical hardware scan code for `Left Shift` (`0x2A`).
+pub const SCANCODE_LSHIFT: u8 = 0x2A;
+/// Set-1 physical hardware scan code for `Left Ctrl` (`0x1D`).
+pub const SCANCODE_LCTRL: u8 = 0x1D;
+/// Set-1 physical hardware scan code for `Left Alt` (`0x38`).
+pub const SCANCODE_LALT: u8 = 0x38;
+
+/// Zero-heap 128-bit physical Set-1 scan-code ledger (`PROP-WIN11-COMMISSIONING-SAFEGUARDS-01` §1
+/// & `PROP-LONGRUN-RESILIENCE-01` §3 Immortal HID Spine).
+///
+/// Tracks every synthesized physical scan code (`0x01..=0x7F`) separately from OS virtual-key
+/// translation so `FocusMux` preemptions, worker panics, and `F12` aborts emit explicit scan-code
+/// `KeyUp` events for all active synthetic keys (preventing "Alt-Tab modifier ghosting").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyntheticScanCodeLedger128 {
+    bits: [u64; 2],
+}
+
+impl SyntheticScanCodeLedger128 {
+    /// Marks `scancode` (`1..=127`) as actively held (`is_down == true`) or released (`false`).
+    ///
+    /// /// hot_path
+    pub fn record_edge(&mut self, scancode: u8, is_down: bool) {
+        let sc = scancode & 0x7F;
+        if sc == 0 {
+            return;
+        }
+        let word = (sc >> 6) as usize;
+        let mask = 1u64 << (sc & 63);
+        if is_down {
+            self.bits[word] |= mask;
+        } else {
+            self.bits[word] &= !mask;
+        }
+    }
+
+    /// Returns `true` if `scancode` is currently tracked as synthetically held down.
+    ///
+    /// /// hot_path
+    #[must_use]
+    pub const fn is_held(&self, scancode: u8) -> bool {
+        let sc = scancode & 0x7F;
+        if sc == 0 {
+            return false;
+        }
+        let word = (sc >> 6) as usize;
+        (self.bits[word] & (1u64 << (sc & 63))) != 0
+    }
+
+    /// Returns total count of currently held synthetic scan codes (`0` == clean).
+    ///
+    /// /// hot_path
+    #[must_use]
+    pub const fn held_count(&self) -> u32 {
+        self.bits[0].count_ones() + self.bits[1].count_ones()
+    }
+
+    /// Clears the ledger and writes up to `16` active scan codes into `out_release_scancodes`
+    /// (ordering modifier scan codes `LShift`/`LCtrl`/`LAlt` first to prevent stuck-modifier ghosting).
+    ///
+    /// /// hot_path
+    pub fn drain_for_emergency_release(&mut self, out_release_scancodes: &mut [u8; 16]) -> usize {
+        let mut n = 0usize;
+        let modifiers = [SCANCODE_LSHIFT, 0x36, SCANCODE_LCTRL, SCANCODE_LALT];
+        let mut m = 0usize;
+        while m < modifiers.len() {
+            let sc = modifiers[m];
+            if self.is_held(sc) && n < 16 {
+                out_release_scancodes[n] = sc;
+                n += 1;
+                self.record_edge(sc, false);
+            }
+            m += 1;
+        }
+        let mut sc = 1u8;
+        while sc < 128 && n < 16 {
+            if self.is_held(sc) {
+                out_release_scancodes[n] = sc;
+                n += 1;
+                self.record_edge(sc, false);
+            }
+            sc += 1;
+        }
+        self.bits = [0, 0];
+        n
+    }
+}
+
+/// Universal analog-first kinetic output frame (`PROP-SOMATIC-DRIVE-HAL-01`).
+///
+/// Maps `1:1` to `ViGEmBus` `XUSB_REPORT` when virtual gamepad actuation is active, or transduces
+/// automatically down to [`PlanarMoveIntent`] (`WasdSigmaDeltaModulator`) + relative mouse deltas
+/// on KBM-only workspaces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SomaticControlFrame {
+    /// Steering wheel or lateral strafe in `Q0.15` (`-32767` Left .. `+32767` Right).
+    pub steer_or_strafe_q15: i16,
+    /// Forward/back stick deflection in `Q0.15` (`-32767` Back .. `+32767` Forward).
+    pub longitudinal_stick_q15: i16,
+    /// Variable-rate right trigger (`0..=255` analog throttle).
+    pub throttle_rt_u8: u8,
+    /// Variable-rate left trigger (`0..=255` analog brake / reverse / ADS).
+    pub brake_lt_u8: u8,
+    /// Camera yaw orbit rate in `Q0.15` (`RightThumbX` or relative mouse `dx`).
+    pub gaze_yaw_rate_q15: i16,
+    /// Camera pitch orbit rate in `Q0.15` (`RightThumbY` or relative mouse `dy`).
+    pub gaze_pitch_rate_q15: i16,
+    /// Discrete action button bitmask (jump, handbrake, gear shift, interact).
+    pub action_buttons_mask: u16,
+    /// Mode-latched KBM bleed-through suppression flag preventing `[A] <-> [E]` UI glyph flicker
+    /// in UE4/UE5/Bethesda titles while virtual XInput sticks are engaged.
+    pub suppress_kbm_glyph_flicker: bool,
+}
+
+impl SomaticControlFrame {
+    /// Transduces an analog [`SomaticControlFrame`] into a [`PlanarMoveIntent`] for KBM-only
+    /// workspaces by combining stick longitudinal drive with `(throttle_rt_u8 - brake_lt_u8)`.
+    ///
+    /// /// hot_path
+    #[must_use]
+    pub const fn to_planar_move_intent(self, pace_gear: PaceGear) -> PlanarMoveIntent {
+        let trigger_drive_q15 =
+            ((self.throttle_rt_u8 as i32 - self.brake_lt_u8 as i32) * Q15_ONE) / 255;
+        let combined_y = (self.longitudinal_stick_q15 as i32) + trigger_drive_q15;
+        let clamped_y = if combined_y > Q15_ONE {
+            Q15_ONE
+        } else if combined_y < -Q15_ONE {
+            -Q15_ONE
+        } else {
+            combined_y
+        };
+        PlanarMoveIntent {
+            strafe_x_q15: self.steer_or_strafe_q15,
+            forward_y_q15: clamped_y as i16,
+            pace_gear,
+        }
+    }
+}
+
+/// Universal Friction-Circle Traction & Curvature Governor (`PROP-SOMATIC-DRIVE-HAL-01` §2 & §4).
+///
+/// Unifies high-inertia racing (*Forza*, *GRID*), open-world driving (*GTA*), low-friction mounts /
+/// *Minecraft* ice-boats, and infinite-grip on-foot walking (`surface_grip_q16 == 65535`) under one
+/// fixed-point solver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TractionEnvelope {
+    /// Estimated surface friction in `Q0.16` (`65535` = On-Foot, `58000` = Dry Asphalt,
+    /// `38000` = Dirt, `12000` = Blue Ice).
+    pub surface_grip_q16: u16,
+    /// Live lateral slip / wheelspin error in `Q0.15` (`0` = tracking true, `> 0` = sliding).
+    pub lateral_slip_error_q15: i16,
+    /// Maximum safe entry speed for upcoming spline curvature $R$ in `Q0.15`.
+    pub target_apex_speed_q15: u16,
+}
+
+impl Default for TractionEnvelope {
+    fn default() -> Self {
+        Self {
+            surface_grip_q16: u16::MAX,
+            lateral_slip_error_q15: 0,
+            target_apex_speed_q15: Q15_ONE as u16,
+        }
+    }
+}
+
+impl TractionEnvelope {
+    /// Applies parabolic friction-circle coupling $\sqrt{F_{\text{lat}}^2 + F_{\text{long}}^2} \le \mu F_z$
+    /// so heavy steering deflection automatically trail-brakes `LT` and feathers `RT` throttle.
+    ///
+    /// /// hot_path
+    #[inline]
+    #[must_use]
+    pub const fn modulate_triggers(
+        &self,
+        raw_steer_q15: i16,
+        req_throttle: u8,
+        req_brake: u8,
+    ) -> (u8, u8) {
+        if self.surface_grip_q16 >= 65_000 {
+            return (req_throttle, req_brake);
+        }
+        let steer_load = (raw_steer_q15 as i32).abs();
+        let steer_sq_q15 = (steer_load * steer_load) >> 15;
+        // Lower surface grip tightens longitudinal budget under steering load.
+        let grip_penalty = 32_767 - ((self.surface_grip_q16 as i32) >> 2);
+        let k_q15 = if grip_penalty > 22_000 {
+            grip_penalty
+        } else {
+            22_000
+        };
+        let mut remaining_long_q15 = Q15_ONE - ((steer_sq_q15 * k_q15) >> 15);
+        if remaining_long_q15 < 6_553 {
+            remaining_long_q15 = 6_553;
+        }
+        let mut abs_slip = (self.lateral_slip_error_q15 as i32).abs();
+        if abs_slip > 20_000 {
+            abs_slip = 20_000;
+        }
+        let slip_scale_q15 = Q15_ONE - abs_slip;
+        let eff_throttle_q15 = (remaining_long_q15 * slip_scale_q15) >> 15;
+
+        let safe_throttle = ((req_throttle as i32 * eff_throttle_q15) >> 15) as u8;
+        let safe_brake = ((req_brake as i32 * remaining_long_q15) >> 15) as u8;
+        (safe_throttle, safe_brake)
+    }
+
+    /// Computes proportional counter-steer injection (`Q0.15`) to catch incipient rear oversteer.
+    ///
+    /// /// hot_path
+    #[inline]
+    #[must_use]
+    pub const fn compute_oversteer_counter_steer_q15(&self, raw_steer_q15: i16) -> i16 {
+        if self.surface_grip_q16 >= 65_000 {
+            return raw_steer_q15;
+        }
+        let correction = -((self.lateral_slip_error_q15 as i32 * 3) >> 2);
+        let total = (raw_steer_q15 as i32) + correction;
+        if total > Q15_ONE {
+            Q15_ONE as i16
+        } else if total < -Q15_ONE {
+            -Q15_ONE as i16
+        } else {
+            total as i16
+        }
+    }
+}
+
+/// Physical plant kinematics automatically inferred from efference-copy response (`PROP-SOMATIC-DRIVE-HAL-01` §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocomotionPlantKind {
+    /// On-foot avatar: lateral input at zero forward speed produces immediate translation/turn.
+    HolonomicOnFoot,
+    /// Wheeled/boat vehicle: zero lateral translation at rest; yaw curvature scales with forward speed.
+    NonHolonomicAckermannVehicle,
+}
+
+/// Classifies whether the embodied avatar is currently walking on foot or driving a non-holonomic
+/// vehicle/mount from ~400 ms of efference-copy telemetry (`0` game-specific memory hooks needed).
+///
+/// /// hot_path
+#[must_use]
+pub const fn classify_locomotion_plant_from_efference(
+    zero_speed_steer_lateral_flow_milli: u32,
+    moving_steer_yaw_rate_milli: u32,
+    stopping_slip_permille: u16,
+) -> LocomotionPlantKind {
+    if zero_speed_steer_lateral_flow_milli <= 150
+        && moving_steer_yaw_rate_milli >= 400
+        && stopping_slip_permille >= 120
+    {
+        LocomotionPlantKind::NonHolonomicAckermannVehicle
+    } else {
+        LocomotionPlantKind::HolonomicOnFoot
+    }
+}
+
+/// Platform-neutral Somatic Body Hardware Abstraction Layer (`PROP-WIN11-COMMISSIONING-SAFEGUARDS-01` §8).
+///
+/// Isolates OS-specific actuators (Win32 `SendInput`/`ViGEmBus`, Linux `uinput`, headless `libretro`
+/// 1000 Hz cores, or `MAVLink` robotics) from `maelstrom-core` cognitive and executive loops.
+pub trait SomaticBodyHal {
+    /// Applies one analog/digital [`SomaticControlFrame`] under an already verified executive lease.
+    fn apply_somatic_frame(&mut self, frame: SomaticControlFrame) -> Result<(), &'static str>;
+
+    /// Immediately releases all active synthetic scan codes, mouse buttons, and virtual sticks.
+    fn emergency_release_all(&mut self) -> Result<usize, &'static str>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -741,5 +1064,63 @@ mod tests {
         let mut bias = DirectionalBiasTable::default();
         bias.nudge_from_understeer(0, 2, 400);
         assert!(bias.multiplier_q14(0, 2) > BIAS_Q14_ONE);
+    }
+
+    #[test]
+    fn somatic_control_frame_traction_circle_scancode_ledger_and_bumpless_transfer_hold() {
+        // 1. Friction circle feathers throttle/brake under heavy steering on asphalt/ice,
+        //    while leaving On-Foot (grip = 65535) completely untouched.
+        let on_foot = TractionEnvelope::default();
+        assert_eq!(on_foot.modulate_triggers(32_767, 255, 255), (255, 255));
+
+        let wet_asphalt = TractionEnvelope {
+            surface_grip_q16: 36_000,
+            lateral_slip_error_q15: 8_000,
+            target_apex_speed_q15: 20_000,
+        };
+        let (safe_rt, safe_lt) = wet_asphalt.modulate_triggers(28_000, 255, 240);
+        assert!(safe_rt < 140 && safe_lt < 180);
+        assert!(wet_asphalt.compute_oversteer_counter_steer_q15(10_000) < 10_000);
+
+        // 2. Efference classifier distinguishes walking vs Ackermann vehicle automatically.
+        assert_eq!(
+            classify_locomotion_plant_from_efference(50, 900, 240),
+            LocomotionPlantKind::NonHolonomicAckermannVehicle
+        );
+        assert_eq!(
+            classify_locomotion_plant_from_efference(1_200, 900, 40),
+            LocomotionPlantKind::HolonomicOnFoot
+        );
+
+        // 3. Analog SomaticControlFrame transduces cleanly to PlanarMoveIntent for KBM fallback.
+        let frame = SomaticControlFrame {
+            steer_or_strafe_q15: 13_573,
+            longitudinal_stick_q15: 0,
+            throttle_rt_u8: 255,
+            brake_lt_u8: 0,
+            gaze_yaw_rate_q15: 0,
+            gaze_pitch_rate_q15: 0,
+            action_buttons_mask: 0,
+            suppress_kbm_glyph_flicker: true,
+        };
+        let intent = frame.to_planar_move_intent(PaceGear::Normal);
+        assert_eq!(intent.forward_y_q15, 32_767);
+
+        // 4. Bumpless transfer pre-seeds solid carrier immediately; scan-code ledger drains modifiers first!
+        let cfg = VectorModulatorConfig::default();
+        let mut m = WasdSigmaDeltaModulator::default();
+        m.seed_bumpless_transfer(intent, &cfg);
+        assert!(m.last_chord().w);
+
+        let mut ledger = SyntheticScanCodeLedger128::default();
+        ledger.record_edge(SCANCODE_W, true);
+        ledger.record_edge(SCANCODE_LSHIFT, true);
+        assert_eq!(ledger.held_count(), 2);
+        let mut out = [0u8; 16];
+        let drained = ledger.drain_for_emergency_release(&mut out);
+        assert_eq!(drained, 2);
+        assert_eq!(out[0], SCANCODE_LSHIFT); // modifier released first!
+        assert_eq!(out[1], SCANCODE_W);
+        assert_eq!(ledger.held_count(), 0);
     }
 }

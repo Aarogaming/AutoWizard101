@@ -38,6 +38,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::differential_lineage::REGISTRY,
     &crate::digital_twin::REGISTRY,
     &crate::epigenetic_traits::REGISTRY,
+    &crate::executive_state::REGISTRY,
     &crate::focus_mux::REGISTRY,
     &crate::frame_sensors::REGISTRY,
     &crate::game_card::REGISTRY,

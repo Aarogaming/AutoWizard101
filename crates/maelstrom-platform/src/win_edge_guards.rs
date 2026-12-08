@@ -322,6 +322,125 @@ pub fn tonemap_fp16_scrgb_to_bgra8(rgba16f_le: &[u8]) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
+/// Converts a `DXGI_FORMAT_R16G16B16A16_FLOAT` linear-scRGB buffer into standard SDR `BGRA8` using
+/// the operator's Windows 11 SDR White Level (`sdr_white_nits`, default `200.0` nits where `80.0`
+/// nits == `1.0` linear) and a smooth Reinhard shoulder roll-off above `0.85` so glowing HDR UI
+/// tooltips and text (`160..600` nits) retain crisp edge contrast for OCR instead of clipping to
+/// solid `(255, 255, 255)` (`PROP-WIN11-COMMISSIONING-SAFEGUARDS-01` §3).
+pub fn tonemap_fp16_scrgb_reinhard_to_bgra8(
+    rgba16f_le: &[u8],
+    sdr_white_nits: f32,
+) -> Result<Vec<u8>, String> {
+    if rgba16f_le.len() % 8 != 0 {
+        return Err(format!(
+            "RGBA16F buffer length {} is not a multiple of 8 bytes",
+            rgba16f_le.len()
+        ));
+    }
+    let white_scale = 80.0 / sdr_white_nits.clamp(80.0, 1_000.0);
+    let rolloff = |lin: f32| -> u8 {
+        if !lin.is_finite() || lin <= 0.0 {
+            return 0;
+        }
+        let scaled = lin * white_scale;
+        let mapped = if scaled <= 0.85 {
+            scaled
+        } else {
+            let excess = scaled - 0.85;
+            0.85 + 0.15 * (excess / (0.35 + excess))
+        };
+        linear_scrgb_channel_to_srgb_u8(mapped)
+    };
+    let mut out = Vec::with_capacity((rgba16f_le.len() / 8) * 4);
+    for px in rgba16f_le.chunks_exact(8) {
+        let r = rolloff(f16_bits_to_f32(u16::from_le_bytes([px[0], px[1]])));
+        let g = rolloff(f16_bits_to_f32(u16::from_le_bytes([px[2], px[3]])));
+        let b = rolloff(f16_bits_to_f32(u16::from_le_bytes([px[4], px[5]])));
+        let a_lin = f16_bits_to_f32(u16::from_le_bytes([px[6], px[7]]));
+        let a = if !a_lin.is_finite() {
+            255u8
+        } else {
+            (a_lin.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        };
+        out.extend_from_slice(&[b, g, r, a]);
+    }
+    Ok(out)
+}
+
+/// Opts the current Maelstrom host process out of Windows 11 `EcoQoS` Efficiency-core power
+/// throttling (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED` cleared) and verifies high-resolution
+/// waitable timer availability (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) so 60 Hz capture and
+/// $\Sigma\Delta$ `WASD` modulation avoid `15.6–32 ms` background timer coalescing
+/// (`PROP-WIN11-COMMISSIONING-SAFEGUARDS-01` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RealtimeHostQosReceipt {
+    /// True when Windows accepted `PROCESS_POWER_THROTTLING_EXECUTION_SPEED` opt-out.
+    pub ecoqos_throttling_disabled: bool,
+    /// True when `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` waitable timer opened cleanly.
+    pub high_resolution_timer_available: bool,
+}
+
+/// Applies Windows 11 `EcoQoS` opt-out and probes `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`.
+#[must_use]
+pub fn configure_realtime_host_qos() -> RealtimeHostQosReceipt {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            CreateWaitableTimerExW, GetCurrentProcess, ProcessPowerThrottling,
+            SetProcessInformation, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            PROCESS_POWER_THROTTLING_STATE,
+        };
+
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0, // 0 disables EcoQoS execution-speed throttling!
+        };
+        // SAFETY: `GetCurrentProcess()` is a valid process pseudo-handle and `state` is a valid
+        // stack-allocated `PROCESS_POWER_THROTTLING_STATE` with exact `size_of` byte length.
+        let ecoqos_ok = unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                &state as *const PROCESS_POWER_THROTTLING_STATE as *const std::ffi::c_void,
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+            .is_ok()
+        };
+
+        // SAFETY: Creates an anonymous high-resolution waitable timer with `TIMER_ALL_ACCESS`
+        // (`0x1F0003`) and closes the handle immediately after capability verification.
+        let timer_ok = unsafe {
+            match CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                0x1F_0003,
+            ) {
+                Ok(h) => {
+                    let _ = CloseHandle(h);
+                    true
+                }
+                Err(_) => false,
+            }
+        };
+
+        RealtimeHostQosReceipt {
+            ecoqos_throttling_disabled: ecoqos_ok,
+            high_resolution_timer_available: timer_ok,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        RealtimeHostQosReceipt {
+            ecoqos_throttling_disabled: false,
+            high_resolution_timer_available: false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +466,25 @@ mod tests {
         let diag = inspect_window_edge_guards(0);
         assert!(!diag.uipi_blocked);
         assert!(diag.dpi >= 96);
+
+        // Reinhard HDR rolloff preserves contrast between 200-nit (2.5) and 480-nit (6.0) glowing UI text!
+        let mut hdr_pair = Vec::new();
+        for &bits in &[0x4100u16, 0x4100, 0x4100, 0x3C00] {
+            // 2.5 linear (200 nits)
+            hdr_pair.extend_from_slice(&bits.to_le_bytes());
+        }
+        for &bits in &[0x4600u16, 0x4600, 0x4600, 0x3C00] {
+            // 6.0 linear (480 nits)
+            hdr_pair.extend_from_slice(&bits.to_le_bytes());
+        }
+        let mapped = tonemap_fp16_scrgb_reinhard_to_bgra8(&hdr_pair, 200.0).unwrap();
+        assert!(
+            mapped[4] > mapped[0],
+            "480-nit glyph should stay brighter than 200-nit background without flat-clipping"
+        );
+
+        let qos = configure_realtime_host_qos();
+        #[cfg(windows)]
+        assert!(qos.high_resolution_timer_available);
     }
 }

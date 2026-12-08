@@ -1159,6 +1159,8 @@ pub struct RustJobDeckHost {
     wasd_modulator: maelstrom_core::wasd_modulator::WasdSigmaDeltaModulator,
     /// View-C `8 × 3` directional inertia/slip pre-warper (`PROP-WASD-SIGMADELTA-01`).
     directional_bias: Box<maelstrom_core::wasd_modulator::DirectionalBiasTable>,
+    /// Unified Executive Operating-State Machine (`PROP-EXECUTIVE-CONSOLIDATION-01`).
+    executive: Box<maelstrom_core::executive_state::HostExecutive>,
 }
 
 /// Provenance-bound context facts (`zone`, `in_combat`, `position`) captured in a single
@@ -1323,6 +1325,7 @@ impl RustJobDeckHost {
             directional_bias: Box::new(
                 maelstrom_core::wasd_modulator::DirectionalBiasTable::default(),
             ),
+            executive: Box::new(maelstrom_core::executive_state::HostExecutive::new()),
         })
     }
 
@@ -2374,6 +2377,18 @@ impl RustJobDeckHost {
         self.aer_tracker = Default::default();
         self.foveated_sensors = Default::default();
         self.connected_hwnd = hwnd;
+        let ws = self.selected_workspace.as_deref().unwrap_or("unselected");
+        let tid = hwnd.map_or_else(|| String::from("disconnected"), |h| format!("hwnd:{h}"));
+        let clean = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+        let _ = self.executive.sync_target_and_authority(
+            ws,
+            &tid,
+            0,
+            self.lease.is_some(),
+            self.preflight_owner.is_some(),
+            clean,
+            self.ll_latched(),
+        );
     }
 
     /// Builds the `schemaVersion: 1` bridge `result` object for `"snapshot"` commands.
@@ -2982,6 +2997,17 @@ impl RustJobDeckHost {
                     if receipt.passed { 0 } else { 32_768 },
                     if receipt.passed { 24_576 } else { 0 },
                 );
+                self.executive.frame.active_card = Some(trial_id.to_string());
+                self.executive.frame.active_capability = Some(binding_key.clone());
+                self.executive.frame.permission = mode;
+                self.executive.frame.vetoed_affordance_id = self
+                    .executive
+                    .livelock_watchdog
+                    .observe_and_detect_livelock(
+                        s_after,
+                        aff_hash,
+                        u64::from(receipt.passes_in_a_row),
+                    );
                 serde_json::json!({
                     "ok": true,
                     "dry_run": dry_run,
@@ -9314,6 +9340,170 @@ impl RustJobDeckHost {
                     "center_px": [fx, fy],
                     "target_provenance": provenance,
                     "hop_verified": hop_verified,
+                })
+                .to_string()
+            }
+            "executive-frame" => {
+                let ws = self
+                    .selected_workspace
+                    .clone()
+                    .unwrap_or_else(|| String::from("unselected"));
+                let tid = self
+                    .connected_hwnd
+                    .map_or_else(|| String::from("disconnected"), |h| format!("hwnd:{h}"));
+                let clean = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+                let epoch = self.executive.sync_target_and_authority(
+                    &ws,
+                    &tid,
+                    now_ms,
+                    self.lease.is_some(),
+                    self.preflight_owner.is_some(),
+                    clean,
+                    self.stopped || self.paused || self.ll_latched(),
+                );
+                let qos = if parsed
+                    .get("apply_realtime_qos")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    Some(crate::win_edge_guards::configure_realtime_host_qos())
+                } else {
+                    None
+                };
+                serde_json::json!({
+                    "ok": true,
+                    "epoch": epoch,
+                    "frame": self.executive.frame,
+                    "realtime_qos": qos,
+                })
+                .to_string()
+            }
+            "executive-step" => {
+                use maelstrom_core::executive_state::{
+                    ExecutionRequest, PreservationPolicy, TargetScopedFact, TrainingCorpusManifest,
+                };
+
+                let ws = parsed
+                    .get("workspace_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| self.selected_workspace.clone())
+                    .unwrap_or_else(|| String::from("unselected"));
+                let tid = self
+                    .connected_hwnd
+                    .map_or_else(|| String::from("disconnected"), |h| format!("hwnd:{h}"));
+                let pin_ok = self.preflight_owner.is_some()
+                    || parsed
+                        .get("dry_run_pin_verified")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                let clean = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+                let _ = self.executive.sync_target_and_authority(
+                    &ws,
+                    &tid,
+                    now_ms,
+                    self.lease.is_some(),
+                    pin_ok,
+                    clean,
+                    self.stopped || self.paused || self.ll_latched(),
+                );
+
+                if let Some(pol_val) = parsed.get("preservation_policy") {
+                    match serde_json::from_value::<PreservationPolicy>(pol_val.clone()) {
+                        Ok(pol) => self.executive.frame.preservation = pol,
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid preservation_policy: {e}")
+                            })
+                            .to_string()
+                        }
+                    }
+                }
+
+                if let Some(facts_arr) = parsed.get("ingest_facts").and_then(|v| v.as_array()) {
+                    for f_val in facts_arr {
+                        match serde_json::from_value::<TargetScopedFact>(f_val.clone()) {
+                            Ok(fact) => {
+                                if let Err(err) = self.executive.context_fence.ingest_fact(fact) {
+                                    return serde_json::json!({
+                                        "ok": false,
+                                        "error": err,
+                                    })
+                                    .to_string();
+                                }
+                            }
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid TargetScopedFact: {e}")
+                                })
+                                .to_string()
+                            }
+                        }
+                    }
+                }
+
+                if let Some(corpus_val) = parsed.get("authorize_corpus_promotion") {
+                    let corpus: TrainingCorpusManifest =
+                        match serde_json::from_value(corpus_val.clone()) {
+                            Ok(c) => c,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid TrainingCorpusManifest: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
+                    let cap_id = parsed
+                        .get("capability_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("promoted.capability");
+                    match corpus.authorize_downward_promotion(
+                        cap_id,
+                        maelstrom_core::intelligence_ladder::IntelligenceTier::Tier2Statistical,
+                        maelstrom_core::intelligence_ladder::IntelligenceTier::Tier0Deterministic,
+                    ) {
+                        Ok(promo) => {
+                            return serde_json::json!({
+                                "ok": true,
+                                "promotion": promo,
+                            })
+                            .to_string()
+                        }
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    }
+                }
+
+                let Some(req_val) = parsed.get("request") else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "executive-step requires 'request' (ExecutionRequest)"
+                    })
+                    .to_string();
+                };
+                let req: ExecutionRequest = match serde_json::from_value(req_val.clone()) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid ExecutionRequest: {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                let modal_flags = parsed
+                    .get("modal_flags")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32;
+                let result = self.executive.step(&req, modal_flags, None);
+                serde_json::json!({
+                    "ok": result.admitted,
+                    "result": result,
+                    "frame": self.executive.frame,
                 })
                 .to_string()
             }
@@ -17142,5 +17332,93 @@ mod tests {
         )
         .expect("inv_rep");
         assert_eq!(inv_rep["ok"], true, "{inv_rep}");
+
+        // 9. Unified Executive Operating-State Loop (`executive-frame` + `executive-step` A->B->A epoch fence).
+        let _ = host.handle_command(r#"{"command":"adapter-select","slug":"minecraft"}"#, 300);
+        let _ = host.handle_command(r#"{"command":"connect","hwnd":4096}"#, 301);
+        let ef1: serde_json::Value = serde_json::from_str(&host.handle_command(
+            r#"{"command":"executive-frame","apply_realtime_qos":true}"#,
+            302,
+        ))
+        .expect("ef1");
+        assert_eq!(ef1["ok"], true, "{ef1}");
+        let epoch1 = ef1["epoch"].as_u64().expect("epoch1");
+
+        // Switch target HWND -> bumps epoch, rejecting stale epoch1 ExecutionRequest fail-closed!
+        let _ = host.handle_command(r#"{"command":"connect","hwnd":8192}"#, 303);
+        let _ = host.handle_command(r#"{"command":"lease-acquire","owner":"exec-test"}"#, 304);
+        let stale_exec: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "dry_run_pin_verified": true,
+                    "request": {
+                        "envelope": {
+                            "schema_version": 1,
+                            "correlation_id": "c-1",
+                            "causation_id": null,
+                            "idempotency_key": "idem-stale",
+                            "deprecation": null,
+                            "payload": "MoveForward"
+                        },
+                        "workspace_id": "minecraft",
+                        "target_epoch": epoch1,
+                        "observed_identity": null,
+                        "permission": "Calibrate",
+                        "capability_verb": "Navigate",
+                        "native_label": "MoveForward",
+                        "binding_status": "Candidate",
+                        "somatic_frame": null,
+                        "budget_ms": 100,
+                        "preconditions": [],
+                        "postconditions": [],
+                        "provenance": "host_card"
+                    }
+                })
+                .to_string(),
+                305,
+            ),
+        )
+        .expect("stale_exec");
+        assert_eq!(stale_exec["ok"], false, "{stale_exec}");
+        let active_ep = stale_exec["frame"]["epoch"].as_u64().expect("active_ep");
+        assert!(active_ep > epoch1);
+
+        // Fresh epoch ExecutionRequest under Calibrate passes; Crown Shop is vetoed by PreservationPolicy!
+        let valid_exec: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "executive-step",
+                    "dry_run_pin_verified": true,
+                    "request": {
+                        "envelope": {
+                            "schema_version": 1,
+                            "correlation_id": "c-2",
+                            "causation_id": null,
+                            "idempotency_key": "idem-fresh",
+                            "deprecation": null,
+                            "payload": "MoveForward"
+                        },
+                        "workspace_id": "minecraft",
+                        "target_epoch": active_ep,
+                        "observed_identity": null,
+                        "permission": "Calibrate",
+                        "capability_verb": "Navigate",
+                        "native_label": "MoveForward",
+                        "binding_status": "Candidate",
+                        "somatic_frame": null,
+                        "budget_ms": 100,
+                        "preconditions": [],
+                        "postconditions": [],
+                        "provenance": "host_card"
+                    }
+                })
+                .to_string(),
+                306,
+            ),
+        )
+        .expect("valid_exec");
+        assert_eq!(valid_exec["ok"], true, "{valid_exec}");
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 307);
     }
 }

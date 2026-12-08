@@ -111,6 +111,7 @@ pub fn classify_host_command_privilege(cmd: &str) -> RemotePrivilegeCeiling {
         | "markov-troubleshoot-eval"
         | "probe-hud-phase"
         | "probe-visual-invariant"
+        | "executive-frame"
         | "pause"
         | "stop" => RemotePrivilegeCeiling::ObserveOnly,
         "steward-route-eval"
