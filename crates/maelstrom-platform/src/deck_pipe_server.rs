@@ -189,10 +189,15 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, String> {
 /// calibration entries fill gaps using the supplied frame dimensions. Malformed
 /// calibration fails closed with `Err` so the caller never evaluates against a
 /// silently guessed rectangle.
+///
+/// With the frame in hand (`bgra`) and no explicit `ui_scale`, the GUI scale is measured from
+/// the hotbar (`hud_scale::resolve_hud_rois`): the size-derived scale was 4 where Minecraft drew
+/// at 3 (MC-HUD-SCALE-20261207). Without a frame the size-derived scale is used.
 pub fn sensor_rois_from_request(
     request: &serde_json::Value,
     width: u32,
     height: u32,
+    bgra: Option<&[u8]>,
 ) -> Result<std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect>, String> {
     let mut rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
         request
@@ -204,8 +209,14 @@ pub fn sensor_rois_from_request(
             .get("ui_scale")
             .and_then(|v| v.as_u64())
             .map(|v| v as u32);
-        let resolved =
-            crate::adapter_sensors::parse_hud_calib_rois(calib, width, height, explicit_scale)?;
+        let resolved = match bgra {
+            Some(frame) => {
+                crate::hud_scale::resolve_hud_rois(calib, frame, width, height, explicit_scale)?.0
+            }
+            None => {
+                crate::adapter_sensors::parse_hud_calib_rois(calib, width, height, explicit_scale)?
+            }
+        };
         for (key, roi) in resolved {
             rois.entry(key).or_insert(roi);
         }
@@ -3224,7 +3235,7 @@ impl RustJobDeckHost {
                         .iter()
                         .filter_map(|n| n.as_u64().map(|b| b as u8))
                         .collect();
-                    let rois = match sensor_rois_from_request(&parsed, width, height) {
+                    let rois = match sensor_rois_from_request(&parsed, width, height, Some(&bgra)) {
                         Ok(rois) => rois,
                         Err(err) => {
                             return serde_json::json!({ "ok": false, "error": err }).to_string()
@@ -3316,6 +3327,7 @@ impl RustJobDeckHost {
                                     &parsed,
                                     frame.width,
                                     frame.height,
+                                    Some(&frame.bgra),
                                 ) {
                                     Ok(rois) => rois,
                                     Err(err) => {
@@ -4294,7 +4306,12 @@ impl RustJobDeckHost {
                     });
                 let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let rois = match sensor_rois_from_request(&parsed, width, height) {
+                let rois = match sensor_rois_from_request(
+                    &parsed,
+                    width,
+                    height,
+                    inline_bgra.as_deref(),
+                ) {
                     Ok(rois) => rois,
                     Err(err) => {
                         return serde_json::json!({ "ok": false, "error": err }).to_string()
@@ -8000,10 +8017,14 @@ impl RustJobDeckHost {
             if let Some((manifest, calib_raw)) = self.cached_or_load_selected_pack() {
                 pooled_frame_ref.map(|(bgra, w, h)| {
                     if rois.is_empty() {
+                        // Measured GUI scale (six small hotbar scans per tick), size-derived
+                        // when the pack has no hotbar or nothing is detected.
                         let auto_rois = calib_raw
                             .as_deref()
                             .and_then(|raw| {
-                                crate::adapter_sensors::parse_hud_calib_rois(raw, w, h, None).ok()
+                                crate::hud_scale::resolve_hud_rois(raw, bgra, w, h, None)
+                                    .ok()
+                                    .map(|(r, _)| r)
                             })
                             .unwrap_or_default();
                         self.foveated_sensors
@@ -8746,6 +8767,30 @@ pub fn route_deck_command(request_json: &str) -> String {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn request_rois_follow_the_measured_hud_scale_when_the_frame_is_given() {
+        use crate::adapter_sensors::parse_hud_calib_rois;
+        use crate::hud_scale::tests::{background, draw_hotbar, CALIB, H, W};
+        let roi3 = parse_hud_calib_rois(CALIB, W, H, Some(3)).unwrap()["hud.hotbar"];
+        let mut frame = background();
+        draw_hotbar(&mut frame, roi3);
+        let req = serde_json::json!({ "hud_calib": CALIB });
+        let measured = sensor_rois_from_request(&req, W, H, Some(&frame)).unwrap();
+        assert_eq!(measured["hud.hotbar"], roi3);
+        let size_derived = sensor_rois_from_request(&req, W, H, None).unwrap();
+        assert_eq!(
+            size_derived,
+            parse_hud_calib_rois(CALIB, W, H, None).unwrap()
+        );
+        // An explicit ui_scale still wins over the frame.
+        let pinned = serde_json::json!({ "hud_calib": CALIB, "ui_scale": 2 });
+        let explicit = sensor_rois_from_request(&pinned, W, H, Some(&frame)).unwrap();
+        assert_eq!(
+            explicit,
+            parse_hud_calib_rois(CALIB, W, H, Some(2)).unwrap()
+        );
+    }
 
     #[cfg(windows)]
     #[test]

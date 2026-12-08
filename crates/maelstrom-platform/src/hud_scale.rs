@@ -134,15 +134,15 @@ pub fn resolve_hud_rois(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const CALIB: &str = include_str!("../../../games/minecraft/hud-calib.json");
-    const W: u32 = 1280;
-    const H: u32 = 720;
+    pub(crate) const CALIB: &str = include_str!("../../../games/minecraft/hud-calib.json");
+    pub(crate) const W: u32 = 1280;
+    pub(crate) const H: u32 = 720;
 
     /// Textured background (every pixel differs from its neighbor by a pseudo-random step).
-    fn background() -> Vec<u8> {
+    pub(crate) fn background() -> Vec<u8> {
         let mut f = vec![0u8; (W * H * 4) as usize];
         let mut s = 0x2545_f491u32;
         for px in f.as_chunks_mut::<4>().0 {
@@ -156,7 +156,7 @@ mod tests {
     }
 
     /// Draws a 9-slot hotbar into `roi`: flat gray cells with dark 2 px borders.
-    fn draw_hotbar(f: &mut [u8], roi: SensorRoiRect) {
+    pub(crate) fn draw_hotbar(f: &mut [u8], roi: SensorRoiRect) {
         for y in roi.y..roi.y + roi.height {
             for x in roi.x..roi.x + roi.width {
                 let local = (x - roi.x) * 9 % roi.width;
