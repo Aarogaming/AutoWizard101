@@ -139,7 +139,7 @@ OPTIONS:
     --serve-mcp [--privilege observe|propose|actuate] [--games-dir DIR] [--replay-db PATH] [--workspace SLUG]...
                                Run the native Rust JSON-RPC 2.0 MCP server over stdio (default privilege: observe).
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
-    --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
+    --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --replay-db <PATH>, --with-ll-hooks.
     --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --slug <WORKSPACE>, --hwnd <HWND>, --with-ll-hooks.
     --install-user <DIR>       Stage Pure-Rust per-user install (current executable + manifest) into <DIR>.
     --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
@@ -872,21 +872,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let default_games = std::path::PathBuf::from("games");
                 default_games.is_dir().then_some(default_games)
             });
+        // Replay index for evidence chains, shadow-record persistence and replay queries; without
+        // it those commands answer "replay_db_path not bound" (as --serve-mcp already allows).
+        let replay_db = args
+            .iter()
+            .position(|a| a == "--replay-db")
+            .and_then(|index| args.get(index + 1))
+            .map(std::path::PathBuf::from);
         let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
         let broadcast_port = parse_optional_broadcast_port(&args)?;
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
         let started = std::time::Instant::now();
         let local_app_data = maelstrom_platform::user_input_lease::known_local_app_data()?;
-        let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
-                .with_local_app_data(local_app_data)
-                .with_monotonic_clock(move || {
-                    started.elapsed().as_millis().min(u64::MAX as u128) as u64
-                })
-                .with_wall_clock(unix_epoch_ms)
-                .with_monotonic_clock_us(move || {
-                    started.elapsed().as_micros().min(u64::MAX as u128) as u64
-                });
+        let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
+            dir, games_dir, replay_db, 0,
+        )?
+        .with_local_app_data(local_app_data)
+        .with_monotonic_clock(move || started.elapsed().as_millis().min(u64::MAX as u128) as u64)
+        .with_wall_clock(unix_epoch_ms)
+        .with_monotonic_clock_us(move || {
+            started.elapsed().as_micros().min(u64::MAX as u128) as u64
+        });
         let _ll_guard = if with_ll_hooks {
             Some(host.attach_ll_hooks()?)
         } else {

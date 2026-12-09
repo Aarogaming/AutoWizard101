@@ -24,42 +24,42 @@
     },
     {
       "stage_id": "stage2_guarded_walk",
-      "description": "Verify forward looming and reverse contraction after drop-ahead cliff check",
+      "description": "W and S pulses graded by the game's own coordinates (two agreeing readers per frame); forward only after the drop-ahead check",
       "trials": [
         {
           "trial_id": "move_forward_pulse",
           "action_id": "MoveForward",
-          "hold_ms": 200,
+          "hold_ms": 350,
           "settle_ms": 250,
           "require_drop_ahead_safe": true,
-          "grader": "radial_zoom_forward"
+          "grader": "position_moved"
         },
         {
           "trial_id": "move_backward_pulse",
           "action_id": "MoveBackward",
-          "hold_ms": 200,
+          "hold_ms": 350,
           "settle_ms": 250,
-          "grader": "radial_zoom_backward"
+          "grader": "position_moved"
         }
       ]
     },
     {
       "stage_id": "stage3_strafe",
-      "description": "Short A/D pulses (under one block); the grader checks lateral parallax, not its direction",
+      "description": "A and D pulses graded by the game's own coordinates; direction is not checked",
       "trials": [
         {
           "trial_id": "strafe_left_pulse",
           "action_id": "MoveLeft",
-          "hold_ms": 150,
+          "hold_ms": 350,
           "settle_ms": 250,
-          "grader": "parallax_fps_strafe"
+          "grader": "position_moved"
         },
         {
           "trial_id": "strafe_right_pulse",
           "action_id": "MoveRight",
-          "hold_ms": 150,
+          "hold_ms": 350,
           "settle_ms": 250,
-          "grader": "parallax_fps_strafe"
+          "grader": "position_moved"
         }
       ]
     },

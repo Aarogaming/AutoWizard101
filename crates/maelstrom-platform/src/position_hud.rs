@@ -400,13 +400,24 @@ impl PositionFont {
 
     /// [`Self::read`] on an ink crop.
     pub fn read_ink(&self, crop: &[u8], cw: u32, ch: u32) -> Option<[i32; 3]> {
+        self.read_ink_scored(crop, cw, ch).map(|(xyz, _)| xyz)
+    }
+
+    /// [`Self::read_ink`] with the worst (largest) glyph distance on the line that was read:
+    /// 0 means every glyph matched its learned template pixel-exactly.
+    pub fn read_ink_scored(&self, crop: &[u8], cw: u32, ch: u32) -> Option<([i32; 3], f64)> {
         segment_lines(crop, cw, ch).iter().find_map(|line| {
+            let mut worst = 0f64;
             let text: String = line
                 .iter()
-                .map(|g| self.classify(g))
+                .map(|g| {
+                    let c = self.classify(g)?;
+                    worst = worst.max(self.rank(g).first().map_or(f64::MAX, |r| r.1));
+                    Some(c)
+                })
                 .collect::<Option<String>>()?;
             // Glyph text has no spaces; re-insert the separators the parser needs.
-            parse_position_text(&text.replace(',', ", ").replace(':', ": "))
+            parse_position_text(&text.replace(',', ", ").replace(':', ": ")).map(|p| (p, worst))
         })
     }
 }
@@ -520,8 +531,8 @@ pub fn row_ink_crop(
 ) -> Option<(Vec<u8>, u32, u32)> {
     let [l, t, r, b] = row;
     let h = b.saturating_sub(t).max(4);
-    let (x0, y0) = (l.saturating_sub(h / 2), t.saturating_sub(h / 4));
-    let (x1, y1) = ((r + 8 * h).min(width / 4), (b + h / 4).min(height));
+    let (x0, y0) = (l.saturating_sub(h / 2), t.saturating_sub(h));
+    let (x1, y1) = ((r + 8 * h).min(width / 4), (b + h).min(height));
     let (cw, ch) = (x1.checked_sub(x0)?, y1.checked_sub(y0)?);
     if cw < 8 || ch < 8 || bgra.len() != (width as usize) * (height as usize) * 4 {
         return None;
@@ -549,40 +560,92 @@ pub fn row_ink_crop(
     Some((crop, cw, ch))
 }
 
-/// The coordinate line, read twice independently on one frame: tiled WinRT OCR with split
-/// pieces rejoined ([`position_row`]), and `font`, a learned glyph matcher, on the clean ink
-/// of that row ([`row_ink_crop`]). `Some` only when both read and agree. One reader alone
-/// misread a live frame: the P-35 respawn HUD showed `225, 108, -54` and tiled OCR read
-/// `225, 18, -54`, a dropped digit that still parses. WinRT on the clean crop was no check: it
-/// read the same crop as `2251 -54`. The matcher fails closed on any glyph it has not learned.
+/// Every reader's result for the coordinate line on one frame. Two WinRT readings: tiled OCR
+/// of the raw frame (split pieces rejoined, [`position_row`]) and OCR of that row's clean
+/// white ink ([`row_ink_crop`], enlarged 2x); and `font`, the learned pixel matcher on the
+/// same clean ink.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
+pub struct PositionReads {
+    pub tiled: Option<[i32; 3]>,
+    pub clean_ocr: Option<[i32; 3]>,
+    pub font: Option<[i32; 3]>,
+    /// Worst glyph distance of the font read (0 = every glyph matched pixel-exactly).
+    pub font_worst_distance: Option<f64>,
+}
+
+/// Worst glyph distance at which the font may stand alone when WinRT reads nothing. Real
+/// live HUD glyphs re-match their templates at 0; the unlearned `6` that misread as `8`
+/// scored 19 (see [`LIVE_FONT_MAX_GLYPH_DISTANCE`]).
+pub const FONT_ALONE_MAX_DISTANCE: f64 = 2.0;
+
+impl PositionReads {
+    /// The position, or `None`. The font is always required: it is pixel-exact and fails
+    /// closed on glyphs it has not learned. Then:
+    /// - a WinRT reading that agrees with it confirms it;
+    /// - a WinRT reading that contradicts it vetoes it (the P-35 respawn: both WinRT readings
+    ///   said `225, 18, -54`, the font `225, 108, -54`, and the HUD showed 108);
+    /// - when WinRT reads nothing, the font stands alone only if every glyph matched within
+    ///   [`FONT_ALONE_MAX_DISTANCE`]. WinRT reads Bedrock's slashed `0` as `a` and the minus as
+    ///   `--` (superflat `0, -60, 0` came back as `a, --60, 2` and `--681`), so requiring it
+    ///   would leave small coordinates unreadable.
+    pub fn checked(&self) -> Option<[i32; 3]> {
+        let f = self.font?;
+        let winrt = [self.tiled, self.clean_ocr];
+        if winrt.contains(&Some(f)) {
+            return Some(f);
+        }
+        if winrt.iter().any(Option::is_some) {
+            return None;
+        }
+        (self.font_worst_distance? <= FONT_ALONE_MAX_DISTANCE).then_some(f)
+    }
+}
+
+/// The coordinate line, cross-checked on one frame ([`PositionReads::checked`]).
 pub fn read_position_checked(
     bgra: &[u8],
     width: u32,
     height: u32,
     font: &PositionFont,
 ) -> Option<[i32; 3]> {
-    match read_position_both(bgra, width, height, font) {
-        (Some(a), Some(b)) if a == b => Some(a),
-        _ => None,
-    }
+    read_position_both(bgra, width, height, font).checked()
 }
 
-/// Both readers' raw results on one frame, for diagnostics: `(tiled, font)`.
+/// Upscale for WinRT on the clean row crop: at 2x it read live crops whole; 3x dropped
+/// `108` and read commas as `1`.
+const CLEAN_OCR_SCALE: u32 = 2;
+
+/// Every reader on one frame ([`PositionReads`]).
 pub fn read_position_both(
     bgra: &[u8],
     width: u32,
     height: u32,
     font: &PositionFont,
-) -> (Option<[i32; 3]>, Option<[i32; 3]>) {
+) -> PositionReads {
     let Ok(lines) = crate::ocr_words::recognize_lines_tiled(bgra, width, height) else {
-        return (None, None);
+        return PositionReads::default();
     };
     let Some((text, bounds)) = position_row(&lines, width, height) else {
-        return (None, None);
+        return PositionReads::default();
     };
-    let by_font = row_ink_crop(bgra, width, height, bounds)
-        .and_then(|(crop, cw, ch)| font.read_ink(&crop, cw, ch));
-    (parse_position_text(&text), by_font)
+    let Some((crop, cw, ch)) = row_ink_crop(bgra, width, height, bounds) else {
+        return PositionReads {
+            tiled: parse_position_text(&text),
+            ..PositionReads::default()
+        };
+    };
+    let clean_ocr =
+        crate::winrt_ocr::pad_and_scale_bgra_for_ocr(&crop, cw, ch, 16, CLEAN_OCR_SCALE)
+            .ok()
+            .and_then(|(buf, ow, oh)| crate::ocr_words::recognize_lines(&buf, ow, oh).ok())
+            .and_then(|ls| ls.iter().find_map(|l| parse_position_text(&l.text)));
+    let scored = font.read_ink_scored(&crop, cw, ch);
+    PositionReads {
+        tiled: parse_position_text(&text),
+        clean_ocr,
+        font: scored.map(|(p, _)| p),
+        font_worst_distance: scored.map(|(_, d)| d),
+    }
 }
 
 /// Learns `font` glyphs from one frame whose coordinate line is known to read `label` (for
@@ -702,13 +765,19 @@ mod tests {
                 .and_then(|l| position_row(&l, w, h))
             {
                 if let Some((crop, cw, ch)) = row_ink_crop(&bgra, w, h, b) {
+                    if let Ok(dump) = std::env::var("MAELSTROM_POS_DUMP") {
+                        let _ = std::fs::write(format!("{dump}_{cw}x{ch}.bgra"), &crop);
+                        println!("  row {b:?} crop {cw}x{ch}");
+                    }
                     for line in segment_lines(&crop, cw, ch) {
                         let ranks: Vec<String> = line
                             .iter()
                             .map(|g| {
                                 let r = font.rank(g);
                                 let d2 = r.get(1).map_or(f64::NAN, |x| x.1);
-                                format!("{}{:.0}/{:.2}", r[0].0, r[0].1, r[0].1 / d2)
+                                r.first().map_or("?".into(), |b| {
+                                    format!("{}{:.0}/{:.2}", b.0, b.1, b.1 / d2)
+                                })
                             })
                             .collect();
                         println!("  glyphs {}", ranks.join(" "));
@@ -736,6 +805,30 @@ mod tests {
         f
     }
 
+    /// The cross-check rule on the live cases: agreement confirms, any contradiction vetoes,
+    /// and with no WinRT reading only a pixel-exact font read stands.
+    #[test]
+    fn the_font_is_required_contradicted_reads_are_vetoed_and_exact_glyphs_may_stand_alone() {
+        let reads = |tiled, clean_ocr, font, worst| PositionReads {
+            tiled,
+            clean_ocr,
+            font,
+            font_worst_distance: worst,
+        };
+        let p = Some([287, 94, 2]);
+        assert_eq!(reads(p, None, p, Some(0.0)).checked(), p);
+        assert_eq!(reads(Some([1, 2, 3]), p, p, Some(0.0)).checked(), p);
+        // P-35 respawn: both WinRT readings said 18, the font 108; the HUD showed 108.
+        let wrong = Some([225, 18, -54]);
+        let font = Some([225, 108, -54]);
+        assert_eq!(reads(wrong, wrong, font, Some(0.0)).checked(), None);
+        // Superflat: WinRT read nothing; exact glyphs stand, a near-miss does not.
+        let flat = Some([0, -60, 0]);
+        assert_eq!(reads(None, None, flat, Some(0.0)).checked(), flat);
+        assert_eq!(reads(None, None, flat, Some(6.0)).checked(), None);
+        // WinRT alone never counts.
+        assert_eq!(reads(p, p, None, None).checked(), None);
+    }
     /// The live font's own limit turns a near-miss into unknown: a box with one extra bar (an
     /// unlearned `6` against a learned `8` in miniature) matches under the recording default
     /// and not under [`LIVE_FONT_MAX_GLYPH_DISTANCE`].

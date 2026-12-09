@@ -111,6 +111,11 @@ pub enum VisualTrialGraderKind {
     DropAheadSafe,
     /// Measurable frame change (`mean_abs_diff >= 1.5`) for UI modal/slot toggles.
     AnyFrameChange,
+    /// The game's own coordinates changed: read off the trial's before and after frames by
+    /// the host (two agreeing readers each), graded by [`grade_position_moved`]. Added after a
+    /// live W pulse moved 225 -> 226 while `RadialZoomForward` saw zoom 1.0000 on a scene of flat
+    /// snow and distant hills (P-48, 2026-12-09). Direction is not checked.
+    PositionMoved,
 }
 
 impl VisualTrialGraderKind {
@@ -125,6 +130,7 @@ impl VisualTrialGraderKind {
             "parallax_yaw_or_tank_turn" | "parallax_yaw" => Ok(Self::ParallaxYawOrTankTurn),
             "drop_ahead_safe" => Ok(Self::DropAheadSafe),
             "any_frame_change" => Ok(Self::AnyFrameChange),
+            "position_moved" => Ok(Self::PositionMoved),
             other => Err(format!("unsupported visual grader '{other}'")),
         }
     }
@@ -143,6 +149,54 @@ pub struct VisualGradeVerdict {
     pub primary_metric: f64,
 }
 
+/// Grades a `PositionMoved` trial from the coordinates read off its before and after frames
+/// (`None` when the two readers did not agree). Passes when both reads exist, the horizontal
+/// position changed by at least one block, and the change is physically possible in
+/// `elapsed_ms` (`position_plausibility`): a read that "moved" too fast is a misread, not a
+/// pass. Fails closed on any missing read.
+pub fn grade_position_moved(
+    before: Option<[i32; 3]>,
+    after: Option<[i32; 3]>,
+    elapsed_ms: u64,
+) -> VisualGradeVerdict {
+    let verdict = |passed: bool, detail: String, metric: f64| VisualGradeVerdict {
+        passed,
+        grader: VisualTrialGraderKind::PositionMoved,
+        detail,
+        primary_metric: metric,
+    };
+    let (Some(a), Some(b)) = (before, after) else {
+        return verdict(
+            false,
+            format!("position unread or readers disagree: before={before:?} after={after:?}"),
+            0.0,
+        );
+    };
+    use crate::position_plausibility::{check_reads, TimedRead};
+    let read = |t_ms, xyz| TimedRead {
+        t_ms,
+        xyz,
+        discontinuity: false,
+    };
+    let pair = &check_reads(&[read(0, a), read(elapsed_ms.max(1), b)])[0];
+    let moved = (b[0] - a[0]).abs() + (b[2] - a[2]).abs() >= 1;
+    let detail = format!(
+        "{a:?} -> {b:?} horizontal={:.2} dy={} in {elapsed_ms} ms{}",
+        pair.horizontal_blocks,
+        pair.dy,
+        if pair.suspect.is_empty() {
+            String::new()
+        } else {
+            format!(" suspect: {}", pair.suspect.join("; "))
+        }
+    );
+    verdict(
+        moved && pair.suspect.is_empty(),
+        detail,
+        pair.horizontal_blocks,
+    )
+}
+
 /// Grades `(before_bgra, after_bgra)` at `(width, height)` using the requested engine grader.
 pub fn grade_visual_trial(
     grader: VisualTrialGraderKind,
@@ -152,6 +206,10 @@ pub fn grade_visual_trial(
     height: u32,
 ) -> Result<VisualGradeVerdict, String> {
     match grader {
+        // Needs the host's position reader, not frames alone: run-card grades it itself.
+        VisualTrialGraderKind::PositionMoved => {
+            Err("position_moved is graded by the host's position reader (run-card)".into())
+        }
         VisualTrialGraderKind::PhaseShiftNonzero => {
             let est = estimate_center_shift_bgra(before_bgra, after_bgra, width, height, 24)
                 .map_err(str::to_string)?;
@@ -1098,6 +1156,26 @@ pub fn evaluate_stacked_invariant_exposure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The live P-48 W pulse (225 -> 226 in about 450 ms) passes; no motion, a missing read,
+    /// and the respawn misread's impossible climb all fail.
+    #[test]
+    fn position_moved_needs_two_reads_real_motion_and_a_possible_speed() {
+        let pass = grade_position_moved(Some([225, 112, -46]), Some([226, 112, -46]), 450);
+        assert!(pass.passed, "{}", pass.detail);
+        assert_eq!(pass.primary_metric, 1.0);
+        assert!(!grade_position_moved(Some([225, 112, -46]), Some([225, 112, -46]), 450).passed);
+        assert!(!grade_position_moved(None, Some([226, 112, -46]), 450).passed);
+        assert!(!grade_position_moved(Some([225, 112, -46]), None, 450).passed);
+        let fast = grade_position_moved(Some([225, 18, -54]), Some([226, 108, -54]), 450);
+        assert!(!fast.passed);
+        assert!(fast.detail.contains("suspect: rose 90"), "{}", fast.detail);
+        assert!(grade_visual_trial(VisualTrialGraderKind::PositionMoved, &[], &[], 0, 0).is_err());
+        assert_eq!(
+            VisualTrialGraderKind::parse_str("position_moved"),
+            Ok(VisualTrialGraderKind::PositionMoved)
+        );
+    }
 
     #[test]
     fn prohibited_menu_labels_fail_closed_and_calibration_ledger_promotes_after_three_passes() {

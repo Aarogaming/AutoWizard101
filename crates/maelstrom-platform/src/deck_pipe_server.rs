@@ -3101,9 +3101,26 @@ impl RustJobDeckHost {
         }
         // 5. Grade visual effect + verify clean actuator release + record tally/promotion/stall.
         let cleanup_verified = self.live_actuator.is_clean() && !self.recovery_notice_exists();
-        let verdict = match grade_visual_trial(grader, &before_bgra, &after_bgra, width, height) {
-            Ok(v) => v,
-            Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+        let verdict = if grader == VisualTrialGraderKind::PositionMoved {
+            // The game's coordinates off the trial's own two frames, each read by two
+            // independent readers (tiled OCR and the pack font); a missing font refuses.
+            let font = match self.live_position_font(slug) {
+                Ok(f) => f,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            };
+            let read = |bgra: &[u8]| {
+                crate::position_hud::read_position_checked(bgra, width, height, &font)
+            };
+            crate::calibration_runner::grade_position_moved(
+                read(&before_bgra),
+                read(&after_bgra),
+                hold_ms + settle_ms,
+            )
+        } else {
+            match grade_visual_trial(grader, &before_bgra, &after_bgra, width, height) {
+                Ok(v) => v,
+                Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+            }
         };
 
         // A dry run sent nothing, so it measured nothing: it is graded and reported but never
@@ -3577,10 +3594,25 @@ impl RustJobDeckHost {
         }
     }
 
+    /// The pack's learned live coordinate font (`<games>/<slug>/position-font-live.json`), used
+    /// by `read-position` and the `position_moved` grader as the second, independent reader.
+    fn live_position_font(&self, slug: &str) -> Result<crate::position_hud::PositionFont, String> {
+        let path = self
+            .mcp
+            .games_dir()
+            .map(|g| g.join(slug).join("position-font-live.json"))
+            .ok_or("games_dir not configured")?;
+        std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+            .map_err(|e| format!("no usable position font at {}: {e}", path.display()))
+    }
+
     /// `read-position`: the game's coordinates from two fresh host frames; zero input. Each
-    /// frame is read twice independently (tiled OCR and the pack's learned glyph font,
-    /// `<games>/<slug>/position-font-live.json`); `xyz` is set only when all four reads agree.
-    /// No font file: refused, because one reader alone misread a live frame (P-35 respawn).
+    /// frame is read by tiled OCR, OCR of the clean row ink, and the pack's learned glyph font
+    /// (`<games>/<slug>/position-font-live.json`); a frame counts per
+    /// [`crate::position_hud::PositionReads::checked`], and `xyz` is set only when both frames
+    /// count and agree. No font file: refused.
     fn handle_read_position(&self, parsed: &serde_json::Value) -> String {
         #[cfg(windows)]
         {
@@ -3592,26 +3624,10 @@ impl RustJobDeckHost {
                 .and_then(|v| v.as_str())
                 .or(self.selected_workspace.as_deref())
                 .unwrap_or("minecraft");
-            let Some(font_path) = self
-                .mcp
-                .games_dir()
-                .map(|g| g.join(slug).join("position-font-live.json"))
-            else {
-                return serde_json::json!({ "ok": false, "error": "games_dir not configured" })
-                    .to_string();
+            let font = match self.live_position_font(slug) {
+                Ok(f) => f,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
             };
-            let font: crate::position_hud::PositionFont =
-                match std::fs::read_to_string(&font_path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-                {
-                    Ok(f) => f,
-                    Err(e) => return serde_json::json!({
-                        "ok": false,
-                        "error": format!("no usable position font at {}: {e}", font_path.display())
-                    })
-                    .to_string(),
-                };
             let evidence_dir = parsed
                 .get("evidence_dir")
                 .and_then(|v| v.as_str())
@@ -3634,13 +3650,10 @@ impl RustJobDeckHost {
                         &fr.bgra,
                     );
                 }
-                let (tiled, by_font) =
+                let r =
                     crate::position_hud::read_position_both(&fr.bgra, fr.width, fr.height, &font);
-                reads.push(serde_json::json!({ "tiled": tiled, "font": by_font }));
-                checked.push(match (tiled, by_font) {
-                    (Some(a), Some(b)) if a == b => Some(a),
-                    _ => None,
-                });
+                reads.push(serde_json::json!(r));
+                checked.push(r.checked());
             }
             let xyz = match checked.as_slice() {
                 [Some(a), Some(b)] if a == b => Some(*a),
@@ -18146,7 +18159,8 @@ mod tests {
     }
 
     #[test]
-    fn host_run_card_dry_trials_are_graded_not_counted_and_curriculum_and_host_reload_enforce_gates() {
+    fn host_run_card_dry_trials_are_graded_not_counted_and_curriculum_and_host_reload_enforce_gates(
+    ) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
