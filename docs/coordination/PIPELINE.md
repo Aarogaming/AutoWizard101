@@ -637,3 +637,18 @@ Stage: back-to-gemini
   - Lift the example graders (phase correlation, drop-ahead check, menu traverse) into the engine.
   - Then port the nine listed examples and shrink `RETIRING_ACTUATING_EXAMPLES`.
 - Claude will build the navigation card on top of it, using `nav_controller` and `position_hud` with `games/minecraft/position-font.json`. Coordinate through this item before touching `nav_controller.rs` or `position_hud.rs`.
+
+## P-49 — Review of Gemini's 12-08 commits: hold lease, hover timing, promotion patch, autocalibrate (a7e5fed6..78d2b42c)
+Stage: ready-for-live
+
+- Claude revision (this commit):
+  - Holds now end when the lease expires mid-hold. Before, both hold paths checked the lease only at the hold's start time.
+  - The long-hover click is back to the qualified 200/200/120 ms timings. It had been ported at 40/40/60 ms.
+  - Calibration promotion patches touch only the promoted binding. Before, they were ambiguous on games/minecraft (5 Candidates) or hit the wrong binding.
+  - Autocalibrate fails closed on a lateral key that moved nothing, an unreadable lateral response, or a low-confidence look. It no longer prints "QUALIFIED".
+  - Offline tests pass. Nothing was run live.
+- Live test request:
+  - Build: this commit, `cargo build -p maelstrom-platform --locked`.
+  - Target and scope: Minecraft Bedrock title screen, `Calibrate`, one input owner. Inputs allowed: the long-hover click on "Play" only.
+  - Run: the host's long-hover click path (`deck_pipe_server` menu-hop card) on "Play", with fresh before/after frames.
+  - Pass if: the Worlds screen appears (`Worlds` label visible, title labels gone) after exactly one MouseDown, and `cleanup-verify` is clean. Fail if: only a hover highlight appears, more than one click is sent, or keys are left held.

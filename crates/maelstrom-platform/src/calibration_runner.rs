@@ -392,6 +392,9 @@ pub struct CardTrialReceipt {
     pub stall_bundle_path: Option<String>,
     /// Optional staged `CandidatePatchSet` ID when `promoted_to_verified == true`.
     pub promotion_patch_id: Option<String>,
+    /// Why no patch was staged for a promotion (binding or status not found in the manifest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_patch_error: Option<String>,
     /// Detailed grader output.
     pub grade_detail: String,
     /// Measured primary metric from the visual grader.
@@ -462,22 +465,23 @@ impl HostCalibrationLedger {
             && status_after == BindingStatus::Verified;
 
         let mut promotion_patch_id = None;
-        if promoted_to_verified {
-            let raw_str = manifest_raw_json.unwrap_or("{}");
+        // A promotion whose manifest patch cannot be built is still receipted (the trial
+        // happened) but stages no patch: the manifest on disk keeps the old status, so `Play`
+        // still refuses the binding.
+        let mut promotion_patch_error = None;
+        let hunk = if promoted_to_verified {
+            match manifest_raw_json {
+                Some(raw) => promotion_hunk(raw, binding_key).map(|h| (raw, h)),
+                None => Err(String::from("no manifest text to patch")),
+            }
+            .map_err(|e| promotion_patch_error = Some(e))
+            .ok()
+        } else {
+            None
+        };
+        if let Some((raw_str, (search_block, replace_block))) = hunk {
             let base_digest = sha256_hex(raw_str.as_bytes());
             let patch_id = format!("calib-promote-{}-{binding_key}-{now_ms}", manifest.game_id);
-            let search_block = if raw_str.contains("\"status\": \"Candidate\"") {
-                String::from("\"status\": \"Candidate\"")
-            } else if raw_str.contains("\"status\": \"Provisional\"") {
-                String::from("\"status\": \"Provisional\"")
-            } else {
-                raw_str.to_string()
-            };
-            let replace_block = if search_block.starts_with("\"status\":") {
-                String::from("\"status\": \"Verified\"")
-            } else {
-                format!("{raw_str}\n")
-            };
             let patch = CandidatePatchSet::build(
                 PatchProvenance {
                     generator_id: String::from("host_calibration_runner_v1"),
@@ -556,6 +560,7 @@ impl HostCalibrationLedger {
             stalled,
             stall_bundle_path,
             promotion_patch_id,
+            promotion_patch_error,
             grade_detail: grade_detail.to_string(),
             primary_metric,
             timestamp_ms: now_ms,
@@ -573,6 +578,62 @@ impl HostCalibrationLedger {
 
         Ok(receipt)
     }
+}
+
+/// The search and replace blocks that set `binding_key`'s status in `requires_functions` to
+/// `Verified`, and nothing else.
+///
+/// Why: the first version searched for the first `"status": "Candidate"` anywhere in the file.
+/// The Minecraft manifest has five, so the patch applier refused every promotion as ambiguous;
+/// with exactly one it would have promoted whichever binding that was (found in review,
+/// 2026-12-09). The block here runs from the unique `"requires_functions"` key to the end of
+/// this binding's own status value, so it matches once and touches only that binding.
+/// Fails closed when the binding, its status, or a promotable status (`Candidate` or
+/// `Provisional`) is not found.
+fn promotion_hunk(raw: &str, binding_key: &str) -> Result<(String, String), String> {
+    let err = |why: &str| Err(format!("cannot patch '{binding_key}' to Verified: {why}"));
+    let Some(table) = raw.find("\"requires_functions\"") else {
+        return err("no requires_functions");
+    };
+    let key = format!("\"{binding_key}\"");
+    let Some(key_at) = raw[table..].find(&key).map(|i| table + i) else {
+        return err("binding not in requires_functions");
+    };
+    let Some(open) = raw[key_at..].find('{').map(|i| key_at + i) else {
+        return err("binding has no object");
+    };
+    // Scan the binding's object for `"status"` at its own depth (not inside `trigger`).
+    let (mut depth, mut at) = (0i32, open);
+    let bytes = raw.as_bytes();
+    let status_key = loop {
+        match bytes.get(at) {
+            None => return err("unterminated binding object"),
+            Some(b'{') => depth += 1,
+            Some(b'}') => {
+                depth -= 1;
+                if depth == 0 {
+                    return err("binding has no status");
+                }
+            }
+            Some(b'"') if depth == 1 && raw[at..].starts_with("\"status\"") => break at,
+            _ => {}
+        }
+        at += 1;
+    };
+    let after_key = status_key + "\"status\"".len();
+    let Some(q1) = raw[after_key..].find('"').map(|i| after_key + i) else {
+        return err("status has no value");
+    };
+    let Some(q2) = raw[q1 + 1..].find('"').map(|i| q1 + 1 + i) else {
+        return err("status value unterminated");
+    };
+    let value = &raw[q1 + 1..q2];
+    if !matches!(value, "Candidate" | "Provisional") {
+        return err(&format!("status is {value}, not Candidate or Provisional"));
+    }
+    let search = raw[table..=q2].to_string();
+    let replace = format!("{}Verified\"", &raw[table..=q1]);
+    Ok((search, replace))
 }
 
 /// Resolves a visible non-prohibited UI button/label center `[x, y]` in frame pixels by combining
@@ -996,5 +1057,116 @@ mod tests {
         assert!(hotbar_selection_diff_bgra(&f0, &f1, 64, 64).unwrap() > 15.0);
         let exp = evaluate_stacked_invariant_exposure(&[&f0, &f1], 64, 64, 0.4).unwrap();
         assert_eq!(exp.frame_count, 2);
+    }
+
+    #[test]
+    fn a_promotion_patches_only_its_own_binding_in_a_manifest_with_many_candidates() {
+        // Shaped like games/minecraft/manifest.json: several Candidates, and the same keys
+        // again under skeleton_slots.
+        let raw = r#"{
+  "game_id": "minecraft",
+  "requires_functions": {
+    "Jump": { "trigger": { "Key": 32 }, "revision": 1, "status": "Candidate" },
+    "MoveForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Candidate" },
+    "Sneak": { "trigger": { "Key": 17 }, "revision": 1, "status": "Verified" }
+  },
+  "skeleton_slots": {
+    "MoveForward": { "status": "Candidate" }
+  }
+}"#;
+        let (search, replace) = promotion_hunk(raw, "MoveForward").expect("hunk");
+        assert_eq!(
+            raw.matches(&search).count(),
+            1,
+            "search block must be unique"
+        );
+        let patched: serde_json::Value =
+            serde_json::from_str(&raw.replacen(&search, &replace, 1)).expect("still JSON");
+        let rf = &patched["requires_functions"];
+        assert_eq!(rf["MoveForward"]["status"], "Verified");
+        assert_eq!(
+            rf["Jump"]["status"], "Candidate",
+            "other bindings untouched"
+        );
+        assert_eq!(
+            patched["skeleton_slots"]["MoveForward"]["status"],
+            "Candidate"
+        );
+        // Already Verified, missing, or no manifest table: refused, never a blind patch.
+        assert!(promotion_hunk(raw, "Sneak").is_err());
+        assert!(promotion_hunk(raw, "Attack").is_err());
+        assert!(promotion_hunk("{}", "Jump").is_err());
+
+        // Through the ledger: three Calibrate passes stage that patch; with no manifest text
+        // the promotion is receipted with the reason and no patch.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let manifest = AdapterManifest::from_json(
+            r#"{ "schema_version": 1, "game_id": "minecraft", "pack_revision": "0.2.0",
+                 "requires_functions": { "Jump": { "trigger": { "Key": 32 }, "revision": 1,
+                 "status": "Candidate", "provenance": "ManualSeed" } } }"#,
+        )
+        .expect("manifest");
+        let mut ledger = HostCalibrationLedger::default();
+        let mut last = None;
+        for i in 0..3 {
+            last = Some(
+                ledger
+                    .record_trial_outcome(
+                        tmp.path(),
+                        &manifest,
+                        None,
+                        "jump",
+                        "Jump",
+                        BindingStatus::Candidate,
+                        OnboardPermissionMode::Calibrate,
+                        true,
+                        true,
+                        "apex",
+                        1.0,
+                        5,
+                        i,
+                    )
+                    .expect("receipt"),
+            );
+        }
+        let last = last.expect("three receipts");
+        assert!(last.promoted_to_verified);
+        assert!(last.promotion_patch_id.is_none());
+        assert!(last.promotion_patch_error.is_some());
+    }
+
+    #[test]
+    fn graders_fail_on_no_motion_and_pass_on_measured_motion() {
+        let (w, h) = (160u32, 120u32);
+        // Deterministic texture so phase correlation has something to lock on.
+        let texture = |shift: u32| -> Vec<u8> {
+            let mut f = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let sx = x + shift;
+                    let v = ((sx.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) >> 7) as u8;
+                    let i = ((y * w + x) * 4) as usize;
+                    f[i..i + 4].copy_from_slice(&[v, v / 2, 255 - v, 255]);
+                }
+            }
+            f
+        };
+        let (a, b) = (texture(0), texture(6));
+        let grade = |k, x: &[u8], y: &[u8]| grade_visual_trial(k, x, y, w, h).expect("grade");
+        use VisualTrialGraderKind as K;
+        assert!(
+            !grade(K::AnyFrameChange, &a, &a).passed,
+            "no change must fail"
+        );
+        assert!(grade(K::AnyFrameChange, &a, &b).passed);
+        assert!(
+            !grade(K::PhaseShiftNonzero, &a, &a).passed,
+            "a still frame is no look"
+        );
+        assert!(grade(K::PhaseShiftReturnOrigin, &a, &a).passed);
+        let moved = grade(K::PhaseShiftNonzero, &a, &b);
+        assert!(moved.passed, "{}", moved.detail);
+        assert!(grade_visual_trial(K::AnyFrameChange, &a, &b[..16], w, h).is_err());
+        assert!(K::parse_str("made_up").is_err());
     }
 }

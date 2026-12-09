@@ -28,6 +28,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
+/// Long-hover click timings that ran qualified on Minecraft Bedrock's title screen
+/// (`MC-MENU-HOP-20261207`, LIVE_QUALIFICATION_RECORD.md): three 1-2 px moves about 200 ms
+/// apart, a 200 ms settle, then the button held 120 ms. A short hover only highlighted the
+/// button in that run.
+pub const HOVER_WIGGLE_GAP_MS: u64 = 200;
+/// Settle after the last hover move, before the button goes down.
+pub const HOVER_SETTLE_MS: u64 = 200;
+/// Button hold for the long-hover click.
+pub const HOVER_CLICK_HOLD_MS: u64 = 120;
+
 /// Standard movement, camera, modifier, interact, and Escape virtual-key codes verified during
 /// live host teardown and `cleanup-verify` OS checks (`W/A/S/D`, arrows, `Space`, `Shift`,
 /// `Ctrl`, `Alt`, `X`, `Escape`).
@@ -1031,26 +1041,47 @@ impl FailSafeInputActuator {
         };
 
         self.dispatch_with_lease(hwnd, &down_ev, lease, now_ms)?;
+        self.hold_then_release(hwnd, &up_ev, lease, now_ms, hold_ms, clock_ms, should_abort)
+    }
+
+    /// After the down event: waits `hold_ms`, polling every `<= 10 ms`, then sends `up_ev`.
+    /// The hold ends early, with everything released, on abort (takeover, hard stop, host stop),
+    /// foreground loss, or the lease expiring. The lease is checked at the current time
+    /// (`now_ms` plus the time held so far): checking the fixed `now_ms` let a hold outlive its
+    /// lease (found in review, 2026-12-09). Returns the time actually held.
+    #[allow(clippy::too_many_arguments)]
+    fn hold_then_release(
+        &self,
+        hwnd: u64,
+        up_ev: &InputEvent,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        hold_ms: u64,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<u64, PlatformError> {
         let start = clock_ms();
         loop {
+            let held = clock_ms().saturating_sub(start);
             if should_abort()
-                || !lease.is_valid(now_ms)
+                || !lease.is_valid(now_ms.saturating_add(held))
                 || (self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd))
             {
                 let _ = self.release_all_held(hwnd);
                 return Err(PlatformError::AccessDenied(
-                    "Hold dwell interrupted by takeover, hard-stop, or foreground focus loss"
+                    "Hold dwell interrupted by takeover, hard-stop, foreground focus loss or \
+                     lease expiry"
                         .into(),
                 ));
             }
-            let elapsed = clock_ms().saturating_sub(start);
-            if elapsed >= hold_ms {
+            if held >= hold_ms {
                 break;
             }
-            let step = hold_ms.saturating_sub(elapsed).min(10);
-            self.sleep_step_ms(step);
+            self.sleep_step_ms(hold_ms.saturating_sub(held).min(10));
         }
-        if let Err(err) = self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms) {
+        // The release itself is sent under the hold's start time so an expiring lease never
+        // blocks letting go; if it still fails, everything held is released.
+        if let Err(err) = self.dispatch_with_lease(hwnd, up_ev, lease, now_ms) {
             let _ = self.release_all_held(hwnd);
             return Err(err);
         }
@@ -1104,30 +1135,7 @@ impl FailSafeInputActuator {
             self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms)?;
             return Ok(0);
         }
-        let start = clock_ms();
-        loop {
-            if should_abort()
-                || !lease.is_valid(now_ms)
-                || (self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd))
-            {
-                let _ = self.release_all_held(hwnd);
-                return Err(PlatformError::AccessDenied(
-                    "Hold dwell interrupted by takeover, hard-stop, or foreground focus loss"
-                        .into(),
-                ));
-            }
-            let elapsed = clock_ms().saturating_sub(start);
-            if elapsed >= hold_ms {
-                break;
-            }
-            let step = hold_ms.saturating_sub(elapsed).min(10);
-            self.sleep_step_ms(step);
-        }
-        if let Err(err) = self.dispatch_with_lease(hwnd, &up_ev, lease, now_ms) {
-            let _ = self.release_all_held(hwnd);
-            return Err(err);
-        }
-        Ok(clock_ms().saturating_sub(start).max(hold_ms))
+        self.hold_then_release(hwnd, &up_ev, lease, now_ms, hold_ms, clock_ms, should_abort)
     }
 
     /// Dispatches a `KeyUp`-first sequence of [`maelstrom_core::wasd_modulator::KeyChordEdge`]s
@@ -1161,9 +1169,12 @@ impl FailSafeInputActuator {
     }
 
     /// Dispatches a lease-guarded long-hover client click (`MouseMove` -> 3 subtle relative hover
-    /// motion wiggles `[(2, 0), (-2, 1), (0, -1)]` -> `MouseDown` -> `120 ms` dwell -> `MouseUp`),
-    /// ported into the single authoritative actuator from `MC-MENU-HOP-20261207` for game menus
-    /// (such as Minecraft Bedrock) that update hover focus only on motion events.
+    /// motion wiggles `[(2, 0), (-2, 1), (0, -1)]` [`HOVER_WIGGLE_GAP_MS`] apart -> settle
+    /// [`HOVER_SETTLE_MS`] -> `MouseDown` -> [`HOVER_CLICK_HOLD_MS`] -> `MouseUp`), ported into
+    /// the single authoritative actuator from `MC-MENU-HOP-20261207` for game menus (such as
+    /// Minecraft Bedrock) that update hover focus only on motion events. The timings are the ones
+    /// that run qualified; shorter ones only highlighted the button in that run. The abort check
+    /// and the lease are re-checked right before the button goes down.
     pub fn dispatch_long_hover_client_click(
         &self,
         hwnd: u64,
@@ -1189,12 +1200,18 @@ impl FailSafeInputActuator {
                     "long-hover click aborted before button down".into(),
                 ));
             }
-            self.sleep_step_ms(40);
+            self.sleep_step_ms(HOVER_WIGGLE_GAP_MS);
             self.dispatch_relative_look(hwnd, dx, dy, lease, now_ms)?;
         }
-        self.sleep_step_ms(40);
+        self.sleep_step_ms(HOVER_SETTLE_MS);
+        let waited = 3 * HOVER_WIGGLE_GAP_MS + HOVER_SETTLE_MS;
+        if should_abort() || !lease.is_valid(now_ms.saturating_add(waited)) {
+            return Err(PlatformError::AccessDenied(
+                "long-hover click aborted or lease expired before button down".into(),
+            ));
+        }
         self.dispatch_with_lease(hwnd, &InputEvent::MouseDown { button: 0 }, lease, now_ms)?;
-        self.sleep_step_ms(60);
+        self.sleep_step_ms(HOVER_CLICK_HOLD_MS);
         if let Err(err) =
             self.dispatch_with_lease(hwnd, &InputEvent::MouseUp { button: 0 }, lease, now_ms)
         {
@@ -2067,6 +2084,89 @@ mod tests {
         assert!(
             actuator.is_clean(),
             "mid-hold abort must release all held inputs fail-closed"
+        );
+
+        // A lease that expires during the hold ends it: valid at the start (4_900 of 5_000),
+        // expired 150 ms into a 1_000 ms hold. Before the 2026-12-09 fix this held to the end.
+        let t3 = AtomicU64::new(0);
+        let err = actuator.dispatch_verified_manifest_action_with_hold(
+            &manifest,
+            "MoveForward",
+            hwnd,
+            &lease,
+            4_900,
+            1_000,
+            || t3.fetch_add(10, Ordering::Relaxed),
+            || false,
+        );
+        assert!(
+            matches!(err, Err(PlatformError::AccessDenied(_))),
+            "{err:?}"
+        );
+        assert!(
+            t3.load(Ordering::Relaxed) < 400,
+            "the hold ran past the lease"
+        );
+        assert!(actuator.is_clean(), "an expired lease must release the key");
+
+        // The same holds for the mode-gated hold (Calibrate may hold a Verified binding).
+        let t4 = AtomicU64::new(0);
+        let err = actuator.dispatch_manifest_action_for_mode_with_hold(
+            &manifest,
+            "MoveForward",
+            maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+            hwnd,
+            &lease,
+            4_900,
+            1_000,
+            || t4.fetch_add(10, Ordering::Relaxed),
+            || false,
+        );
+        assert!(
+            matches!(err, Err(PlatformError::AccessDenied(_))),
+            "{err:?}"
+        );
+        assert!(actuator.is_clean());
+    }
+
+    #[test]
+    fn long_hover_click_uses_the_qualified_timing_and_checks_before_the_button_goes_down() {
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x7778;
+        mock.set_foreground(Some(hwnd));
+        let lease = InputLeaseToken::acquire(1, "test-hover", 0, 10_000);
+        actuator
+            .dispatch_long_hover_client_click(hwnd, 40, 50, &lease, 100, || false)
+            .expect("hover click under a live lease");
+        let downs = mock
+            .recorded_events()
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::MouseDown { .. }))
+            .count();
+        assert_eq!(downs, 1);
+        assert!(actuator.is_clean());
+        // A lease that runs out during the hover never presses the button.
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        });
+        mock.set_foreground(Some(hwnd));
+        let short = InputLeaseToken::acquire(2, "test-hover", 0, 500);
+        assert!(actuator
+            .dispatch_long_hover_client_click(hwnd, 40, 50, &short, 100, || false)
+            .is_err());
+        assert!(!mock
+            .recorded_events()
+            .iter()
+            .any(|e| matches!(e, MockRawEvent::MouseDown { .. })));
+        // The timings are the qualified ones, not shortened.
+        assert_eq!(
+            (HOVER_WIGGLE_GAP_MS, HOVER_SETTLE_MS, HOVER_CLICK_HOLD_MS),
+            (200, 200, 120)
         );
     }
 }

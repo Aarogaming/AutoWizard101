@@ -40,6 +40,10 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
     ],
 };
 
+/// Phase-correlation confidence below which a look response counts as unreadable; the same
+/// floor the `phase_shift_nonzero` grader uses (`calibration_runner`).
+const MIN_LOOK_CONFIDENCE: f64 = 0.20;
+
 /// Input sample bundle for Stage-3 Somatic Camera + HUD + Topology identification.
 pub struct SomaticCalibrationFrames<'a> {
     /// Baseline frame prior to camera impulse.
@@ -107,6 +111,15 @@ pub fn evaluate_somatic_calibration_frames(
         32,
     )
     .map_err(str::to_string)?;
+    // An unreadable look response is not "no camera": committing a near-zero gain from it would
+    // advance commissioning on a guess. Same confidence floor as the `phase_shift_nonzero`
+    // grader in `calibration_runner`.
+    if shift.confidence < MIN_LOOK_CONFIDENCE {
+        return Err(format!(
+            "look response unreadable (confidence {:.2} < {MIN_LOOK_CONFIDENCE})",
+            shift.confidence
+        ));
+    }
 
     let hud_report = discover_hud_widgets_from_camera_pan(
         samples.before_look_bgra,
@@ -127,22 +140,27 @@ pub fn evaluate_somatic_calibration_frames(
     let detected_topology = if samples.rmb_held_for_orbit {
         ControlTopology::RmbOrbit3D
     } else if let Some(lat_bgra) = samples.after_lateral_key_bgra {
-        match classify_horizontal_parallax_bgra(
+        // Only a measured strafe means first/third person; a lateral key that moved nothing, or
+        // a response that could not be classified, fails instead of defaulting to it.
+        let p = classify_horizontal_parallax_bgra(
             samples.before_look_bgra,
             lat_bgra,
             samples.width,
             samples.height,
-        ) {
-            Ok(p)
-                if matches!(
-                    p.mode,
-                    HorizontalMotionMode::YawOrTankTurnLeft
-                        | HorizontalMotionMode::YawOrTankTurnRight
-                ) =>
-            {
+        )
+        .map_err(|e| format!("lateral key response unreadable: {e}"))?;
+        match p.mode {
+            HorizontalMotionMode::YawOrTankTurnLeft | HorizontalMotionMode::YawOrTankTurnRight => {
                 ControlTopology::TankTurnKeyboard
             }
-            _ => ControlTopology::FirstOrThirdPersonGazeLock,
+            HorizontalMotionMode::FpsStrafeLeft | HorizontalMotionMode::FpsStrafeRight => {
+                ControlTopology::FirstOrThirdPersonGazeLock
+            }
+            HorizontalMotionMode::Stationary => {
+                return Err(String::from(
+                    "lateral key produced no motion; topology not identified",
+                ))
+            }
         }
     } else if rad_per_count_x > 1e-5 {
         ControlTopology::FirstOrThirdPersonGazeLock
@@ -150,6 +168,9 @@ pub fn evaluate_somatic_calibration_frames(
         ControlTopology::PureCursorInterface
     };
 
+    // Measured here: topology, horizontal gain, and the caller's tap/slip measurements. NOT
+    // measured: vertical gain (copied from horizontal), Y inversion (assumed off) and smoothing
+    // lag (assumed one 60 Hz frame). These are defaults until a pitch trial measures them.
     let kinematics = SelfCalibratedKinematics {
         detected_topology,
         rad_per_mouse_count_x: rad_per_count_x,
@@ -195,7 +216,9 @@ pub fn generate_sqcf_markdown(
             fsm.stage,
             OnboardingStage::SpatialSelfPlay { .. } | OnboardingStage::CommissionedReady
         ) {
-        "CALIBRATE / CANARY QUALIFIED"
+        // Calibration state alone is not a qualification: that needs a recorded live run
+        // (SQVS.md: "CALIBRATE / CANARY" is the calibrated tier; PLAY qualification is separate).
+        "CALIBRATE / CANARY (live qualification pending)"
     } else {
         "OBSERVE / CO-PILOT ONLY"
     };
@@ -316,6 +339,60 @@ mod tests {
             12,
             true,
         );
-        assert!(sqcf.contains("CALIBRATE / CANARY QUALIFIED"), "{sqcf}");
+        assert!(
+            sqcf.contains("CALIBRATE / CANARY (live qualification pending)"),
+            "{sqcf}"
+        );
+        assert!(!sqcf.contains("QUALIFIED"), "{sqcf}");
+
+        // A lateral key that moved nothing does not default to first-person controls.
+        let mut fsm = OnboardingFsm::new("minecraft");
+        let _ = fsm.complete_cold_disk_recon(&["Minecraft.Windows.exe"], 1);
+        fsm.complete_envelope_handshake(true).expect("handshake");
+        fsm.try_enter_somatic_calibration(OnboardPermissionMode::Calibrate, true, true, 0)
+            .expect("enter somatic");
+        let still = evaluate_somatic_calibration_frames(
+            &mut fsm,
+            OnboardPermissionMode::Calibrate,
+            &SomaticCalibrationFrames {
+                before_look_bgra: &before,
+                after_look_bgra: &after_look,
+                after_lateral_key_bgra: Some(&before),
+                width: w,
+                height: h,
+                mouse_dx_counts: 80,
+                assumed_hfov_rad: std::f64::consts::FRAC_PI_2,
+                rmb_held_for_orbit: false,
+                min_reliable_tap_ms: 75,
+                stopping_slip_ratio: 0.08,
+            },
+            1600,
+        );
+        assert!(still.is_err(), "{still:?}");
+        assert_eq!(
+            fsm.stage,
+            OnboardingStage::SomaticCalibration,
+            "no stage advance"
+        );
+
+        // Observe never commits actuating calibration.
+        assert!(evaluate_somatic_calibration_frames(
+            &mut fsm,
+            OnboardPermissionMode::Observe,
+            &SomaticCalibrationFrames {
+                before_look_bgra: &before,
+                after_look_bgra: &after_look,
+                after_lateral_key_bgra: None,
+                width: w,
+                height: h,
+                mouse_dx_counts: 80,
+                assumed_hfov_rad: 0.0,
+                rmb_held_for_orbit: false,
+                min_reliable_tap_ms: 0,
+                stopping_slip_ratio: 0.0,
+            },
+            1600,
+        )
+        .is_err());
     }
 }
