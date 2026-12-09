@@ -252,6 +252,26 @@ impl AdapterManifest {
         Ok(())
     }
 
+    /// The binding a calibration trial may exercise under `name`: the `requires_functions`
+    /// entry, or else a skeleton slot with an active trigger, at the slot's own status. A slot
+    /// is a Candidate until measured; calibration is how it is measured, so `Calibrate` must be
+    /// able to dispatch it (`OnboardPermissionMode::may_dispatch` still decides). The slot is
+    /// not promoted here and `Play` still refuses anything short of `Verified`.
+    pub fn calibration_binding(&self, name: &str) -> Option<FunctionBinding> {
+        if let Some(b) = self.requires_functions.get(name) {
+            return Some(b.clone());
+        }
+        let slot = self.skeleton_slots.get(name)?;
+        Some(FunctionBinding {
+            trigger: slot.active_trigger?,
+            revision: slot.active_revision,
+            status: slot.status,
+            provenance: slot.provenance,
+            reversibility: slot.reversibility,
+            dependent_cards: slot.dependent_cards.clone(),
+        })
+    }
+
     /// Promotes a `Candidate` skeleton slot to `Verified`, recording it as last-known-good
     /// and mirroring the verified trigger into `requires_functions` if present.
     pub fn promote_skeleton_slot(&mut self, slot_name: &str) -> bool {
@@ -540,6 +560,35 @@ pub struct AdapterFactDefinition {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_skeleton_slot_is_a_calibration_binding_at_its_own_status() {
+        let mc = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "t",
+                "requires_functions": {
+                    "MoveForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Verified", "provenance": "ManualSeed" }
+                },
+                "skeleton_slots": {
+                    "Jump": { "slot_kind": "control_binding", "status": "Candidate", "active_revision": 2, "active_trigger": { "Key": 32 }, "provenance": "ManualSeed" },
+                    "Unset": { "slot_kind": "control_binding", "status": "Candidate", "active_revision": 1, "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .expect("manifest");
+        let fwd = mc.calibration_binding("MoveForward").expect("forward");
+        assert_eq!(fwd.status, BindingStatus::Verified);
+        let jump = mc.calibration_binding("Jump").expect("jump");
+        assert_eq!(jump.status, BindingStatus::Candidate);
+        assert_eq!(jump.trigger, BindingTrigger::Key(32));
+        assert_eq!(jump.revision, 2);
+        // No trigger yet, or no such name: nothing to dispatch.
+        assert!(mc.calibration_binding("Unset").is_none());
+        assert!(mc.calibration_binding("Fly").is_none());
+        // Not promoted by the lookup.
+        assert!(!mc.requires_functions.contains_key("Jump"));
+    }
     #[test]
     fn normalizes_tokens_resolves_skills_and_builds_3d_action_keymap() {
         assert_eq!(normalize_input_token("key", "87"), Some("W"));

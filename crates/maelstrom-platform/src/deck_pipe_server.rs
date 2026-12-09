@@ -2780,6 +2780,45 @@ impl RustJobDeckHost {
             }
         }
 
+        // Monitoring: with `evidence_dir`, the trial's before/after frames and its verdict and
+        // receipt are kept in `<evidence_dir>/<trial_id>/`.
+        let evidence_dir = parsed
+            .get("evidence_dir")
+            .and_then(|v| v.as_str())
+            .map(|d| std::path::PathBuf::from(d).join(trial_id));
+        // Visible pre-dispatch countdown for live trials (AGENTS.md runtime boundaries), the same
+        // sustained-quiet countdown `actuate-manifest-action` runs. It comes before the `Before`
+        // frame so the graded pair is not stale; a longer `countdown_ms` and `settle_ms` is the
+        // slow-motion setting. Human input, focus loss, pause or stop during it ends the trial
+        // with nothing sent.
+        if !dry_run {
+            let countdown_ms = parsed
+                .get("countdown_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(
+                    crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_PRE_DISPATCH_COUNTDOWN_MS,
+                )
+                .min(30_000);
+            if countdown_ms > 0 {
+                if let Some(ref clock) = self.host_clock_ms {
+                    if let Err(err) = self.live_actuator.wait_for_foreground_and_countdown(
+                        hwnd,
+                        0,
+                        countdown_ms,
+                        clock,
+                        || self.stopped || self.paused || self.ll_latched(),
+                    ) {
+                        return serde_json::json!({
+                            "ok": false,
+                            "sent": false,
+                            "error": format!("{err:?}")
+                        })
+                        .to_string();
+                    }
+                }
+            }
+        }
+
         // 1. Capture `Before` frame (inline BGRA in dry-run/test, or fresh WGC frame live).
         let inline_w = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let inline_h = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -2853,7 +2892,7 @@ impl RustJobDeckHost {
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
         {
-            let Some(b) = manifest.requires_functions.get(action_id) else {
+            let Some(b) = manifest.calibration_binding(action_id) else {
                 return serde_json::json!({
                     "ok": false,
                     "error": format!("missing-binding:{action_id}")
@@ -2867,6 +2906,13 @@ impl RustJobDeckHost {
                 })
                 .to_string();
             }
+            // A skeleton-slot Candidate is dispatched from a copy that holds it as a binding;
+            // the workspace manifest is not changed (promotion stays the ledger's job).
+            let mut trial_manifest = manifest.clone();
+            trial_manifest
+                .requires_functions
+                .entry(action_id.to_string())
+                .or_insert_with(|| b.clone());
             let dispatch_res = if dry_run {
                 let mock =
                     std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
@@ -2880,7 +2926,7 @@ impl RustJobDeckHost {
                 );
                 let t = std::sync::atomic::AtomicU64::new(now_ms);
                 act.dispatch_manifest_action_for_mode_with_hold(
-                    &manifest,
+                    &trial_manifest,
                     action_id,
                     mode,
                     hwnd.max(1),
@@ -2893,7 +2939,7 @@ impl RustJobDeckHost {
             } else if let Some(ref clock) = self.host_clock_ms {
                 self.live_actuator
                     .dispatch_manifest_action_for_mode_with_hold(
-                        &manifest,
+                        &trial_manifest,
                         action_id,
                         mode,
                         hwnd,
@@ -2906,7 +2952,11 @@ impl RustJobDeckHost {
             } else {
                 self.live_actuator
                     .dispatch_verified_manifest_action(
-                        &manifest, action_id, hwnd, &lease_tok, now_ms,
+                        &trial_manifest,
+                        action_id,
+                        hwnd,
+                        &lease_tok,
+                        now_ms,
                     )
                     .map(|()| 0)
             };
@@ -3038,6 +3088,17 @@ impl RustJobDeckHost {
             }
         };
 
+        if let Some(dir) = evidence_dir.as_ref() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(
+                dir.join(format!("before_{width}x{height}.bgra")),
+                &before_bgra,
+            );
+            let _ = std::fs::write(
+                dir.join(format!("after_{width}x{height}.bgra")),
+                &after_bgra,
+            );
+        }
         // 5. Grade visual effect + verify clean actuator release + record tally/promotion/stall.
         let cleanup_verified = self.live_actuator.is_clean() && !self.recovery_notice_exists();
         let verdict = match grade_visual_trial(grader, &before_bgra, &after_bgra, width, height) {
@@ -3045,6 +3106,24 @@ impl RustJobDeckHost {
             Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
         };
 
+        // A dry run sent nothing, so it measured nothing: it is graded and reported but never
+        // counted. Counting it let eleven dry trials on a paused frame build failure streaks,
+        // and three dry passes on supplied frames would have promoted a binding to `Verified`
+        // with no live input (AGENTS.md: promotion is for bindings *measured* working).
+        if dry_run {
+            let out = serde_json::json!({
+                "ok": true,
+                "dry_run": true,
+                "verdict": verdict,
+                "cleanup_verified": cleanup_verified,
+                "counted_for_calibration": false,
+                "receipt": null,
+            });
+            if let Some(dir) = evidence_dir.as_ref() {
+                let _ = std::fs::write(dir.join("trial.json"), out.to_string());
+            }
+            return out.to_string();
+        }
         match self.calibration_ledger.record_trial_outcome(
             &self.data_root,
             &manifest,
@@ -3106,13 +3185,18 @@ impl RustJobDeckHost {
                         aff_hash,
                         u64::from(receipt.passes_in_a_row),
                     );
-                serde_json::json!({
+                let out = serde_json::json!({
                     "ok": true,
                     "dry_run": dry_run,
                     "verdict": verdict,
                     "receipt": receipt,
-                })
-                .to_string()
+                    "cleanup_verified": cleanup_verified,
+                    "counted_for_calibration": true,
+                });
+                if let Some(dir) = evidence_dir.as_ref() {
+                    let _ = std::fs::write(dir.join("trial.json"), out.to_string());
+                }
+                out.to_string()
             }
             Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
         }
@@ -3206,6 +3290,18 @@ impl RustJobDeckHost {
                 if let Some(ref rel) = trial.relative_look {
                     req["relative_look"] = serde_json::json!(rel);
                 }
+                // Live settings the caller gives once for the whole curriculum.
+                for key in [
+                    "hwnd",
+                    "evidence_dir",
+                    "countdown_ms",
+                    "wait_for_focus_ms",
+                    "resume",
+                ] {
+                    if let Some(v) = parsed.get(key) {
+                        req[key] = v.clone();
+                    }
+                }
                 if let Some(ref lbl) = trial.click_label {
                     req["click_label"] = serde_json::json!(lbl);
                 }
@@ -3233,9 +3329,9 @@ impl RustJobDeckHost {
                     .and_then(|r| r.get("stalled"))
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                // Every completed trial reports `cleanup_verified` itself (a dry run has no receipt).
                 let cleanup_ok = rep_val
-                    .get("receipt")
-                    .and_then(|r| r.get("cleanup_verified"))
+                    .get("cleanup_verified")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 trial_results.push(serde_json::json!({
@@ -18050,7 +18146,7 @@ mod tests {
     }
 
     #[test]
-    fn host_run_card_calibrate_promotes_candidate_and_curriculum_and_host_reload_enforce_gates() {
+    fn host_run_card_dry_trials_are_graded_not_counted_and_curriculum_and_host_reload_enforce_gates() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -18170,7 +18266,9 @@ mod tests {
         assert_eq!(ov["ok"], true, "{ov}");
         assert_eq!(ov["counted_for_calibration"], false);
 
-        // 4. Three consecutive Calibrate run-card passes promote Candidate -> Verified!
+        // 4. Three dry Calibrate passes are graded and leave evidence but are never counted:
+        // nothing was sent, so nothing was measured (promotion itself is tested on the ledger
+        // in calibration_runner).
         for step in 1..=3 {
             let rep: serde_json::Value = serde_json::from_str(
                 &host.handle_command(
@@ -18180,6 +18278,8 @@ mod tests {
                         "dry_run": true,
                         "manifest_json": candidate_manifest,
                         "trial_id": format!("trial_{step}"),
+                        "evidence_dir": tmp.path().join("ev").to_string_lossy(),
+                        "countdown_ms": 5_000,
                         "action_id": "SprintForward",
                         "hold_ms": 50,
                         "require_drop_ahead_safe": true,
@@ -18195,14 +18295,20 @@ mod tests {
             )
             .expect("cal_rep");
             assert_eq!(rep["ok"], true, "{rep}");
-            assert_eq!(rep["receipt"]["passed"], true, "{rep}");
-            assert_eq!(rep["receipt"]["passes_in_a_row"], step);
-            if step == 3 {
-                assert_eq!(rep["receipt"]["promoted_to_verified"], true, "{rep}");
-                assert_eq!(rep["receipt"]["binding_status"], "Verified");
-            }
+            assert_eq!(rep["verdict"]["passed"], true, "{rep}");
+            assert_eq!(rep["counted_for_calibration"], false, "{rep}");
+            assert!(rep["receipt"].is_null(), "{rep}");
+            assert_eq!(rep["cleanup_verified"], true, "{rep}");
+            // Monitoring evidence: both graded frames and the verdict, per trial (a dry run
+            // has no countdown: nothing is sent).
+            let ev = tmp.path().join("ev").join(format!("trial_{step}"));
+            assert!(ev.join(format!("before_{w}x{h}.bgra")).is_file());
+            assert!(ev.join(format!("after_{w}x{h}.bgra")).is_file());
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(ev.join("trial.json")).unwrap())
+                    .unwrap();
+            assert_eq!(saved["counted_for_calibration"], false);
         }
-
         // 5. Release lease and verify host-reload stages verified shadow runner cleanly.
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 200);
         let reload_ok: serde_json::Value = serde_json::from_str(

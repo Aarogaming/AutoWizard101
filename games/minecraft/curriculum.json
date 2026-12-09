@@ -42,6 +42,71 @@
           "grader": "radial_zoom_backward"
         }
       ]
+    },
+    {
+      "stage_id": "stage3_strafe",
+      "description": "Short A/D pulses (under one block); the grader checks lateral parallax, not its direction",
+      "trials": [
+        {
+          "trial_id": "strafe_left_pulse",
+          "action_id": "MoveLeft",
+          "hold_ms": 150,
+          "settle_ms": 250,
+          "grader": "parallax_fps_strafe"
+        },
+        {
+          "trial_id": "strafe_right_pulse",
+          "action_id": "MoveRight",
+          "hold_ms": 150,
+          "settle_ms": 250,
+          "grader": "parallax_fps_strafe"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage4_inventory_toggle",
+      "description": "Open the inventory screen, then close it; each must change the frame",
+      "trials": [
+        {
+          "trial_id": "inventory_open",
+          "action_id": "OpenInventory",
+          "hold_ms": 60,
+          "settle_ms": 400,
+          "grader": "any_frame_change"
+        },
+        {
+          "trial_id": "inventory_close",
+          "action_id": "CloseScreen",
+          "hold_ms": 60,
+          "settle_ms": 400,
+          "grader": "any_frame_change"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage5_pitch_and_jump",
+      "description": "Vertical look down and back up, then a jump caught mid-air",
+      "trials": [
+        {
+          "trial_id": "pitch_down_60",
+          "relative_look": { "dx": 0, "dy": 60, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "pitch_up_60",
+          "relative_look": { "dx": 0, "dy": -60, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "jump_pulse",
+          "action_id": "Jump",
+          "hold_ms": 80,
+          "settle_ms": 120,
+          "grader": "phase_shift_nonzero"
+        }
+      ]
     }
   ]
 }

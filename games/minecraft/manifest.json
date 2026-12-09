@@ -61,6 +61,30 @@
     }
   },
   "skeleton_slots": {
+    "MoveBackward": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 83 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "MoveLeft": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 65 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "MoveRight": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 68 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
     "Attack": {
       "slot_kind": "control_binding",
       "status": "Candidate",
