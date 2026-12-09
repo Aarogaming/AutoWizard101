@@ -53,6 +53,7 @@ pub mod macro_cli;
 pub mod marionette;
 pub mod mc_achievement_ops;
 pub mod mcp_host;
+pub mod measured_step;
 pub mod menu_vlm;
 pub mod minecraft_save;
 pub mod module_registries;
@@ -75,8 +76,8 @@ pub mod overlay_renderer;
 pub mod overlay_window;
 #[cfg(feature = "w101-builtin")]
 pub mod platform_runner;
-pub mod measured_step;
 pub mod position_hud;
+pub mod position_plausibility;
 pub mod remote_gateway;
 pub mod replay_harness;
 pub mod replay_index;

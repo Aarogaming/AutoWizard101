@@ -44,7 +44,8 @@ const MAX_ACTIONS: usize = 256;
 const DEFAULT_CELL_DELTA: u16 = 16;
 
 /// Runs `--grid-diff`, `--hud-scale`, `--ocr-lines`, `--position-hud`, `--human-pace`,
-/// `--learn-position-font`, `--learn-row-font`, `--nav-replay` or `--plan-preview`, or returns `None`
+/// `--learn-position-font`, `--learn-row-font`, `--position-plausibility`, `--nav-replay` or
+/// `--plan-preview`, or returns `None`
 /// when none is asked for.
 pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, String>> {
     let flag = |name: &str| {
@@ -96,6 +97,8 @@ pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, S
             flag("--height"),
             flag("--out"),
         ))
+    } else if let Some(path) = flag("--position-plausibility") {
+        Some(read_text(path).and_then(|t| position_plausibility(&t)))
     } else if let Some(path) = flag("--nav-replay") {
         Some(read_text(path).map(|t| nav_replay(&t)))
     } else {
@@ -516,6 +519,16 @@ fn learn_row_font(
     Ok(json!({ "frames": frames, "glyphs": known, "out": out }))
 }
 
+/// `--position-plausibility <reads.jsonl>`: flags consecutive position reads that moved faster
+/// than a player can (see `position_plausibility`). Works on measured-step receipts or any
+/// JSON lines with `t_ms` and `xyz`; mark a respawn or teleport line `"discontinuity": true`.
+/// Out of loop and veto-only: `suspect_pairs: 0` does not prove the reads right.
+fn position_plausibility(text: &str) -> Result<Value, String> {
+    let reads = crate::position_plausibility::reads_from_jsonl(text)?;
+    let pairs = crate::position_plausibility::check_reads(&reads);
+    let suspect = pairs.iter().filter(|p| !p.suspect.is_empty()).count();
+    Ok(json!({ "reads": reads.len(), "pairs": pairs, "suspect_pairs": suspect }))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
