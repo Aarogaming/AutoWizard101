@@ -8455,15 +8455,17 @@ impl RustJobDeckHost {
                             .unwrap_or_default();
                         let shadow =
                             crate::font_bootstrap::detect_drop_shadow_scale(&bgra, width, height);
-                        match crate::font_bootstrap::segment_line_glyph_bitmasks(
+                        match crate::font_bootstrap::segment_line_glyphs(
                             &bgra, width, height, fg_min,
                         ) {
                             Ok(glyphs) => {
-                                let mut atlas = crate::font_bootstrap::AutoFontAtlas::default();
+                                // The shared, validated glyph matcher (position_hud).
+                                let mut font = crate::position_hud::PositionFont::default();
                                 let learned = parsed
                                     .get("verified_word")
                                     .and_then(|v| v.as_str())
-                                    .map_or(0, |w| atlas.learn_verified_word_glyphs(&glyphs, w));
+                                    .filter(|w| font.learn_glyphs(&glyphs, w))
+                                    .map_or(0, |_| font.glyphs.len());
                                 serde_json::json!({
                                     "ok": true,
                                     "shadow_estimate": shadow,

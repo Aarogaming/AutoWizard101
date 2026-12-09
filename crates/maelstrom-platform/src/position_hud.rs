@@ -296,24 +296,40 @@ impl PositionFont {
 
     /// [`Self::learn`] on an ink crop already made by [`position_ocr_crop`] or [`ink_crop`].
     pub fn learn_ink(&mut self, crop: &[u8], cw: u32, ch: u32, text: &str) -> bool {
-        let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let chars = text.chars().filter(|c| !c.is_whitespace()).count();
         let mut fits = segment_lines(crop, cw, ch)
             .into_iter()
-            .filter(|l| l.len() == chars.len());
+            .filter(|l| l.len() == chars);
         let (Some(glyphs), None) = (fits.next(), fits.next()) else {
             return false;
         };
+        self.learn_glyphs(&glyphs, text)
+    }
+
+    /// Learns one already-segmented line whose text is `text` (spaces are not glyphs). Learns
+    /// nothing and returns false unless the glyph count matches. This is the one glyph matcher
+    /// for every game font: `font_bootstrap` feeds it lines found its own way.
+    pub fn learn_glyphs(&mut self, glyphs: &[GlyphBits], text: &str) -> bool {
+        let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if chars.is_empty() || chars.len() != glyphs.len() {
+            return false;
+        }
         for (c, g) in chars.into_iter().zip(glyphs) {
             let e = self
                 .glyphs
                 .entry(c)
                 .or_insert_with(|| (vec![0; GLYPH_GRID * GLYPH_GRID], 0));
-            for (s, v) in e.0.iter_mut().zip(&g) {
+            for (s, v) in e.0.iter_mut().zip(g) {
                 *s += u32::from(*v);
             }
             e.1 += 1;
         }
         true
+    }
+
+    /// The text of a segmented line, or `None` if any glyph is unknown or ambiguous.
+    pub fn decode_glyphs(&self, glyphs: &[GlyphBits]) -> Option<String> {
+        glyphs.iter().map(|g| self.classify(g)).collect()
     }
 
     /// Every learned character with its distance to `g`, nearest first.
