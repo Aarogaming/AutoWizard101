@@ -75,6 +75,7 @@ pub mod overlay_renderer;
 pub mod overlay_window;
 #[cfg(feature = "w101-builtin")]
 pub mod platform_runner;
+pub mod measured_step;
 pub mod position_hud;
 pub mod remote_gateway;
 pub mod replay_harness;

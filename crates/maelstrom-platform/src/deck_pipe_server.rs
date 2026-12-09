@@ -3268,6 +3268,265 @@ impl RustJobDeckHost {
         .to_string()
     }
 
+    /// `actuate-manifest-action`, as its own method so `measured-step` can call it without
+    /// re-entering `handle_command`: that function's frame is large enough that nesting it
+    /// overflowed the main thread's stack (live, 2026-12-09).
+    fn handle_actuate_manifest_action(
+        &mut self,
+        parsed: &serde_json::Value,
+        now_ms: u64,
+    ) -> String {
+        if self.stopped || self.paused {
+            return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
+                .to_string();
+        }
+        let wants_live = !parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        // A dry run sends nothing, so it never waits: it refuses on any latch as before.
+        if !wants_live && self.ll_latched() {
+            return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" })
+                .to_string();
+        }
+        if self.lease.is_none() {
+            return serde_json::json!({ "ok": false, "error": "os-lease-not-held" }).to_string();
+        }
+        let hwnd = parsed
+            .get("hwnd")
+            .and_then(|v| v.as_u64())
+            .or(self.connected_hwnd)
+            .unwrap_or(0);
+        if hwnd == 0 {
+            return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+        }
+        if wants_live {
+            if let Err(e) = self.guarded_resume(hwnd, &parsed) {
+                return serde_json::json!({ "ok": false, "error": e }).to_string();
+            }
+        }
+        let action_id = parsed
+            .get("action_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let slug = parsed
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .or(self.selected_workspace.as_deref())
+            .unwrap_or("");
+        // A caller-supplied manifest declares its own bindings "Verified", so live
+        // dispatch takes bindings only from the workspace manifest on disk.
+        let live = !parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if live && parsed.get("manifest_json").is_some() {
+            return serde_json::json!({
+                "ok": false,
+                "error": "manifest_json is dry-run only; live dispatch uses the workspace manifest"
+            })
+            .to_string();
+        }
+        let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+            match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                Ok(m) => m,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                        .to_string()
+                }
+            }
+        } else {
+            match self.mcp.read_workspace_manifest(slug) {
+                Ok(m) => m,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        };
+        if let Err(e) = manifest.validate_live_qualification_ready() {
+            return serde_json::json!({ "ok": false, "error": e }).to_string();
+        }
+        let dry_run = parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+            self.lease_generation.max(1),
+            "rust-job-deck-host",
+            now_ms,
+            5_000,
+        );
+        if dry_run {
+            let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+            let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                mock.clone(),
+                crate::safe_input_actuator::SafeActuatorConfig::default(),
+            );
+            match act.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
+                        Ok(()) => serde_json::json!({ "ok": true, "dry_run": true, "action_id": action_id, "events": mock.recorded_events().len() }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    }
+        } else {
+            if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                // Allow `wait_for_focus_ms` (default 60s) only when target identity is valid
+                // and at most pre-focus `human_takeover` (not `hard_stop` or `target-identity:`) latched.
+                let only_takeover = err == "ll-hook-takeover-or-hard-stop"
+                    && !self
+                        .ll_hook_state
+                        .hard_stop
+                        .load(std::sync::atomic::Ordering::Acquire);
+                if !only_takeover {
+                    return serde_json::json!({ "ok": false, "error": err }).to_string();
+                }
+            }
+            let wait_for_focus_ms = parsed
+                .get("wait_for_focus_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(
+                crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_WAIT_FOR_FOCUS_TIMEOUT_MS,
+            );
+            let countdown_ms = parsed
+                .get("countdown_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(
+                crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_PRE_DISPATCH_COUNTDOWN_MS,
+            );
+            // Wait for foreground focus up to `wait_for_focus_ms` (default 60,000 ms), then run
+            // `countdown_ms` (default 3,000 ms) sustained quiet countdown when a real monotonic
+            // host clock is injected (`--serve-pipe` / `--run-host`).
+            if let Some(ref host_clock) = self.host_clock_ms {
+                let clock = || host_clock();
+                if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
+                    hwnd,
+                    wait_for_focus_ms,
+                    0,
+                    clock,
+                    || {
+                        self.stopped
+                            || self.paused
+                            || self
+                                .ll_hook_state
+                                .hard_stop
+                                .load(std::sync::atomic::Ordering::Acquire)
+                    },
+                ) {
+                    return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                        .to_string();
+                }
+                // Clear pre-focus mouse movement only if hard_stop is false, then enforce full
+                // `countdown_ms` sustained quiet with live takeover/focus verification.
+                if countdown_ms > 0
+                    && !self
+                        .ll_hook_state
+                        .hard_stop
+                        .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    self.ll_hook_state
+                        .human_takeover
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
+                        hwnd,
+                        wait_for_focus_ms,
+                        countdown_ms,
+                        clock,
+                        || self.stopped || self.paused || self.ll_latched(),
+                    ) {
+                        return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                            .to_string();
+                    }
+                }
+            }
+            if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                return serde_json::json!({ "ok": false, "error": err }).to_string();
+            }
+            let default_hold_ms = if action_id == "MoveForward" && self.host_clock_ms.is_some() {
+                75
+            } else {
+                0
+            };
+            let hold_ms = parsed
+                .get("hold_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(default_hold_ms)
+                .min(5_000);
+            let hold_res = if let Some(ref host_clock) = self.host_clock_ms {
+                self.live_actuator
+                    .dispatch_verified_manifest_action_with_hold(
+                        &manifest,
+                        action_id,
+                        hwnd,
+                        &lease_tok,
+                        now_ms,
+                        hold_ms,
+                        || host_clock(),
+                        || self.stopped || self.paused || self.ll_latched(),
+                    )
+            } else {
+                self.live_actuator
+                    .dispatch_verified_manifest_action(
+                        &manifest, action_id, hwnd, &lease_tok, now_ms,
+                    )
+                    .map(|()| 0)
+            };
+            match hold_res {
+                Ok(held_ms) => serde_json::json!({
+                    "ok": true,
+                    "dry_run": false,
+                    "action_id": action_id,
+                    "wait_for_focus_ms": wait_for_focus_ms,
+                    "countdown_ms": countdown_ms,
+                    "held_ms": held_ms,
+                })
+                .to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+            }
+        }
+    }
+
+    /// `read-position`: the game's coordinates from two fresh host frames; zero input.
+    fn handle_read_position(&self, parsed: &serde_json::Value) -> String {
+        #[cfg(windows)]
+        {
+            let Some(ref cap) = self.wgc_capturer else {
+                return serde_json::json!({ "ok": false, "error": "capture-not-open" }).to_string();
+            };
+            let evidence_dir = parsed
+                .get("evidence_dir")
+                .and_then(|v| v.as_str())
+                .map(std::path::PathBuf::from);
+            let mut reads: Vec<Option<[i32; 3]>> = Vec::with_capacity(2);
+            for i in 0..2 {
+                let fr = match cap.grab_fresh_frame_with_timeout(2_000) {
+                    Ok((Some(fr), _)) => fr,
+                    Ok((None, _)) => {
+                        return serde_json::json!({ "ok": false, "error": "no-fresh-frame" })
+                            .to_string()
+                    }
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                };
+                if let Some(dir) = evidence_dir.as_ref() {
+                    let _ = std::fs::create_dir_all(dir);
+                    let _ = std::fs::write(
+                        dir.join(format!("position_{i}_{}x{}.bgra", fr.width, fr.height)),
+                        &fr.bgra,
+                    );
+                }
+                reads.push(crate::position_hud::read_position_tiled(
+                    &fr.bgra, fr.width, fr.height,
+                ));
+            }
+            let xyz = match reads.as_slice() {
+                [Some(a), Some(b)] if a == b => Some(*a),
+                _ => None,
+            };
+            serde_json::json!({ "ok": true, "xyz": xyz, "reads": reads, "reader": "tiled-ocr" })
+                .to_string()
+        }
+        #[cfg(not(windows))]
+        {
+            serde_json::json!({ "ok": false, "error": "read-position needs Windows capture" })
+                .to_string()
+        }
+    }
+
     pub fn handle_command(&mut self, request_json: &str, now_ms: u64) -> String {
         let parsed: serde_json::Value = match serde_json::from_str(request_json) {
             Ok(v) => v,
@@ -4679,217 +4938,7 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
-            "actuate-manifest-action" => {
-                if self.stopped || self.paused {
-                    return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
-                        .to_string();
-                }
-                let wants_live = !parsed
-                    .get("dry_run")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-                // A dry run sends nothing, so it never waits: it refuses on any latch as before.
-                if !wants_live && self.ll_latched() {
-                    return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
-                }
-                if self.lease.is_none() {
-                    return serde_json::json!({ "ok": false, "error": "os-lease-not-held" })
-                        .to_string();
-                }
-                let hwnd = parsed
-                    .get("hwnd")
-                    .and_then(|v| v.as_u64())
-                    .or(self.connected_hwnd)
-                    .unwrap_or(0);
-                if hwnd == 0 {
-                    return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
-                }
-                if wants_live {
-                    if let Err(e) = self.guarded_resume(hwnd, &parsed) {
-                        return serde_json::json!({ "ok": false, "error": e }).to_string();
-                    }
-                }
-                let action_id = parsed
-                    .get("action_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let slug = parsed
-                    .get("slug")
-                    .and_then(|v| v.as_str())
-                    .or(self.selected_workspace.as_deref())
-                    .unwrap_or("");
-                // A caller-supplied manifest declares its own bindings "Verified", so live
-                // dispatch takes bindings only from the workspace manifest on disk.
-                let live = !parsed
-                    .get("dry_run")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-                if live && parsed.get("manifest_json").is_some() {
-                    return serde_json::json!({
-                        "ok": false,
-                        "error": "manifest_json is dry-run only; live dispatch uses the workspace manifest"
-                    })
-                    .to_string();
-                }
-                let manifest =
-                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
-                        match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                                .to_string()
-                        }
-                    }
-                    } else {
-                        match self.mcp.read_workspace_manifest(slug) {
-                            Ok(m) => m,
-                            Err(e) => {
-                                return serde_json::json!({ "ok": false, "error": e }).to_string()
-                            }
-                        }
-                    };
-                if let Err(e) = manifest.validate_live_qualification_ready() {
-                    return serde_json::json!({ "ok": false, "error": e }).to_string();
-                }
-                let dry_run = parsed
-                    .get("dry_run")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
-                    self.lease_generation.max(1),
-                    "rust-job-deck-host",
-                    now_ms,
-                    5_000,
-                );
-                if dry_run {
-                    let mock =
-                        std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
-                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
-                        mock.clone(),
-                        crate::safe_input_actuator::SafeActuatorConfig::default(),
-                    );
-                    match act.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
-                        Ok(()) => serde_json::json!({ "ok": true, "dry_run": true, "action_id": action_id, "events": mock.recorded_events().len() }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
-                    }
-                } else {
-                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
-                        // Allow `wait_for_focus_ms` (default 60s) only when target identity is valid
-                        // and at most pre-focus `human_takeover` (not `hard_stop` or `target-identity:`) latched.
-                        let only_takeover = err == "ll-hook-takeover-or-hard-stop"
-                            && !self
-                                .ll_hook_state
-                                .hard_stop
-                                .load(std::sync::atomic::Ordering::Acquire);
-                        if !only_takeover {
-                            return serde_json::json!({ "ok": false, "error": err }).to_string();
-                        }
-                    }
-                    let wait_for_focus_ms = parsed
-                        .get("wait_for_focus_ms")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(
-                            crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_WAIT_FOR_FOCUS_TIMEOUT_MS,
-                        );
-                    let countdown_ms = parsed
-                        .get("countdown_ms")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(
-                            crate::safe_input_actuator::SafeActuatorConfig::DEFAULT_PRE_DISPATCH_COUNTDOWN_MS,
-                        );
-                    // Wait for foreground focus up to `wait_for_focus_ms` (default 60,000 ms), then run
-                    // `countdown_ms` (default 3,000 ms) sustained quiet countdown when a real monotonic
-                    // host clock is injected (`--serve-pipe` / `--run-host`).
-                    if let Some(ref host_clock) = self.host_clock_ms {
-                        let clock = || host_clock();
-                        if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
-                            hwnd,
-                            wait_for_focus_ms,
-                            0,
-                            clock,
-                            || {
-                                self.stopped
-                                    || self.paused
-                                    || self
-                                        .ll_hook_state
-                                        .hard_stop
-                                        .load(std::sync::atomic::Ordering::Acquire)
-                            },
-                        ) {
-                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                                .to_string();
-                        }
-                        // Clear pre-focus mouse movement only if hard_stop is false, then enforce full
-                        // `countdown_ms` sustained quiet with live takeover/focus verification.
-                        if countdown_ms > 0
-                            && !self
-                                .ll_hook_state
-                                .hard_stop
-                                .load(std::sync::atomic::Ordering::Acquire)
-                        {
-                            self.ll_hook_state
-                                .human_takeover
-                                .store(false, std::sync::atomic::Ordering::Release);
-                            if let Err(e) = self.live_actuator.wait_for_foreground_and_countdown(
-                                hwnd,
-                                wait_for_focus_ms,
-                                countdown_ms,
-                                clock,
-                                || self.stopped || self.paused || self.ll_latched(),
-                            ) {
-                                return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                                    .to_string();
-                            }
-                        }
-                    }
-                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
-                        return serde_json::json!({ "ok": false, "error": err }).to_string();
-                    }
-                    let default_hold_ms =
-                        if action_id == "MoveForward" && self.host_clock_ms.is_some() {
-                            75
-                        } else {
-                            0
-                        };
-                    let hold_ms = parsed
-                        .get("hold_ms")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(default_hold_ms)
-                        .min(5_000);
-                    let hold_res = if let Some(ref host_clock) = self.host_clock_ms {
-                        self.live_actuator
-                            .dispatch_verified_manifest_action_with_hold(
-                                &manifest,
-                                action_id,
-                                hwnd,
-                                &lease_tok,
-                                now_ms,
-                                hold_ms,
-                                || host_clock(),
-                                || self.stopped || self.paused || self.ll_latched(),
-                            )
-                    } else {
-                        self.live_actuator
-                            .dispatch_verified_manifest_action(
-                                &manifest, action_id, hwnd, &lease_tok, now_ms,
-                            )
-                            .map(|()| 0)
-                    };
-                    match hold_res {
-                        Ok(held_ms) => serde_json::json!({
-                            "ok": true,
-                            "dry_run": false,
-                            "action_id": action_id,
-                            "wait_for_focus_ms": wait_for_focus_ms,
-                            "countdown_ms": countdown_ms,
-                            "held_ms": held_ms,
-                        })
-                        .to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                            .to_string(),
-                    }
-                }
-            }
+            "actuate-manifest-action" => self.handle_actuate_manifest_action(&parsed, now_ms),
             "actuate-relative-look" => {
                 if self.stopped || self.paused || self.lease.is_none() {
                     return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
@@ -9246,56 +9295,98 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
+            // One measured step with durable phase receipts (`measured_step`, P-35). Positions
+            // come from this host's `read-position`, input from its `actuate-manifest-action`,
+            // so the lease, focus, countdown and resume gates all apply. `receipts_path` is
+            // required: the host keeps no data root of its own.
+            "measured-step" => {
+                let Some(path) = parsed.get("receipts_path").and_then(|v| v.as_str()) else {
+                    return serde_json::json!({ "ok": false, "error": "receipts_path required" })
+                        .to_string();
+                };
+                let Some(step_id) = parsed.get("step_id").and_then(|v| v.as_str()) else {
+                    return serde_json::json!({ "ok": false, "error": "step_id required" })
+                        .to_string();
+                };
+                // Without a lease the dispatch would be refused after `dispatch_begin` is on
+                // disk, leaving a fault for a step that could never send input. Refuse first.
+                if self.lease.is_none() || self.stopped || self.paused {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "measured-step needs a held lease and a running host; nothing written"
+                    })
+                    .to_string();
+                }
+                let step_id = step_id.to_string();
+                let log = crate::measured_step::StepReceiptLog::new(path);
+                let action_id = parsed
+                    .get("action_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("MoveForward")
+                    .to_string();
+                let hold_ms = parsed
+                    .get("hold_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(crate::measured_step::MAX_STEP_HOLD_MS);
+                let evidence = parsed
+                    .get("evidence_dir")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let mut actuate = serde_json::json!({
+                    "command": "actuate-manifest-action", "action_id": action_id, "dry_run": false,
+                });
+                for k in ["slug", "hwnd", "wait_for_focus_ms", "resume"] {
+                    if let Some(v) = parsed.get(k) {
+                        actuate[k] = v.clone();
+                    }
+                }
+                let host = std::cell::RefCell::new(&mut *self);
+                let reads = std::cell::Cell::new(0u32);
+                let read = || -> Result<Option<[i32; 3]>, String> {
+                    let mut req = serde_json::json!({ "command": "read-position" });
+                    if let Some(ref dir) = evidence {
+                        req["evidence_dir"] =
+                            serde_json::json!(format!("{dir}/read_{}", reads.get()));
+                    }
+                    reads.set(reads.get() + 1);
+                    let out: serde_json::Value =
+                        serde_json::from_str(&host.borrow().handle_read_position(&req))
+                            .map_err(|e| e.to_string())?;
+                    if out.get("ok") != Some(&serde_json::json!(true)) {
+                        return Err(out["error"]
+                            .as_str()
+                            .unwrap_or("read-position failed")
+                            .into());
+                    }
+                    Ok(serde_json::from_value(out["xyz"].clone()).ok())
+                };
+                let dispatch = |h: u64| -> Result<crate::measured_step::StepDispatch, String> {
+                    let mut req = actuate.clone();
+                    req["hold_ms"] = serde_json::json!(h);
+                    let mut hst = host.borrow_mut();
+                    let out: serde_json::Value =
+                        serde_json::from_str(&hst.handle_actuate_manifest_action(&req, now_ms))
+                            .map_err(|e| e.to_string())?;
+                    if out.get("ok") != Some(&serde_json::json!(true)) {
+                        return Err(out["error"].as_str().unwrap_or("dispatch failed").into());
+                    }
+                    Ok(crate::measured_step::StepDispatch {
+                        held_ms: out["held_ms"].as_u64().unwrap_or(0),
+                        released_clean: hst.live_actuator.is_clean(),
+                    })
+                };
+                let clock = || host.borrow().host_clock_ms.as_ref().map_or(now_ms, |c| c());
+                match crate::measured_step::run_measured_step(
+                    &log, &step_id, &action_id, hold_ms, read, dispatch, clock,
+                ) {
+                    Ok(v) => v.to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             // The game's own on-screen coordinates from two fresh host frames (P-35's "two
             // fresh, consistent observations"). Zero input. `xyz` is set only when both frames
             // read and agree; a disagreement or an unread frame is `null`, never a pick.
-            "read-position" => {
-                #[cfg(windows)]
-                {
-                    let Some(ref cap) = self.wgc_capturer else {
-                        return serde_json::json!({ "ok": false, "error": "capture-not-open" })
-                            .to_string();
-                    };
-                    let evidence_dir = parsed
-                        .get("evidence_dir")
-                        .and_then(|v| v.as_str())
-                        .map(std::path::PathBuf::from);
-                    let mut reads: Vec<Option<[i32; 3]>> = Vec::with_capacity(2);
-                    for i in 0..2 {
-                        let fr = match cap.grab_fresh_frame_with_timeout(2_000) {
-                            Ok((Some(fr), _)) => fr,
-                            Ok((None, _)) => {
-                                return serde_json::json!({ "ok": false, "error": "no-fresh-frame" })
-                                    .to_string()
-                            }
-                            Err(e) => {
-                                return serde_json::json!({ "ok": false, "error": e }).to_string()
-                            }
-                        };
-                        if let Some(dir) = evidence_dir.as_ref() {
-                            let _ = std::fs::create_dir_all(dir);
-                            let _ = std::fs::write(
-                                dir.join(format!("position_{i}_{}x{}.bgra", fr.width, fr.height)),
-                                &fr.bgra,
-                            );
-                        }
-                        reads.push(crate::position_hud::read_position_tiled(
-                            &fr.bgra, fr.width, fr.height,
-                        ));
-                    }
-                    let xyz = match reads.as_slice() {
-                        [Some(a), Some(b)] if a == b => Some(*a),
-                        _ => None,
-                    };
-                    serde_json::json!({ "ok": true, "xyz": xyz, "reads": reads, "reader": "tiled-ocr" })
-                        .to_string()
-                }
-                #[cfg(not(windows))]
-                {
-                    serde_json::json!({ "ok": false, "error": "read-position needs Windows capture" })
-                        .to_string()
-                }
-            }
+            "read-position" => self.handle_read_position(&parsed),
             "probe-hud-phase" => {
                 use crate::adapter_sensors::{
                     detect_phase_references, evaluate_manifest_sensors, parse_hud_calib_rois,
@@ -11702,6 +11793,44 @@ mod tests {
             .with_live_backend(mock);
         let st = host.ll_hook_state();
         (host, st)
+    }
+
+    #[test]
+    fn measured_step_needs_a_receipt_file_and_sends_nothing_without_a_start_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 0)
+            .unwrap()
+            .with_live_backend(mock.clone());
+        let mut call = |cmd: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(&cmd.to_string(), 10)).unwrap()
+        };
+        let out = call(serde_json::json!({ "command": "measured-step", "step_id": "s1" }));
+        assert_eq!(out["error"], "receipts_path required");
+        let receipts = dir.path().join("steps.jsonl");
+        let step = serde_json::json!({
+            "command": "measured-step", "step_id": "s1", "hwnd": 0x42,
+            "receipts_path": receipts.to_string_lossy(),
+        });
+        // No lease: refused before anything is written.
+        let out = call(step.clone());
+        assert!(
+            out["error"].as_str().unwrap().contains("held lease"),
+            "{out}"
+        );
+        assert!(!receipts.exists());
+        assert_eq!(
+            call(serde_json::json!({ "command": "lease-acquire", "owner": "t" }))["ok"],
+            true
+        );
+        let out = call(step);
+        // No capture open: the start read fails, the step closes before dispatch.
+        assert_eq!(out["phase"], "aborted_before_dispatch", "{out}");
+        assert!(mock.recorded_events().is_empty());
+        let log = crate::measured_step::StepReceiptLog::new(&receipts);
+        let recs = log.records().unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0]["phase"], "aborted_before_dispatch");
     }
 
     #[test]
