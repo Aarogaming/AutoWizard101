@@ -1,6 +1,6 @@
 # Pure-Rust Live Host & Adapter Readiness Progress
 
-Living tracker on branch `maelstrom/rust-architecture-v1` (updated as slices land and pass `python tools/local_gate.py --head --full`).
+Living tracker on branch `maelstrom/rust-architecture-v1` (updated as slices land and pass `cargo xtask gate --head --full`).
 
 ## 1. Pure-Rust Live Host Gaps (C# / Python Phase-Out)
 

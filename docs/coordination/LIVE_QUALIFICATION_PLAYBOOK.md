@@ -31,6 +31,8 @@ This playbook prepares bounded, operator-authorized live runs against `WizardGra
 
 ## 3. Bounded Live Qualification Sequence
 
+**Naming disambiguation:** the `Gate A–D` identifiers below are Wizard101 gameplay qualification suites. They are distinct from the SQVS engineering `Gate A–F` in [SQVS.md](../SQVS.md) §2.
+
 Run suites in ascending blast radius; stop immediately and log evidence under `.local/` if any cleanup check fails:
 
 1. **Gate A — Pet Dance Visit (`W101-DANCE-VISIT-02`)**

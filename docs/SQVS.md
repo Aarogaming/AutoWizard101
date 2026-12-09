@@ -34,6 +34,8 @@ A qualified **Player-Emulation System** operates under four invariants:
 
 Every gate below binds to an automated test, `cargo xtask` check, or host receipt in `docs/coordination/LIVE_QUALIFICATION_RECORD.md`. *Source exists, offline test passed, installed, and live-qualified remain strictly distinct facts.*
 
+**Naming disambiguation:** these `Gate A–F` identifiers are **SQVS engineering qualification gates**. They are distinct from the Wizard101 gameplay `Gate A–D` suites in [LIVE_QUALIFICATION_PLAYBOOK.md](coordination/LIVE_QUALIFICATION_PLAYBOOK.md) §3. The `[x]` marks below record offline-bound implementations, not live qualification.
+
 ### Gate A: Process Isolation, OS Envelope & Safety Interlocks
 - [x] **A1. Single Authoritative Input Owner:** Exclusive OS byte-0 `UserInputLease` / `OsGameInputLease` (`user_input_lease.rs`, `deck_pipe_server.rs`); verified by `shared_user_lease_blocks_cross_data_dir_hosts_and_detects_user_recovery_notice`.
 - [x] **A2. Global `Escape` / `F12` Hardware Teardown:** `LlHookSharedState` (`ll_input_hooks.rs`) and `"boss-key-f12"` release all held inputs, drop the input lease, and latch permanent hold (`dispatch_supervisor::tests::test_hard_stop_cannot_be_cleared_by_resume_or_observe`).
