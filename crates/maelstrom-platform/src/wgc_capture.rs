@@ -196,6 +196,10 @@ impl WgcWindowCapturer {
         let session = frame_pool
             .CreateCaptureSession(&item)
             .map_err(|e| format!("CreateCaptureSession: {e}"))?;
+        // Leave the mouse pointer out of frames: readers see the game's pixels only. A pointer
+        // left on the Bedrock death screen's Respawn button hid "PA" and OCR read "RESVWN"
+        // (P-35, 2026-12-09). Best effort: older Windows builds without the property keep it.
+        let _ = session.SetIsCursorCaptureEnabled(false);
         session
             .StartCapture()
             .map_err(|e| format!("StartCapture: {e}"))?;

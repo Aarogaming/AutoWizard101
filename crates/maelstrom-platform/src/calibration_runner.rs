@@ -657,8 +657,70 @@ pub fn resolve_menu_label_frame_center(
         return Ok(center);
     }
     lines.extend(face_lines(bgra, width, height));
+    if let Ok(center) = crate::ocr_words::label_center(&lines, label) {
+        return Ok(center);
+    }
+    let rereads = white_text_rereads(bgra, width, height, &lines);
+    lines.extend(rereads);
     crate::ocr_words::label_center(&lines, label)
         .or_else(|e| near_label_center(&lines, label).ok_or(e))
+}
+
+/// Near-white pixels count as text ink: every channel at least this bright.
+const WHITE_INK_MIN_CHANNEL: u8 = 200;
+
+/// Re-reads each OCR line's area (padded by one line height) as white-text ink, black on
+/// white, enlarged 3x. Bedrock draws its main buttons as white text on bright green, which
+/// tiled OCR garbles: the P-35 death screen read "Respawn" as `RES"WN`. One line per re-read,
+/// with the original line's bounds, so a match clicks where the garbled text was.
+fn white_text_rereads(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    lines: &[crate::ocr_words::OcrLine],
+) -> Vec<crate::ocr_words::OcrLine> {
+    let mut out = Vec::new();
+    for line in lines.iter().filter(|l| !l.text.trim().is_empty()) {
+        let [l, t, r, b] = line.bounds;
+        let pad = b.saturating_sub(t).max(4);
+        let (x0, y0) = (l.saturating_sub(pad), t.saturating_sub(pad));
+        let (x1, y1) = ((r + pad).min(width), (b + pad).min(height));
+        let (cw, ch) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+        if cw < 8 || ch < 8 || bgra.len() != (width as usize) * (height as usize) * 4 {
+            continue;
+        }
+        let mut crop = Vec::with_capacity((cw * ch * 4) as usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * width + x) * 4) as usize;
+                let v = if bgra[i].min(bgra[i + 1]).min(bgra[i + 2]) >= WHITE_INK_MIN_CHANNEL {
+                    0
+                } else {
+                    255
+                };
+                crop.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let Ok((buf, ow, oh)) = crate::winrt_ocr::pad_and_scale_bgra_for_ocr(&crop, cw, ch, 16, 3)
+        else {
+            continue;
+        };
+        if let Ok(read) = crate::ocr_words::recognize_lines(&buf, ow, oh) {
+            let text = read
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !text.trim().is_empty() {
+                out.push(crate::ocr_words::OcrLine {
+                    text,
+                    bounds: line.bounds,
+                    words: Vec::new(),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Light control-face high-contrast pass (ported into engine from retired menu_hop logic): each
@@ -758,9 +820,10 @@ fn near_keep_out_text(text: &str) -> bool {
 /// Strict near-match for a menu label OCR misread by a letter or two. Live Bedrock pause menu
 /// (P49, 2026-12-09) read "Save & auit", "fiesume Game" and "Browse fidd—ons!", so exact
 /// matching found no button at all. Rules: the label has at least 6 characters; at most one
-/// edit per 5 characters (case-insensitive, whitespace collapsed); the line is no shorter than
-/// the label (a shorter line can be a different real word: the P49 world list read a world card
-/// as "World", one deletion from the "Worlds" tab); every line within that bound
+/// edit per 5 characters (case-insensitive, whitespace collapsed); a shorter line is not a prefix or
+/// suffix of the label (that is a different real word: the P49 world list read a world card
+/// as "World", a prefix of the "Worlds" tab; a letter dropped inside, as in "RESAWN" for "Respawn"
+/// on the P-35 death screen, is a misread); every line within that bound
 /// lies on one button (the tiled pass and the face pass may both read the same one; two
 /// separate places are ambiguous); and no matching line is near a keep-out token. Anything else
 /// is `None`, never a guess.
@@ -775,7 +838,9 @@ fn near_label_center(lines: &[crate::ocr_words::OcrLine], label: &str) -> Option
         .filter(|l| !l.text.trim().is_empty())
         .filter(|l| {
             let got = norm_label(&l.text);
-            got.len() >= want.len() && edit_distance(&got, &want) <= tolerance
+            let truncated =
+                got.len() < want.len() && (want.starts_with(&got) || want.ends_with(&got));
+            !truncated && edit_distance(&got, &want) <= tolerance
         })
         .collect();
     let first = hits.first()?;
@@ -1278,6 +1343,9 @@ mod tests {
         }
         let mut all = crate::ocr_words::recognize_lines_tiled(&bgra, w, h).unwrap();
         all.extend(face_lines(&bgra, w, h));
+        for l in white_text_rereads(&bgra, w, h, &all) {
+            println!("reread {:?} {:?}", l.text, l.bounds);
+        }
         for l in &all {
             println!(
                 "all {:?} {:?} keep_out_near={}",
@@ -1321,6 +1389,11 @@ mod tests {
         );
         // A label nothing on screen is near.
         assert_eq!(near_label_center(&pause, "Dressing Room"), None);
+        // A letter dropped inside the word is a misread, not a different word.
+        assert_eq!(
+            near_label_center(&[line("RESAWN", 1018)], "Respawn"),
+            Some([700, 1028])
+        );
         // A shorter line is never a misread: a world card read as "World" is not the "Worlds" tab.
         assert_eq!(near_label_center(&[line("World", 564)], "Worlds"), None);
         // Short labels never fuzzy-match: "Play" must be read exactly.

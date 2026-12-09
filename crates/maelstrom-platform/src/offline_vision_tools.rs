@@ -44,7 +44,7 @@ const MAX_ACTIONS: usize = 256;
 const DEFAULT_CELL_DELTA: u16 = 16;
 
 /// Runs `--grid-diff`, `--hud-scale`, `--ocr-lines`, `--position-hud`, `--human-pace`,
-/// `--learn-position-font`, `--nav-replay` or `--plan-preview`, or returns `None`
+/// `--learn-position-font`, `--learn-row-font`, `--nav-replay` or `--plan-preview`, or returns `None`
 /// when none is asked for.
 pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, String>> {
     let flag = |name: &str| {
@@ -87,6 +87,13 @@ pub fn run(args: &[String], registry: &MasterRegistry) -> Option<Result<Value, S
             flag("--crops"),
             flag("--crop-size"),
             flag("--full-width"),
+            flag("--out"),
+        ))
+    } else if let Some(path) = flag("--learn-row-font") {
+        Some(learn_row_font(
+            path,
+            flag("--width"),
+            flag("--height"),
             flag("--out"),
         ))
     } else if let Some(path) = flag("--nav-replay") {
@@ -473,6 +480,40 @@ fn plan_preview(registry: &MasterRegistry, json_text: &str) -> Result<Value, Str
             "note": "no plan, or the search budget ran out (the planner does not distinguish them)",
         }),
     })
+}
+
+/// `--learn-row-font <labels.tsv> --width W --height H [--out font.json]`: learns the live
+/// coordinate font that `read-position` checks tiled OCR against
+/// (`games/<slug>/position-font-live.json`). Each line of `labels.tsv` is
+/// `<frame.bgra><TAB><label>`, where the label is the coordinate line as a person read it from
+/// that frame's image ("Position: 291, 92, 14"). Reports which frames taught glyphs and which
+/// characters the font knows; a frame whose row or glyph count does not fit teaches nothing.
+fn learn_row_font(
+    labels: &str,
+    width: Option<&str>,
+    height: Option<&str>,
+    out: Option<&str>,
+) -> Result<Value, String> {
+    let (w, h) = (number(width, "--width")?, number(height, "--height")?);
+    let mut font = crate::position_hud::PositionFont {
+        max_glyph_distance: Some(crate::position_hud::LIVE_FONT_MAX_GLYPH_DISTANCE),
+        ..Default::default()
+    };
+    let mut frames = Vec::new();
+    for line in read_text(labels)?.lines().filter(|l| !l.trim().is_empty()) {
+        let (path, label) = line
+            .split_once('\t')
+            .ok_or_else(|| format!("'{line}' is not <frame><TAB><label>"))?;
+        let bgra = read_frame(path)?;
+        let learned = crate::position_hud::learn_row_font(&mut font, &bgra, w, h, label);
+        frames.push(json!({ "frame": path, "label": label, "learned": learned }));
+    }
+    let known: String = font.glyphs.keys().collect();
+    if let Some(out) = out {
+        let text = serde_json::to_string_pretty(&font).map_err(|e| e.to_string())?;
+        std::fs::write(out, text).map_err(|e| format!("write '{out}': {e}"))?;
+    }
+    Ok(json!({ "frames": frames, "glyphs": known, "out": out }))
 }
 
 #[cfg(test)]

@@ -3481,18 +3481,47 @@ impl RustJobDeckHost {
         }
     }
 
-    /// `read-position`: the game's coordinates from two fresh host frames; zero input.
+    /// `read-position`: the game's coordinates from two fresh host frames; zero input. Each
+    /// frame is read twice independently (tiled OCR and the pack's learned glyph font,
+    /// `<games>/<slug>/position-font-live.json`); `xyz` is set only when all four reads agree.
+    /// No font file: refused, because one reader alone misread a live frame (P-35 respawn).
     fn handle_read_position(&self, parsed: &serde_json::Value) -> String {
         #[cfg(windows)]
         {
             let Some(ref cap) = self.wgc_capturer else {
                 return serde_json::json!({ "ok": false, "error": "capture-not-open" }).to_string();
             };
+            let slug = parsed
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .or(self.selected_workspace.as_deref())
+                .unwrap_or("minecraft");
+            let Some(font_path) = self
+                .mcp
+                .games_dir()
+                .map(|g| g.join(slug).join("position-font-live.json"))
+            else {
+                return serde_json::json!({ "ok": false, "error": "games_dir not configured" })
+                    .to_string();
+            };
+            let font: crate::position_hud::PositionFont =
+                match std::fs::read_to_string(&font_path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+                {
+                    Ok(f) => f,
+                    Err(e) => return serde_json::json!({
+                        "ok": false,
+                        "error": format!("no usable position font at {}: {e}", font_path.display())
+                    })
+                    .to_string(),
+                };
             let evidence_dir = parsed
                 .get("evidence_dir")
                 .and_then(|v| v.as_str())
                 .map(std::path::PathBuf::from);
-            let mut reads: Vec<Option<[i32; 3]>> = Vec::with_capacity(2);
+            let mut reads = Vec::with_capacity(2);
+            let mut checked: Vec<Option<[i32; 3]>> = Vec::with_capacity(2);
             for i in 0..2 {
                 let fr = match cap.grab_fresh_frame_with_timeout(2_000) {
                     Ok((Some(fr), _)) => fr,
@@ -3509,15 +3538,19 @@ impl RustJobDeckHost {
                         &fr.bgra,
                     );
                 }
-                reads.push(crate::position_hud::read_position_tiled(
-                    &fr.bgra, fr.width, fr.height,
-                ));
+                let (tiled, by_font) =
+                    crate::position_hud::read_position_both(&fr.bgra, fr.width, fr.height, &font);
+                reads.push(serde_json::json!({ "tiled": tiled, "font": by_font }));
+                checked.push(match (tiled, by_font) {
+                    (Some(a), Some(b)) if a == b => Some(a),
+                    _ => None,
+                });
             }
-            let xyz = match reads.as_slice() {
+            let xyz = match checked.as_slice() {
                 [Some(a), Some(b)] if a == b => Some(*a),
                 _ => None,
             };
-            serde_json::json!({ "ok": true, "xyz": xyz, "reads": reads, "reader": "tiled-ocr" })
+            serde_json::json!({ "ok": true, "xyz": xyz, "reads": reads, "reader": "tiled-ocr+font" })
                 .to_string()
         }
         #[cfg(not(windows))]

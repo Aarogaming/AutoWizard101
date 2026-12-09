@@ -82,6 +82,9 @@ const MAX_GLYPH_DISTANCE: f64 = 60.0;
 /// glyph is unknown (the read fails) rather than a guessed digit: a wrong coordinate is worse
 /// than none.
 const MAX_NEAREST_RATIO: f64 = 0.9;
+/// Glyph distance limit for the live HUD font (see [`PositionFont::max_glyph_distance`]):
+/// well above the 0 real glyphs score and well below the 19 an unlearned digit scored.
+pub const LIVE_FONT_MAX_GLYPH_DISTANCE: f64 = 8.0;
 
 /// One normalised glyph: ink coverage 0..=255 per grid cell, row-major.
 pub type GlyphBits = Vec<u8>;
@@ -284,6 +287,12 @@ fn segment_band(crop: &[u8], cw: u32, top: usize, bottom: usize) -> Vec<GlyphBit
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PositionFont {
     pub glyphs: BTreeMap<char, (Vec<u32>, u32)>,
+    /// Per-font override of [`MAX_GLYPH_DISTANCE`]. The live HUD font is drawn pixel-exact at
+    /// one scale: learned glyphs re-match real ones at distance 0, and an unlearned `6` matched
+    /// `8` at 19 (P-35 respawn frame, HUD `225, 112, -46` read as `-48`), so the live font sets
+    /// [`LIVE_FONT_MAX_GLYPH_DISTANCE`]. The compressed-recording font keeps the default.
+    #[serde(default)]
+    pub max_glyph_distance: Option<f64>,
 }
 
 impl PositionFont {
@@ -357,7 +366,8 @@ impl PositionFont {
         let clear = ranked
             .get(1)
             .is_none_or(|(_, d2)| d <= MAX_NEAREST_RATIO * d2);
-        (d <= MAX_GLYPH_DISTANCE && clear).then_some(c)
+        let max = self.max_glyph_distance.unwrap_or(MAX_GLYPH_DISTANCE);
+        (d <= max && clear).then_some(c)
     }
 
     /// Reads the coordinate line with this font: the first text line whose glyphs are all known
@@ -453,6 +463,15 @@ pub fn position_row_text(
     width: u32,
     height: u32,
 ) -> Option<String> {
+    position_row(lines, width, height).map(|(text, _)| text)
+}
+
+/// [`position_row_text`] with the joined row's bounds `[left, top, right, bottom]`.
+pub fn position_row(
+    lines: &[crate::ocr_words::OcrLine],
+    width: u32,
+    height: u32,
+) -> Option<(String, [u32; 4])> {
     let mut anchors = lines.iter().filter(|l| {
         l.text.to_ascii_lowercase().contains("osition")
             && l.bounds[0] < width / 4
@@ -462,7 +481,7 @@ pub fn position_row_text(
     if anchors.next().is_some() {
         return None;
     }
-    let [_, at, _, ab] = anchor.bounds;
+    let [al, at, _, ab] = anchor.bounds;
     let h = ab.saturating_sub(at).max(1);
     let mid = |b: [u32; 4]| (b[1] + b[3]) / 2;
     let mut row: Vec<&crate::ocr_words::OcrLine> = lines
@@ -472,7 +491,7 @@ pub fn position_row_text(
         })
         .collect();
     row.sort_by_key(|l| l.bounds[0]);
-    let (mut text, mut end) = (anchor.text.clone(), anchor.bounds[2]);
+    let (mut text, mut end, mut top, mut bottom) = (anchor.text.clone(), anchor.bounds[2], at, ab);
     for piece in row {
         if piece.bounds[0] > end + 2 * h {
             break;
@@ -480,16 +499,109 @@ pub fn position_row_text(
         text.push(' ');
         text.push_str(&piece.text);
         end = end.max(piece.bounds[2]);
+        top = top.min(piece.bounds[1]);
+        bottom = bottom.max(piece.bounds[3]);
     }
-    Some(text)
+    Some((text, [al, top, end, bottom]))
 }
 
-/// The coordinate line read by tiled OCR ([`crate::ocr_words::recognize_lines_tiled`]) with
-/// split pieces rejoined ([`position_row_text`]). Reads the live 2560x1380 frames that
-/// [`read_position_bgra`] and the recording-trained font both miss.
-pub fn read_position_tiled(bgra: &[u8], width: u32, height: u32) -> Option<[i32; 3]> {
-    let lines = crate::ocr_words::recognize_lines_tiled(bgra, width, height).ok()?;
-    parse_position_text(&position_row_text(&lines, width, height)?)
+/// HUD coordinate text is white: every channel at least this bright counts as ink.
+const ROW_WHITE_MIN_CHANNEL: u8 = 200;
+/// The coordinate row as clean ink: dark text on white, at frame scale. The crop runs well past
+/// the tiled row's end (tiled OCR can stop early or drop a digit), and on each crop row
+/// everything past the HUD box's end is background: the box ends at the first run of
+/// near-white pixels longer than a line height (wider than any glyph stroke), which is sky or
+/// snow beside it. Strong ink only: 0 for text, 255 elsewhere.
+pub fn row_ink_crop(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    row: [u32; 4],
+) -> Option<(Vec<u8>, u32, u32)> {
+    let [l, t, r, b] = row;
+    let h = b.saturating_sub(t).max(4);
+    let (x0, y0) = (l.saturating_sub(h / 2), t.saturating_sub(h / 4));
+    let (x1, y1) = ((r + 8 * h).min(width / 4), (b + h / 4).min(height));
+    let (cw, ch) = (x1.checked_sub(x0)?, y1.checked_sub(y0)?);
+    if cw < 8 || ch < 8 || bgra.len() != (width as usize) * (height as usize) * 4 {
+        return None;
+    }
+    let white = |x: u32, y: u32| {
+        let i = ((y * width + x) * 4) as usize;
+        bgra[i].min(bgra[i + 1]).min(bgra[i + 2]) >= ROW_WHITE_MIN_CHANNEL
+    };
+    let mut crop = Vec::with_capacity((cw * ch * 4) as usize);
+    for y in y0..y1 {
+        let mut box_end = x1;
+        let mut run = 0u32;
+        for x in x0..x1 {
+            run = if white(x, y) { run + 1 } else { 0 };
+            if run > h {
+                box_end = x + 1 - run;
+                break;
+            }
+        }
+        for x in x0..x1 {
+            let v = if x < box_end && white(x, y) { 0 } else { 255 };
+            crop.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    Some((crop, cw, ch))
+}
+
+/// The coordinate line, read twice independently on one frame: tiled WinRT OCR with split
+/// pieces rejoined ([`position_row`]), and `font`, a learned glyph matcher, on the clean ink
+/// of that row ([`row_ink_crop`]). `Some` only when both read and agree. One reader alone
+/// misread a live frame: the P-35 respawn HUD showed `225, 108, -54` and tiled OCR read
+/// `225, 18, -54`, a dropped digit that still parses. WinRT on the clean crop was no check: it
+/// read the same crop as `2251 -54`. The matcher fails closed on any glyph it has not learned.
+pub fn read_position_checked(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    font: &PositionFont,
+) -> Option<[i32; 3]> {
+    match read_position_both(bgra, width, height, font) {
+        (Some(a), Some(b)) if a == b => Some(a),
+        _ => None,
+    }
+}
+
+/// Both readers' raw results on one frame, for diagnostics: `(tiled, font)`.
+pub fn read_position_both(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    font: &PositionFont,
+) -> (Option<[i32; 3]>, Option<[i32; 3]>) {
+    let Ok(lines) = crate::ocr_words::recognize_lines_tiled(bgra, width, height) else {
+        return (None, None);
+    };
+    let Some((text, bounds)) = position_row(&lines, width, height) else {
+        return (None, None);
+    };
+    let by_font = row_ink_crop(bgra, width, height, bounds)
+        .and_then(|(crop, cw, ch)| font.read_ink(&crop, cw, ch));
+    (parse_position_text(&text), by_font)
+}
+
+/// Learns `font` glyphs from one frame whose coordinate line is known to read `label` (for
+/// example "Position: 291, 92, 14", confirmed by a person from the frame image). Uses the same
+/// row crop as [`read_position_checked`]. False if the row is not found or its glyph count
+/// does not fit the label.
+pub fn learn_row_font(
+    font: &mut PositionFont,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    label: &str,
+) -> bool {
+    let Ok(lines) = crate::ocr_words::recognize_lines_tiled(bgra, width, height) else {
+        return false;
+    };
+    position_row(&lines, width, height)
+        .and_then(|(_, bounds)| row_ink_crop(bgra, width, height, bounds))
+        .is_some_and(|(crop, cw, ch)| font.learn_ink(&crop, cw, ch, label))
 }
 
 #[cfg(test)]
@@ -502,6 +614,25 @@ mod tests {
             bounds: b,
             words: Vec::new(),
         }
+    }
+
+    /// The live font the host checks tiled OCR against: learned by `--learn-row-font` from five
+    /// 2560x1380 Bedrock frames whose coordinate lines Claude read from the images on 2026-12-09
+    /// (291, 92, 14 / 225, 108, -54 / 287, 94, 2 / 292, 92, 15 / 225, 112, -46). It has no 3 yet, so
+    /// a coordinate with one reads as unknown until a frame teaches it.
+    #[test]
+    fn the_committed_live_font_parses_and_knows_its_digits() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/minecraft/position-font-live.json"
+        );
+        let font: PositionFont =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for c in "01245678,-:Position".chars() {
+            assert!(font.glyphs.contains_key(&c), "missing {c:?}");
+        }
+        assert!(!font.glyphs.contains_key(&'3'));
+        assert_eq!(font.max_glyph_distance, Some(LIVE_FONT_MAX_GLYPH_DISTANCE));
     }
 
     #[test]
@@ -530,22 +661,60 @@ mod tests {
         assert_eq!(position_row_text(&far, 2560, 1380), None);
     }
 
-    /// Diagnostic, run by hand: every reader on saved frames.
-    /// `MAELSTROM_POS_FRAMES=a.bgra|b.bgra MAELSTROM_POS_WH=2560x1380 cargo test -p
-    /// maelstrom-platform --lib position_frame_diagnostic -- --ignored --nocapture`
+    /// Diagnostic, run by hand: learns a font from frames with person-confirmed labels, then
+    /// prints both readers on other frames.
+    /// `MAELSTROM_FONT_TRAIN='a.bgra=Position: 1, 2, 3|...' MAELSTROM_POS_FRAMES=b.bgra|c.bgra
+    /// MAELSTROM_POS_WH=2560x1380 cargo test -p maelstrom-platform --lib position_frame_diagnostic
+    /// -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn position_frame_diagnostic() {
         let wh = std::env::var("MAELSTROM_POS_WH").expect("MAELSTROM_POS_WH");
         let (w, h) = wh.split_once('x').expect("WxH");
         let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        let mut font = PositionFont {
+            max_glyph_distance: Some(LIVE_FONT_MAX_GLYPH_DISTANCE),
+            ..Default::default()
+        };
+        for pair in std::env::var("MAELSTROM_FONT_TRAIN")
+            .unwrap_or_default()
+            .split('|')
+        {
+            let Some((p, label)) = pair.split_once('=') else {
+                continue;
+            };
+            let bgra = std::fs::read(p).unwrap();
+            println!(
+                "learn {label:?}: {}",
+                learn_row_font(&mut font, &bgra, w, h, label)
+            );
+        }
+        println!("glyphs: {:?}", font.glyphs.keys().collect::<String>());
         for p in std::env::var("MAELSTROM_POS_FRAMES").unwrap().split('|') {
             let bgra = std::fs::read(p).unwrap();
             println!(
-                "pos {p}: tiled={:?} crop={:?}",
-                read_position_tiled(&bgra, w, h),
-                read_position_bgra(&bgra, w, h)
+                "pos {p}: both={:?} checked={:?}",
+                read_position_both(&bgra, w, h, &font),
+                read_position_checked(&bgra, w, h, &font)
             );
+            if let Some((_, b)) = crate::ocr_words::recognize_lines_tiled(&bgra, w, h)
+                .ok()
+                .and_then(|l| position_row(&l, w, h))
+            {
+                if let Some((crop, cw, ch)) = row_ink_crop(&bgra, w, h, b) {
+                    for line in segment_lines(&crop, cw, ch) {
+                        let ranks: Vec<String> = line
+                            .iter()
+                            .map(|g| {
+                                let r = font.rank(g);
+                                let d2 = r.get(1).map_or(f64::NAN, |x| x.1);
+                                format!("{}{:.0}/{:.2}", r[0].0, r[0].1, r[0].1 / d2)
+                            })
+                            .collect();
+                        println!("  glyphs {}", ranks.join(" "));
+                    }
+                }
+            }
         }
     }
 
@@ -565,6 +734,24 @@ mod tests {
                 .insert(*c, (g.iter().map(|v| u32::from(*v)).collect(), 1));
         }
         f
+    }
+
+    /// The live font's own limit turns a near-miss into unknown: a box with one extra bar (an
+    /// unlearned `6` against a learned `8` in miniature) matches under the recording default
+    /// and not under [`LIVE_FONT_MAX_GLYPH_DISTANCE`].
+    #[test]
+    fn the_live_font_limit_refuses_a_glyph_it_never_learned() {
+        let outline: Vec<_> = (2..10)
+            .flat_map(|i| [(2, i), (9, i), (i, 2), (i, 9)])
+            .collect();
+        let mut extra = outline.clone();
+        extra.extend((3..9).map(|x| (x, 5)));
+        let mut font = font_of(&[('8', &glyph(&outline))]);
+        assert_eq!(font.classify(&glyph(&outline)), Some('8'));
+        assert_eq!(font.classify(&glyph(&extra)), Some('8'));
+        font.max_glyph_distance = Some(LIVE_FONT_MAX_GLYPH_DISTANCE);
+        assert_eq!(font.classify(&glyph(&outline)), Some('8'));
+        assert_eq!(font.classify(&glyph(&extra)), None);
     }
 
     #[test]
