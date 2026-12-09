@@ -197,6 +197,7 @@ Live test request:
 - Target and scope: no game needed and no input dispatched by Maelstrom. A person at the keyboard. Resident host on a scratch data directory: `maelstrom-runner --serve-pipe <scratch-dir> --with-ll-hooks`.
 - Run over its pipe: `ll-hook-status`; then a person moves the mouse and sends `ll-hook-status`; then presses Escape and sends `ll-hook-status` and `step`; then, hands off, `ll-hook-reset` and `ll-hook-status`.
 - Pass if: `hooks_attached` is true; the mouse sets `human_takeover` only; Escape sets `hard_stop`; `step` is refused with `ll-hook-takeover-or-hard-stop`; after the reset both latches read false. Fail on any other result. Repeat without the flag and confirm `hooks_attached` is false.
+- Claude 2026-12-09: the no-person baseline passed (hooks_attached true with the flag, false without; latches false; `step` ok). Mouse, Escape and reset still need a person (STOPPATH-BASELINE-20261209).
 Codex result:
 Proposed changes:
 Gemini pickup:
@@ -223,6 +224,7 @@ Claude revision:
 Live test request:
 - Build: HEAD at or after `ca2534f2`, release runner.
 - Target and scope: no game and no window to act on. A person at the keyboard. Scratch lease directory: `maelstrom-runner --title maelstrom-no-such-window --data-dir <scratch-dir> --ticks 200`.
+- Claude 2026-12-09: build the runner with `--features w101-builtin` (the default build refuses these flags). (a) passed without a launching Enter key (STOPPATH-BASELINE-20261209); (b)-(d) still need a person.
 - Run: (a) start it from a terminal with Enter and keep hands off; (b) again, press Escape during the countdown; (c) again, move the mouse during the countdown; (d) again, press Escape after the countdown.
 - Pass if: (a) counts 3, 2, 1 and reaches the tick loop, so the launching Enter key does not abort it; (b) and (c) abort with the matching message; (d) stops with a hard-stop or Escape message. Fail on any other result.
 Codex result:
