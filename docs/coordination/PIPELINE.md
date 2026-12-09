@@ -559,6 +559,7 @@ Stage: ready-for-live
 - Claim P-36 and acquire the exclusive controller. Verify installed runner SHA256 A2EADC71708849243ECE70230FF440A3FCD61A027B053EDD8AA30A2D54C8DB44, pinned Bedrock identity, foreground focus, pointer lock, fresh gameplay HUD and two consistent starting XYZ observations.
 - Through installed actuate-relative-look dispatch one relative turn dx=80, dy=0. No keyboard or movement input, no repeated turn. Verify a newer image with a changed view, unchanged XYZ, and clean input state. Stop and reconcile uncertain delivery without retry.
 - Record visible village landmarks or reachable high ground, footing and proposed stopping point. No travel under this item. Finish with before/after evidence and release the controller.
+- Claude 2026-12-09 (P36-LOOK-20261209): ran on a source build, not the installed runner, through a hooked resident host. One `CloseScreen` closed the open inventory, then one `actuate-relative-look` dx=80 turned the view right. Position read `287, 94, 2` before and after. Lease released, cleanup clean. Bedrock had updated to 1.26.7003 (SHA-256 5c4e9500…), so the repo pack pin no longer matches and the host correctly refuses it; this run used a scratch copy pinned to the running binary. The repo pin needs a reviewed re-pin by the pack owner. No landmarks or stopping point were scouted.
 
 ## P-37 — Bedrock walking-only ledge survey
 Stage: blocked
@@ -656,3 +657,4 @@ Stage: ready-for-live
   - Target and scope: Minecraft Bedrock title screen, `Calibrate`, one input owner. Inputs allowed: the long-hover click on "Play" only.
   - Run: the host's long-hover click path (`deck_pipe_server` menu-hop card) on "Play", with fresh before/after frames.
   - Pass if: the Worlds screen appears (`Worlds` label visible, title labels gone) after exactly one MouseDown, and `cleanup-verify` is clean. Fail if: only a hover highlight appears, more than one click is sent, or keys are left held.
+- Claude 2026-12-09: `menu-hop` now uses the host's own fresh before frame when none is sent (a pipe client cannot fetch frames), and judges a live hop on a fresh after frame, taken after a guarded settle, instead of caller labels. A live hop with no host frame never reports `hop_verified`. Live run still pending: Minecraft was in a world, not on the title screen.

@@ -784,6 +784,32 @@ pub fn infer_menu_label_from_stack(
     None
 }
 
+/// Judges a menu hop on the host's own post-click frame: returns the expected labels found, the
+/// expected labels missing, and the "gone" labels still visible. Each label goes through the same
+/// resolver that picked the click target, so "gone" means the strongest reader could not find
+/// it. A keep-out label cannot be read here, so it fails closed: missing if expected, still
+/// visible if it should be gone.
+pub fn judge_menu_hop_frame(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    expect_labels: &[String],
+    gone_labels: &[String],
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let visible = |label: &str| {
+        !is_prohibited_menu_label(label)
+            && resolve_menu_label_frame_center(bgra, width, height, label).is_ok()
+    };
+    let (seen, missing): (Vec<String>, Vec<String>) =
+        expect_labels.iter().cloned().partition(|l| visible(l));
+    let still = gone_labels
+        .iter()
+        .filter(|l| is_prohibited_menu_label(l) || visible(l))
+        .cloned()
+        .collect();
+    (seen, missing, still)
+}
+
 /// Verifies a menu transition from post-click OCR `labels_after`, requiring at least one positive
 /// (`expect_labels`) or negative (`gone_labels`) assertion, every expected label present, and every
 /// gone label absent (`MC-MENU-HOP-20261207`).
@@ -1133,6 +1159,20 @@ mod tests {
         assert!(last.promoted_to_verified);
         assert!(last.promotion_patch_id.is_none());
         assert!(last.promotion_patch_error.is_some());
+    }
+
+    #[test]
+    fn judge_menu_hop_fails_closed_on_a_blank_frame_and_keep_out_labels() {
+        // A blank frame shows nothing: an expected label is missing, an ordinary "gone" label
+        // is gone, and a keep-out label can never be confirmed gone.
+        let (w, h) = (320u32, 160u32);
+        let blank = vec![255u8; (w * h * 4) as usize];
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let (seen, missing, still) =
+            judge_menu_hop_frame(&blank, w, h, &s(&["Worlds"]), &s(&["Play", "Quit Game"]));
+        assert!(seen.is_empty());
+        assert_eq!(missing, s(&["Worlds"]));
+        assert_eq!(still, s(&["Quit Game"]));
     }
 
     #[test]

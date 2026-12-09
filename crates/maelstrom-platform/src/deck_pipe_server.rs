@@ -9339,9 +9339,9 @@ impl RustJobDeckHost {
                     })
                     .to_string();
                 }
-                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let before: Vec<u8> = parsed
+                let mut width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let mut height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let mut before: Vec<u8> = parsed
                     .get("before_bgra")
                     .and_then(|v| v.as_array())
                     .map(|a| {
@@ -9350,6 +9350,40 @@ impl RustJobDeckHost {
                             .collect()
                     })
                     .unwrap_or_default();
+                // No frame sent: use the host's own fresh frame. A pipe client cannot fetch frame
+                // bytes from the host, so without this a live hop could never be resolved.
+                let mut host_frames = false;
+                #[cfg(windows)]
+                if before.is_empty() && parsed.get("resolved_center_px").is_none() {
+                    if let Some(ref cap) = self.wgc_capturer {
+                        match cap.grab_fresh_frame_with_timeout(2_000) {
+                            Ok((Some(fr), _)) => {
+                                (before, width, height) = (fr.bgra, fr.width, fr.height);
+                                host_frames = true;
+                            }
+                            Ok((None, _)) => {
+                                return serde_json::json!({ "ok": false, "error": "no-fresh-before-frame" })
+                                    .to_string()
+                            }
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        }
+                    }
+                }
+                let evidence_dir = parsed
+                    .get("evidence_dir")
+                    .and_then(|v| v.as_str())
+                    .map(std::path::PathBuf::from);
+                let save_frame = |name: &str, bgra: &[u8], w: u32, h: u32| {
+                    if let Some(dir) = evidence_dir.as_ref() {
+                        let _ = std::fs::create_dir_all(dir);
+                        let _ = std::fs::write(dir.join(format!("{name}_{w}x{h}.bgra")), bgra);
+                    }
+                };
+                if host_frames {
+                    save_frame("menu_hop_before", &before, width, height);
+                }
                 let resolved = if let Some(pair) = parsed
                     .get("resolved_center_px")
                     .and_then(|v| v.as_array())
@@ -9412,6 +9446,74 @@ impl RustJobDeckHost {
                             .to_string();
                     }
                 }
+                // After a live click on host frames, the host judges the hop itself on a fresh
+                // frame taken after a guarded settle (focus and takeover checked throughout).
+                // Caller-reported labels are only for dry runs, where nothing was clicked.
+                #[cfg(windows)]
+                if !dry_run && host_frames {
+                    let settle_ms = parsed
+                        .get("settle_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1_500)
+                        .min(5_000);
+                    let hwnd = parsed
+                        .get("hwnd")
+                        .and_then(|v| v.as_u64())
+                        .or(self.connected_hwnd)
+                        .unwrap_or(0);
+                    if let Some(ref clock) = self.host_clock_ms {
+                        if let Err(err) = self.live_actuator.wait_for_foreground_and_countdown(
+                            hwnd,
+                            0,
+                            settle_ms,
+                            clock,
+                            || self.stopped || self.paused || self.ll_latched(),
+                        ) {
+                            return serde_json::json!({ "ok": false, "clicked": true, "error": format!("{err:?}") })
+                                .to_string();
+                        }
+                    }
+                    let Some(ref cap) = self.wgc_capturer else {
+                        return serde_json::json!({ "ok": false, "clicked": true, "error": "wgc-capturer-not-open" })
+                            .to_string();
+                    };
+                    let after = match cap.grab_fresh_frame_with_timeout(2_000) {
+                        Ok((Some(fr), _)) => fr,
+                        Ok((None, _)) => {
+                            return serde_json::json!({ "ok": false, "clicked": true, "error": "no-fresh-after-frame" })
+                                .to_string()
+                        }
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "clicked": true, "error": e })
+                                .to_string()
+                        }
+                    };
+                    save_frame("menu_hop_after", &after.bgra, after.width, after.height);
+                    let (seen, missing, still) = crate::calibration_runner::judge_menu_hop_frame(
+                        &after.bgra,
+                        after.width,
+                        after.height,
+                        &expect_labels,
+                        &gone_labels,
+                    );
+                    let hop_verified = (!expect_labels.is_empty() || !gone_labels.is_empty())
+                        && missing.is_empty()
+                        && still.is_empty();
+                    return serde_json::json!({
+                        "ok": true,
+                        "dry_run": false,
+                        "label": label,
+                        "center_px": [fx, fy],
+                        "target_provenance": provenance,
+                        "hop_verified": hop_verified,
+                        "verified_from": "host-fresh-after-frame",
+                        "expected_seen": seen,
+                        "expected_missing": missing,
+                        "gone_still_visible": still,
+                        "settle_ms": settle_ms,
+                    })
+                    .to_string();
+                }
                 let labels_after: Vec<String> = parsed
                     .get("labels_after")
                     .and_then(|v| v.as_array())
@@ -9421,11 +9523,14 @@ impl RustJobDeckHost {
                             .collect()
                     })
                     .unwrap_or_default();
-                let hop_verified = crate::calibration_runner::verify_menu_hop_labels(
-                    &labels_after,
-                    &expect_labels,
-                    &gone_labels,
-                );
+                // Without host frames the click (if any) cannot be judged here; never report a
+                // live hop verified from labels the caller supplied.
+                let hop_verified = dry_run
+                    && crate::calibration_runner::verify_menu_hop_labels(
+                        &labels_after,
+                        &expect_labels,
+                        &gone_labels,
+                    );
                 serde_json::json!({
                     "ok": true,
                     "dry_run": dry_run,
@@ -9433,6 +9538,7 @@ impl RustJobDeckHost {
                     "center_px": [fx, fy],
                     "target_provenance": provenance,
                     "hop_verified": hop_verified,
+                    "verified_from": if dry_run { "caller-labels" } else { "unverified" },
                 })
                 .to_string()
             }
