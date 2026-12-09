@@ -96,6 +96,8 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::human_pace::REGISTRY,
     &crate::nav_controller::REGISTRY,
     &crate::position_hud::REGISTRY,
+    &crate::position_plausibility::REGISTRY,
+    &crate::measured_step::REGISTRY,
     &crate::wgc_capture::REGISTRY,
     &crate::win_edge_guards::REGISTRY,
     &crate::winrt_ocr::REGISTRY,

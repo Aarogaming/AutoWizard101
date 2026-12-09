@@ -17,6 +17,21 @@
 //! marked `"discontinuity": true` (respawn, dimension change, a teleport the game provides)
 //! starts a new chain, so a legitimate jump is not flagged; nothing else excuses one.
 
+use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.vision.position-plausibility",
+        inputs: &["timed-xyz-reads"],
+        outputs: &["suspect-pairs"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
+
 /// Fastest horizontal travel accepted, blocks per second. The Minecraft Wiki ("Sprinting",
 /// Java figures; Bedrock is close)
 /// gives about 5.6 m/s sprinting and about 7.1 sprint-jumping; 8 leaves headroom. Riding,

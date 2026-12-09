@@ -20,8 +20,22 @@
 //! - A dispatch error, an unclean release or an unread end position after dispatch is a
 //!   `fault`, with the reason, never a retry.
 
+use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+
+/// This module's registry, stacked into the data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.motion.measured-step",
+        inputs: &["step-id", "action-id", "hold-ms"],
+        outputs: &["step-receipts"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &["platform.vision.position-hud"],
+};
 
 /// Longest key hold a measured step accepts (ms): P-35 caps the forward step at 350 ms.
 pub const MAX_STEP_HOLD_MS: u64 = 350;
