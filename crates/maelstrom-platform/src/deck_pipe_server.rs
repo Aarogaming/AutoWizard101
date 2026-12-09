@@ -9246,6 +9246,56 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
+            // The game's own on-screen coordinates from two fresh host frames (P-35's "two
+            // fresh, consistent observations"). Zero input. `xyz` is set only when both frames
+            // read and agree; a disagreement or an unread frame is `null`, never a pick.
+            "read-position" => {
+                #[cfg(windows)]
+                {
+                    let Some(ref cap) = self.wgc_capturer else {
+                        return serde_json::json!({ "ok": false, "error": "capture-not-open" })
+                            .to_string();
+                    };
+                    let evidence_dir = parsed
+                        .get("evidence_dir")
+                        .and_then(|v| v.as_str())
+                        .map(std::path::PathBuf::from);
+                    let mut reads: Vec<Option<[i32; 3]>> = Vec::with_capacity(2);
+                    for i in 0..2 {
+                        let fr = match cap.grab_fresh_frame_with_timeout(2_000) {
+                            Ok((Some(fr), _)) => fr,
+                            Ok((None, _)) => {
+                                return serde_json::json!({ "ok": false, "error": "no-fresh-frame" })
+                                    .to_string()
+                            }
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        };
+                        if let Some(dir) = evidence_dir.as_ref() {
+                            let _ = std::fs::create_dir_all(dir);
+                            let _ = std::fs::write(
+                                dir.join(format!("position_{i}_{}x{}.bgra", fr.width, fr.height)),
+                                &fr.bgra,
+                            );
+                        }
+                        reads.push(crate::position_hud::read_position_tiled(
+                            &fr.bgra, fr.width, fr.height,
+                        ));
+                    }
+                    let xyz = match reads.as_slice() {
+                        [Some(a), Some(b)] if a == b => Some(*a),
+                        _ => None,
+                    };
+                    serde_json::json!({ "ok": true, "xyz": xyz, "reads": reads, "reader": "tiled-ocr" })
+                        .to_string()
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "read-position needs Windows capture" })
+                        .to_string()
+                }
+            }
             "probe-hud-phase" => {
                 use crate::adapter_sensors::{
                     detect_phase_references, evaluate_manifest_sensors, parse_hud_calib_rois,

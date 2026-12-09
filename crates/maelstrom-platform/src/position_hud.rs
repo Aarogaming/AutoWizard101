@@ -442,9 +442,112 @@ pub fn read_position_bgra(bgra: &[u8], width: u32, height: u32) -> Option<[i32; 
         .find_map(|l| parse_position_text(&l.text))
 }
 
+/// Joins the OCR lines that sit on the coordinate line's row, left to right, starting at the one
+/// line in the frame's top-left quarter that contains `osition`. Tiled OCR splits the row at
+/// wide gaps: the live 2560x1380 Bedrock frame (P49, 2026-12-09) read `Position: 291.` and
+/// `92. 14` as two lines. A piece joins only if its vertical centre is within half the anchor's
+/// height and it starts within two line heights of the previous piece's end. `None` when there
+/// is no anchor or more than one.
+pub fn position_row_text(
+    lines: &[crate::ocr_words::OcrLine],
+    width: u32,
+    height: u32,
+) -> Option<String> {
+    let mut anchors = lines.iter().filter(|l| {
+        l.text.to_ascii_lowercase().contains("osition")
+            && l.bounds[0] < width / 4
+            && l.bounds[1] < height / 4
+    });
+    let anchor = anchors.next()?;
+    if anchors.next().is_some() {
+        return None;
+    }
+    let [_, at, _, ab] = anchor.bounds;
+    let h = ab.saturating_sub(at).max(1);
+    let mid = |b: [u32; 4]| (b[1] + b[3]) / 2;
+    let mut row: Vec<&crate::ocr_words::OcrLine> = lines
+        .iter()
+        .filter(|l| {
+            l.bounds[0] > anchor.bounds[0] && mid(l.bounds).abs_diff(mid(anchor.bounds)) <= h / 2
+        })
+        .collect();
+    row.sort_by_key(|l| l.bounds[0]);
+    let (mut text, mut end) = (anchor.text.clone(), anchor.bounds[2]);
+    for piece in row {
+        if piece.bounds[0] > end + 2 * h {
+            break;
+        }
+        text.push(' ');
+        text.push_str(&piece.text);
+        end = end.max(piece.bounds[2]);
+    }
+    Some(text)
+}
+
+/// The coordinate line read by tiled OCR ([`crate::ocr_words::recognize_lines_tiled`]) with
+/// split pieces rejoined ([`position_row_text`]). Reads the live 2560x1380 frames that
+/// [`read_position_bgra`] and the recording-trained font both miss.
+pub fn read_position_tiled(bgra: &[u8], width: u32, height: u32) -> Option<[i32; 3]> {
+    let lines = crate::ocr_words::recognize_lines_tiled(bgra, width, height).ok()?;
+    parse_position_text(&position_row_text(&lines, width, height)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ocr_line(text: &str, b: [u32; 4]) -> crate::ocr_words::OcrLine {
+        crate::ocr_words::OcrLine {
+            text: text.into(),
+            bounds: b,
+            words: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_split_coordinate_row_is_rejoined_and_strays_stay_out() {
+        // What tiled OCR read on the live P49 frame.
+        let lines = [
+            ocr_line("Minecraft", [29, 9, 91, 20]),
+            ocr_line("Position: 291.", [9, 188, 198, 212]),
+            ocr_line("92. 14", [213, 188, 300, 212]),
+            ocr_line("Clays played:", [9, 224, 195, 248]),
+            // Same height but far away: a different element, not part of the row.
+            ocr_line("7", [1200, 190, 1210, 210]),
+        ];
+        let row = position_row_text(&lines, 2560, 1380).unwrap();
+        assert_eq!(row, "Position: 291. 92. 14");
+        assert_eq!(parse_position_text(&row), Some([291, 92, 14]));
+        // No anchor, or two anchors: nothing.
+        assert_eq!(position_row_text(&lines[2..], 2560, 1380), None);
+        let two = [
+            lines[1].clone(),
+            ocr_line("Position: 1, 2, 3", [9, 300, 198, 320]),
+        ];
+        assert_eq!(position_row_text(&two, 2560, 1380), None);
+        // An anchor outside the top-left quarter is not the HUD.
+        let far = [ocr_line("Position: 1, 2, 3", [1500, 900, 1700, 920])];
+        assert_eq!(position_row_text(&far, 2560, 1380), None);
+    }
+
+    /// Diagnostic, run by hand: every reader on saved frames.
+    /// `MAELSTROM_POS_FRAMES=a.bgra|b.bgra MAELSTROM_POS_WH=2560x1380 cargo test -p
+    /// maelstrom-platform --lib position_frame_diagnostic -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn position_frame_diagnostic() {
+        let wh = std::env::var("MAELSTROM_POS_WH").expect("MAELSTROM_POS_WH");
+        let (w, h) = wh.split_once('x').expect("WxH");
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        for p in std::env::var("MAELSTROM_POS_FRAMES").unwrap().split('|') {
+            let bgra = std::fs::read(p).unwrap();
+            println!(
+                "pos {p}: tiled={:?} crop={:?}",
+                read_position_tiled(&bgra, w, h),
+                read_position_bgra(&bgra, w, h)
+            );
+        }
+    }
 
     /// A grid with ink in the given `(x, y)` cells.
     fn glyph(cells: &[(usize, usize)]) -> GlyphBits {
