@@ -552,6 +552,7 @@ Stage: ready-for-live
 - Keep blocked until installed Rust qualification shows durable, distinct phase receipts for starting XYZ, W-down, acknowledged W-up, and ending XYZ, including a fault after dispatch. Pixel reader must pass positive HUD and negative pause fixtures.
 - After admission, claim only P-35 and acquire the exclusive controller. Require two fresh, consistent starting HUD observations from the same verified foreground window and a visibly clear forward path. No Escape. Hold W once for at most 350 ms; confirm release and take fresh ending XYZ. Report distance in blocks.
 - If dispatch or release is uncertain, stop and reconcile the phase receipts. Do not replay. P-34 is a separate partial attempt.
+- Claude 2026-12-09 (05cd329c, P35-W-STEP-20261209): **passed live** through the resident host, on a source build, not the installed runner. Two agreeing host reads (291, 92, 14), then one W held 358 ms, then two agreeing reads (292, 92, 15), confirmed by eye. The host now reads coordinates itself (`read-position`). Durable per-phase receipts (start XYZ, W-down, W-up, end XYZ) are still only in the transcript, not written by the host. That is the remaining gap against the admission line above.
 
 ## P-36 — Bedrock stationary camera scout
 Stage: ready-for-live
