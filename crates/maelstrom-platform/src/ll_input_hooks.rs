@@ -107,8 +107,10 @@ pub struct LlHookSharedState {
     /// Non-exempt mouse motion (`WM_MOUSEMOVE`); consumed per tick in `NORMAL` mode so
     /// `DispatchSupervisor` pauses and auto-resumes after sustained quiet (`AGENTS.md`).
     pub mouse_activity: AtomicBool,
-    /// Non-exempt keyboard press or mouse button/wheel input; treated as explicit takeover
-    /// that never auto-resumes.
+    /// Non-exempt keyboard press or mouse button/wheel input. The standalone runner's
+    /// `DispatchSupervisor` treats it as takeover that never auto-resumes; the resident host's
+    /// NORMAL-mode `guarded_resume` clears it after 3 s of quiet with the target in front, because
+    /// the owner types elsewhere to relay messages during live runs (2026-12-09).
     pub explicit_takeover: AtomicBool,
     /// Untagged Escape key press; terminal hard-stop latch in all modes.
     pub hard_stop: AtomicBool,

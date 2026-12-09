@@ -639,7 +639,8 @@ fn promotion_hunk(raw: &str, binding_key: &str) -> Result<(String, String), Stri
 /// Resolves a visible non-prohibited UI button/label center `[x, y]` in frame pixels by combining
 /// [`crate::ocr_words::recognize_lines_tiled`] with high-contrast light control face OCR
 /// ([`maelstrom_reflex::menu_controls::light_control_faces`]), failing closed on prohibited,
-/// missing, or ambiguous labels.
+/// missing, or ambiguous labels. An exact read wins; otherwise a strict near-match
+/// ([`near_label_center`]) covers one- or two-letter OCR misreads.
 pub fn resolve_menu_label_frame_center(
     bgra: &[u8],
     width: u32,
@@ -655,11 +656,21 @@ pub fn resolve_menu_label_frame_center(
     if let Ok(center) = crate::ocr_words::label_center(&lines, label) {
         return Ok(center);
     }
+    lines.extend(face_lines(bgra, width, height));
+    crate::ocr_words::label_center(&lines, label)
+        .or_else(|e| near_label_center(&lines, label).ok_or(e))
+}
 
-    // Light control-face high-contrast pass (ported into engine from retired menu_hop logic).
-    let faces =
+/// Light control-face high-contrast pass (ported into engine from retired menu_hop logic): each
+/// light button face is cropped, its ink stretched to black on white, and read on its own. One
+/// line per face, with the face's bounds.
+fn face_lines(bgra: &[u8], width: u32, height: u32) -> Vec<crate::ocr_words::OcrLine> {
+    let Ok(faces) =
         maelstrom_reflex::menu_controls::light_control_faces(bgra, width as usize, height as usize)
-            .map_err(str::to_string)?;
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
     for face in faces {
         let fw = face.right.saturating_sub(face.left);
         let fh = face.bottom.saturating_sub(face.top);
@@ -682,14 +693,14 @@ pub fn resolve_menu_label_frame_center(
                 crop.extend_from_slice(&[level, level, level, 255]);
             }
         }
-        if let Ok(face_lines) = crate::ocr_words::recognize_lines(&crop, cw as u32, ch as u32) {
-            let text = face_lines
+        if let Ok(read) = crate::ocr_words::recognize_lines(&crop, cw as u32, ch as u32) {
+            let text = read
                 .iter()
                 .map(|l| l.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
             if !text.trim().is_empty() {
-                lines.push(crate::ocr_words::OcrLine {
+                out.push(crate::ocr_words::OcrLine {
                     text,
                     bounds: [
                         face.left as u32,
@@ -702,8 +713,93 @@ pub fn resolve_menu_label_frame_center(
             }
         }
     }
+    out
+}
 
-    crate::ocr_words::label_center(&lines, label)
+/// Edit distance between two strings, by character.
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb))
+                .min(prev[j + 1] + 1)
+                .min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Lowercase characters with whitespace runs collapsed to one space.
+fn norm_label(s: &str) -> Vec<char> {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .chars()
+        .collect()
+}
+
+/// Whether any stretch of `text` is within one edit per 5 characters (at least one) of a keep-out
+/// token. A misread keep-out word ("Quit Gamw") must stay keep-out once matching is fuzzy.
+fn near_keep_out_text(text: &str) -> bool {
+    let t = norm_label(text);
+    PROHIBITED_MENU_TOKENS.iter().any(|tok| {
+        let tok: Vec<char> = tok.chars().collect();
+        let tol = (tok.len() / 5).max(1);
+        (0..t.len()).any(|i| {
+            (tok.len().saturating_sub(tol)..=tok.len() + tol)
+                .any(|n| n > 0 && i + n <= t.len() && edit_distance(&t[i..i + n], &tok) <= tol)
+        })
+    })
+}
+
+/// Strict near-match for a menu label OCR misread by a letter or two. Live Bedrock pause menu
+/// (P49, 2026-12-09) read "Save & auit", "fiesume Game" and "Browse fidd—ons!", so exact
+/// matching found no button at all. Rules: the label has at least 6 characters; at most one
+/// edit per 5 characters (case-insensitive, whitespace collapsed); the line is no shorter than
+/// the label (a shorter line can be a different real word: the P49 world list read a world card
+/// as "World", one deletion from the "Worlds" tab); every line within that bound
+/// lies on one button (the tiled pass and the face pass may both read the same one; two
+/// separate places are ambiguous); and no matching line is near a keep-out token. Anything else
+/// is `None`, never a guess.
+fn near_label_center(lines: &[crate::ocr_words::OcrLine], label: &str) -> Option<[u32; 2]> {
+    let want = norm_label(label);
+    if want.len() < 6 {
+        return None;
+    }
+    let tolerance = want.len() / 5;
+    let hits: Vec<&crate::ocr_words::OcrLine> = lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .filter(|l| {
+            let got = norm_label(&l.text);
+            got.len() >= want.len() && edit_distance(&got, &want) <= tolerance
+        })
+        .collect();
+    let first = hits.first()?;
+    if hits
+        .iter()
+        .any(|l| is_prohibited_menu_label(&l.text) || near_keep_out_text(&l.text))
+    {
+        return None;
+    }
+    let center = |b: [u32; 4]| [b[0] + (b[2] - b[0]) / 2, b[1] + (b[3] - b[1]) / 2];
+    let inside =
+        |p: [u32; 2], b: [u32; 4]| p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
+    // One button: every hit's center lies inside the first hit's box or contains the first's.
+    let c0 = center(first.bounds);
+    if hits
+        .iter()
+        .any(|l| !inside(center(l.bounds), first.bounds) && !inside(c0, l.bounds))
+    {
+        return None;
+    }
+    // Prefer the tightest box (a text line over a whole button face): its center is the label.
+    hits.iter()
+        .min_by_key(|l| (l.bounds[2] - l.bounds[0]) * (l.bounds[3] - l.bounds[1]))
+        .map(|l| center(l.bounds))
 }
 
 /// Resolves a safe menu button center with an optional vertical button `stack` layout-elimination
@@ -1159,6 +1255,84 @@ mod tests {
         assert!(last.promoted_to_verified);
         assert!(last.promotion_patch_id.is_none());
         assert!(last.promotion_patch_error.is_some());
+    }
+
+    /// Diagnostic, run by hand: prints what OCR and the light-face detector see on a saved frame.
+    /// `MAELSTROM_MENU_FRAME=<path.bgra> MAELSTROM_MENU_WH=2560x1380 cargo test -p maelstrom-platform
+    /// --lib menu_frame_diagnostic -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn menu_frame_diagnostic() {
+        let path = std::env::var("MAELSTROM_MENU_FRAME").expect("MAELSTROM_MENU_FRAME");
+        let wh = std::env::var("MAELSTROM_MENU_WH").expect("MAELSTROM_MENU_WH");
+        let (w, h) = wh.split_once('x').expect("WxH");
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        let bgra = std::fs::read(path).unwrap();
+        for l in crate::ocr_words::recognize_lines_tiled(&bgra, w, h).unwrap() {
+            println!("ocr {:?} {:?}", l.text, l.bounds);
+        }
+        for f in maelstrom_reflex::menu_controls::light_control_faces(&bgra, w as usize, h as usize)
+            .unwrap()
+        {
+            println!("face l{} t{} r{} b{}", f.left, f.top, f.right, f.bottom);
+        }
+        let mut all = crate::ocr_words::recognize_lines_tiled(&bgra, w, h).unwrap();
+        all.extend(face_lines(&bgra, w, h));
+        for l in &all {
+            println!(
+                "all {:?} {:?} keep_out_near={}",
+                l.text,
+                l.bounds,
+                near_keep_out_text(&l.text)
+            );
+        }
+        for label in std::env::var("MAELSTROM_MENU_LABELS")
+            .unwrap_or_default()
+            .split('|')
+            .filter(|s| !s.is_empty())
+        {
+            println!(
+                "resolve {label:?} -> {:?}",
+                resolve_menu_label_frame_center(&bgra, w, h, label)
+            );
+        }
+    }
+
+    #[test]
+    fn near_label_matches_one_or_two_letter_misreads_only_when_unique_and_safe() {
+        let line = |t: &str, y: u32| crate::ocr_words::OcrLine {
+            text: t.into(),
+            bounds: [600, y, 800, y + 20],
+            words: Vec::new(),
+        };
+        // What OCR read on the live Bedrock pause menu (P49, 2026-12-09).
+        let pause = [
+            line("fiesume Game", 603),
+            line("Settings", 696),
+            line("Browse fidd—ons!", 781),
+            line("Save & auit", 876),
+        ];
+        assert_eq!(near_label_center(&pause, "Save & Quit"), Some([700, 886]));
+        assert_eq!(near_label_center(&pause, "Resume Game"), Some([700, 613]));
+        // Three edits at a tolerance of three still match.
+        assert_eq!(
+            near_label_center(&pause, "Browse Add-ons!"),
+            Some([700, 791])
+        );
+        // A label nothing on screen is near.
+        assert_eq!(near_label_center(&pause, "Dressing Room"), None);
+        // A shorter line is never a misread: a world card read as "World" is not the "Worlds" tab.
+        assert_eq!(near_label_center(&[line("World", 564)], "Worlds"), None);
+        // Short labels never fuzzy-match: "Play" must be read exactly.
+        assert_eq!(near_label_center(&[line("Pley", 10)], "Play"), None);
+        // Two candidates within tolerance: ambiguous, so none.
+        let two = [line("Save & auit", 10), line("Save & Ouit", 50)];
+        assert_eq!(near_label_center(&two, "Save & Quit"), None);
+        // A line whose own text is keep-out is never a match.
+        assert_eq!(
+            near_label_center(&[line("Quit Gamw", 10)], "Quit Games"),
+            None
+        );
     }
 
     #[test]

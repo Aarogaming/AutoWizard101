@@ -232,6 +232,88 @@ impl SendInputScanCodeBackend {
         }
         Ok(())
     }
+
+    /// Runs `f` with this thread in per-monitor-v2 DPI awareness, then restores the previous
+    /// context. The host process is DPI-unaware, so `ClientToScreen` and `GetSystemMetrics`
+    /// return 96-dpi logical values on a scaled display while window capture frames are physical
+    /// pixels; on the owner's 125% display a P49 click at frame (746, 890) landed at physical
+    /// (932, 1112), below the menu. Thread-scoped so nothing else in the process changes.
+    fn with_physical_pixels<T>(f: impl FnOnce() -> T) -> T {
+        use windows::Win32::UI::HiDpi::{
+            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        // SAFETY: Sets and then restores this thread's own DPI context; no pointers involved.
+        let prev =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let out = f();
+        if !prev.0.is_null() {
+            // SAFETY: Restores the context returned above.
+            unsafe { SetThreadDpiAwarenessContext(prev) };
+        }
+        out
+    }
+
+    /// Converts a window-capture frame pixel to a physical client pixel of `hwnd`. Window capture
+    /// frames cover the DWM extended frame bounds (title bar included: 29 px at 125% in P49),
+    /// so the client origin's offset inside those bounds is subtracted. `None` if either query
+    /// fails.
+    pub fn capture_frame_to_client(hwnd: u64, x: i32, y: i32) -> Option<(i32, i32)> {
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        let h = HWND(hwnd as usize as _);
+        Self::with_physical_pixels(|| {
+            let mut frame = RECT::default();
+            let mut origin = POINT::default();
+            // SAFETY: Valid out-pointers with their exact size; an invalid HWND fails cleanly.
+            unsafe {
+                DwmGetWindowAttribute(
+                    h,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    (&mut frame as *mut RECT).cast(),
+                    std::mem::size_of::<RECT>() as u32,
+                )
+                .ok()?;
+                if !ClientToScreen(h, &mut origin).as_bool() {
+                    return None;
+                }
+            }
+            Some((x - (origin.x - frame.left), y - (origin.y - frame.top)))
+        })
+    }
+
+    /// Sends one tagged `SendInput` mouse event (`flags`, `dx`, `dy`).
+    fn send_mouse(
+        &self,
+        flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS,
+        dx: i32,
+        dy: i32,
+    ) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
+        };
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: self.injection_tag,
+                },
+            },
+        };
+        // SAFETY: Single `INPUT` struct has exact `size_of::<INPUT>()` stride and `self.injection_tag` for LL exemption.
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(PlatformError::ActuationFailed(
+                "SendInput mouse event was rejected by Windows".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -244,16 +326,84 @@ impl RawInputBackend for SendInputScanCodeBackend {
         self.send_key(key_code, true)
     }
 
+    /// Moves the real cursor to client `(x, y)` of `hwnd` with one tagged absolute `SendInput`
+    /// move. Posted `WM_MOUSEMOVE` (what this used to forward to) is ignored by Minecraft
+    /// Bedrock: P49 (2026-12-09) hovered nothing and clicked nothing until the input was real,
+    /// which is what the qualified `MC-MENU-HOP-20261207` example sent. Absolute coordinates are
+    /// normalized to 0..=65535 across the virtual desktop (`MOUSEEVENTF_VIRTUALDESK`).
     fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
-        WindowsRawBackend.post_mouse_move(hwnd, x, y)
+        use windows::Win32::Foundation::{HWND, POINT};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let mut pt = POINT { x, y };
+        // `x, y` are physical client pixels; both queries run in physical pixels so they agree.
+        // SAFETY: `pt` is a valid out-pointer; an invalid HWND makes the call fail without side
+        // effects. `GetSystemMetrics` is a read-only query.
+        let (vx, vy, vw, vh) = Self::with_physical_pixels(|| unsafe {
+            if !ClientToScreen(HWND(hwnd as usize as _), &mut pt).as_bool() {
+                return Err(PlatformError::ActuationFailed(
+                    "ClientToScreen failed; no cursor move sent".into(),
+                ));
+            }
+            Ok((
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            ))
+        })?;
+        if vw < 2 || vh < 2 {
+            return Err(PlatformError::ActuationFailed(
+                "virtual desktop has no size; no cursor move sent".into(),
+            ));
+        }
+        let norm = |p: i32, origin: i32, span: i32| {
+            (i64::from(p - origin) * 65_535 / i64::from(span - 1)).clamp(0, 65_535) as i32
+        };
+        self.send_mouse(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            norm(pt.x, vx, vw),
+            norm(pt.y, vy, vh),
+        )
     }
 
-    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
-        WindowsRawBackend.post_mouse_down(hwnd, button, x, y)
+    /// Real tagged button press at the current cursor (placed by `post_mouse_move`). Button
+    /// numbering matches the posted backend: 2 right, 3 middle, anything else left.
+    fn post_mouse_down(
+        &self,
+        _hwnd: u64,
+        button: u8,
+        _x: i32,
+        _y: i32,
+    ) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTDOWN,
+        };
+        let flags = match button {
+            2 => MOUSEEVENTF_RIGHTDOWN,
+            3 => MOUSEEVENTF_MIDDLEDOWN,
+            _ => MOUSEEVENTF_LEFTDOWN,
+        };
+        self.send_mouse(flags, 0, 0)
     }
 
-    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
-        WindowsRawBackend.post_mouse_up(hwnd, button, x, y)
+    /// Real tagged button release; same numbering as `post_mouse_down`.
+    fn post_mouse_up(&self, _hwnd: u64, button: u8, _x: i32, _y: i32) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP,
+        };
+        let flags = match button {
+            2 => MOUSEEVENTF_RIGHTUP,
+            3 => MOUSEEVENTF_MIDDLEUP,
+            _ => MOUSEEVENTF_LEFTUP,
+        };
+        self.send_mouse(flags, 0, 0)
     }
 
     fn post_relative_mouse_delta(&self, _hwnd: u64, dx: i32, dy: i32) -> Result<(), PlatformError> {

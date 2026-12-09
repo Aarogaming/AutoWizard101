@@ -328,6 +328,10 @@ const PIPE_STOP_POLL_INTERVAL_MS: u32 = 25;
 /// `VITALS_CARRY_MS`.
 const RESIDENT_VITALS_CARRY_MS: u64 = 5_000;
 
+/// Sustained quiet (no human input, target in front) before NORMAL mode resumes live input.
+/// `AGENTS.md` sets "at least 3 s of sustained quiet after mouse movement".
+const RESUME_QUIET_MS: u64 = 3_000;
+
 /// Evaluates whether resident observed vitals are still within the 5-second carry window
 /// (`RESIDENT_VITALS_CARRY_MS`, owner decision 2026-12-03, audit E-010) across two distinct clock
 /// domains (never subtracting across unrelated clocks):
@@ -1336,6 +1340,19 @@ impl RustJobDeckHost {
         F: Fn() -> u64 + Send + Sync + 'static,
     {
         self.host_clock_ms = Some(Box::new(clock));
+        self
+    }
+
+    /// Tests only: drive live input through `backend` instead of the OS.
+    #[cfg(test)]
+    fn with_live_backend(
+        mut self,
+        backend: std::sync::Arc<dyn crate::safe_input_actuator::RawInputBackend>,
+    ) -> Self {
+        self.live_actuator = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            backend,
+            crate::safe_input_actuator::SafeActuatorConfig::default(),
+        );
         self
     }
 
@@ -2537,6 +2554,74 @@ impl RustJobDeckHost {
             || self.ll_hook_state.human_takeover.load(Ordering::Acquire)
     }
 
+    /// NORMAL-mode guarded resume before live input (`AGENTS.md`, runtime boundaries). Human input
+    /// or focus loss pauses dispatch; it resumes once `hwnd` is in front and there has been no
+    /// human input for [`RESUME_QUIET_MS`], all within the request's `wait_for_focus_ms` budget
+    /// (default 60 s, at most 5 min). The owner breaks focus to relay messages during live runs
+    /// (2026-12-09), so a latch that never clears made every run die on the first glance away.
+    ///
+    /// Never resumes: the Escape hard stop, an explicit host pause or stop, a request with
+    /// `"resume": "safe"`, or a host without an injected clock. Returns `Ok(true)` if it waited
+    /// and resumed, `Ok(false)` if nothing was latched. Callers re-verify target identity and the
+    /// latches afterwards (`live_dispatch_refusal`), so a resume never skips those checks.
+    fn guarded_resume(&self, hwnd: u64, parsed: &serde_json::Value) -> Result<bool, String> {
+        use std::sync::atomic::Ordering;
+        const REFUSED: &str = "ll-hook-takeover-or-hard-stop";
+        let st = &self.ll_hook_state;
+        if st.hard_stop.load(Ordering::Acquire) || self.stopped || self.paused {
+            return Err(REFUSED.into());
+        }
+        if !st.human_takeover.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let safe = parsed.get("resume").and_then(|v| v.as_str()) == Some("safe");
+        let Some(clock) = self.host_clock_ms.as_ref().filter(|_| !safe) else {
+            return Err(REFUSED.into());
+        };
+        let budget = parsed
+            .get("wait_for_focus_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(60_000)
+            .min(300_000);
+        let start = clock();
+        let mut quiet_from = start;
+        eprintln!(
+            "deck_pipe_server: paused for human input or focus loss; resuming after {RESUME_QUIET_MS} ms quiet with the target in front (budget {budget} ms)"
+        );
+        loop {
+            let now = clock();
+            let elapsed = now.saturating_sub(start);
+            if elapsed >= budget {
+                return Err(format!(
+                    "{REFUSED}: no {RESUME_QUIET_MS} ms quiet within {budget} ms"
+                ));
+            }
+            // Input since the last look restarts the quiet period.
+            if st.human_takeover.swap(false, Ordering::AcqRel) {
+                st.mouse_activity.store(false, Ordering::Release);
+                st.explicit_takeover.store(false, Ordering::Release);
+                quiet_from = now;
+            }
+            // Wait (bounded) until the target is in front; a wait means focus was away, which
+            // also restarts the quiet period.
+            self.live_actuator
+                .wait_for_foreground_and_countdown(hwnd, budget - elapsed, 100, clock, || {
+                    self.stopped || self.paused || st.hard_stop.load(Ordering::Acquire)
+                })
+                .map_err(|e| format!("{REFUSED}: {e:?}"))?;
+            let after = clock();
+            if after.saturating_sub(now) > 400 {
+                quiet_from = after;
+            }
+            if !st.human_takeover.load(Ordering::Acquire)
+                && after.saturating_sub(quiet_from) >= RESUME_QUIET_MS
+            {
+                eprintln!("deck_pipe_server: resumed after {} ms", after - start);
+                return Ok(true);
+            }
+        }
+    }
+
     /// Why live input may not go to `hwnd` under `manifest`: the window's process must satisfy the
     /// manifest's build pin at dispatch time, and the latches are read again after that check.
     fn live_dispatch_refusal(
@@ -2575,12 +2660,25 @@ impl RustJobDeckHost {
             return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" })
                 .to_string();
         }
-        if self.ll_latched() {
-            return serde_json::json!({
-                "ok": false,
-                "error": "ll-hook-takeover-or-hard-stop"
-            })
-            .to_string();
+        // Live trials take the NORMAL guarded resume before any frame is taken; dry runs send
+        // nothing and refuse on any latch as before.
+        let live_req = !parsed
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let gate_hwnd = parsed
+            .get("hwnd")
+            .and_then(|v| v.as_u64())
+            .or(self.connected_hwnd)
+            .unwrap_or(0);
+        let latch_err = if live_req {
+            self.guarded_resume(gate_hwnd, parsed).err()
+        } else {
+            self.ll_latched()
+                .then(|| "ll-hook-takeover-or-hard-stop".to_string())
+        };
+        if let Some(e) = latch_err {
+            return serde_json::json!({ "ok": false, "error": e }).to_string();
         }
         let mode_raw = parsed
             .get("mode")
@@ -4586,15 +4684,12 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
                         .to_string();
                 }
-                if self
-                    .ll_hook_state
-                    .hard_stop
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    || self
-                        .ll_hook_state
-                        .human_takeover
-                        .load(std::sync::atomic::Ordering::Acquire)
-                {
+                let wants_live = !parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                // A dry run sends nothing, so it never waits: it refuses on any latch as before.
+                if !wants_live && self.ll_latched() {
                     return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
                 }
                 if self.lease.is_none() {
@@ -4608,6 +4703,11 @@ impl RustJobDeckHost {
                     .unwrap_or(0);
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+                }
+                if wants_live {
+                    if let Err(e) = self.guarded_resume(hwnd, &parsed) {
+                        return serde_json::json!({ "ok": false, "error": e }).to_string();
+                    }
                 }
                 let action_id = parsed
                     .get("action_id")
@@ -4794,7 +4894,11 @@ impl RustJobDeckHost {
                 if self.stopped || self.paused || self.lease.is_none() {
                     return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
                 }
-                if self.ll_latched() {
+                let look_live = !parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if !look_live && self.ll_latched() {
                     return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
                 }
                 let hwnd = parsed
@@ -4804,6 +4908,11 @@ impl RustJobDeckHost {
                     .unwrap_or(0);
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+                }
+                if look_live {
+                    if let Err(e) = self.guarded_resume(hwnd, &parsed) {
+                        return serde_json::json!({ "ok": false, "error": e }).to_string();
+                    }
                 }
                 let dx = parsed.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 let dy = parsed.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
@@ -9397,12 +9506,12 @@ impl RustJobDeckHost {
                         &before, width, height, label, &stack,
                     )
                 };
-                let ([fx, fy], provenance) = match resolved {
+                let ([mut fx, mut fy], provenance) = match resolved {
                     Ok(r) => r,
                     Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
                 };
                 if !dry_run {
-                    if self.stopped || self.paused || self.lease.is_none() || self.ll_latched() {
+                    if self.stopped || self.paused || self.lease.is_none() {
                         return serde_json::json!({
                             "ok": false,
                             "error": "host-not-leased-or-halted-for-live-menu-hop"
@@ -9414,6 +9523,51 @@ impl RustJobDeckHost {
                         .and_then(|v| v.as_u64())
                         .or(self.connected_hwnd)
                         .unwrap_or(0);
+                    match self.guarded_resume(hwnd, &parsed) {
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                        // The screen may have changed while paused: find the button again on
+                        // a fresh frame rather than click where it used to be.
+                        #[cfg(windows)]
+                        Ok(true) if host_frames => {
+                            let Some(ref cap) = self.wgc_capturer else {
+                                return serde_json::json!({ "ok": false, "error": "wgc-capturer-not-open" })
+                                    .to_string();
+                            };
+                            let fresh = match cap.grab_fresh_frame_with_timeout(2_000) {
+                                Ok((Some(fr), _)) => fr,
+                                Ok((None, _)) => {
+                                    return serde_json::json!({ "ok": false, "error": "no-fresh-before-frame" })
+                                        .to_string()
+                                }
+                                Err(e) => {
+                                    return serde_json::json!({ "ok": false, "error": e })
+                                        .to_string()
+                                }
+                            };
+                            match crate::calibration_runner::resolve_menu_label_frame_center_with_stack(
+                                &fresh.bgra,
+                                fresh.width,
+                                fresh.height,
+                                label,
+                                &stack,
+                            ) {
+                                Ok(([x, y], _)) => (fx, fy) = (x, y),
+                                Err(e) => {
+                                    return serde_json::json!({ "ok": false, "error": format!("after resume: {e}") })
+                                        .to_string()
+                                }
+                            }
+                            save_frame(
+                                "menu_hop_before_resumed",
+                                &fresh.bgra,
+                                fresh.width,
+                                fresh.height,
+                            );
+                        }
+                        Ok(_) => {}
+                    }
                     let slug = parsed
                         .get("slug")
                         .and_then(|v| v.as_str())
@@ -9434,10 +9588,26 @@ impl RustJobDeckHost {
                         now_ms,
                         5_000,
                     );
+                    // `fx, fy` are capture-frame pixels (title bar included); the click needs
+                    // client pixels. Refuse rather than click at an unconverted point.
+                    #[cfg(windows)]
+                    let Some((cx, cy)) =
+                        crate::safe_input_actuator::SendInputScanCodeBackend::capture_frame_to_client(
+                            hwnd, fx as i32, fy as i32,
+                        )
+                    else {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "could not map the frame point to client pixels; no click sent"
+                        })
+                        .to_string();
+                    };
+                    #[cfg(not(windows))]
+                    let (cx, cy) = (fx as i32, fy as i32);
                     if let Err(err) = self.live_actuator.dispatch_long_hover_client_click(
                         hwnd,
-                        fx as i32,
-                        fy as i32,
+                        cx,
+                        cy,
                         &lease_tok,
                         now_ms,
                         || self.stopped || self.paused || self.ll_latched(),
@@ -11462,6 +11632,72 @@ mod tests {
             explicit,
             parse_hud_calib_rois(CALIB, W, H, Some(2)).unwrap()
         );
+    }
+
+    /// A host whose clock advances 50 ms per read and whose live input goes to a mock that
+    /// reports `fg` as the foreground window.
+    fn resume_test_host(
+        dir: &std::path::Path,
+        fg: Option<u64>,
+    ) -> (
+        RustJobDeckHost,
+        std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
+    ) {
+        let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+        mock.set_foreground(fg);
+        let t = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let host = RustJobDeckHost::open(dir, None, None, 0)
+            .unwrap()
+            .with_monotonic_clock(move || t.fetch_add(50, std::sync::atomic::Ordering::Relaxed))
+            .with_live_backend(mock);
+        let st = host.ll_hook_state();
+        (host, st)
+    }
+
+    #[test]
+    fn normal_mode_resumes_after_quiet_with_the_target_in_front() {
+        use std::sync::atomic::Ordering;
+        let dir = tempfile::tempdir().unwrap();
+        let (host, st) = resume_test_host(dir.path(), Some(0x42));
+        // Nothing latched: no wait.
+        assert_eq!(host.guarded_resume(0x42, &serde_json::json!({})), Ok(false));
+        // Mouse movement and a key press (the owner relaying a message) pause, then resume.
+        st.record_mouse(0);
+        st.record_keyboard(0x41, 0);
+        assert_eq!(host.guarded_resume(0x42, &serde_json::json!({})), Ok(true));
+        assert!(!st.human_takeover.load(Ordering::Acquire));
+        assert!(!st.explicit_takeover.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn hard_stop_safe_mode_lost_focus_and_no_clock_never_resume() {
+        use std::sync::atomic::Ordering;
+        let dir = tempfile::tempdir().unwrap();
+        // Escape is terminal.
+        let (host, st) = resume_test_host(dir.path(), Some(0x42));
+        st.record_keyboard(crate::ll_input_hooks::VK_ESCAPE, 0);
+        assert!(host.guarded_resume(0x42, &serde_json::json!({})).is_err());
+        assert!(st.hard_stop.load(Ordering::Acquire));
+        // SAFE never resumes, and leaves the latch set.
+        let dir2 = tempfile::tempdir().unwrap();
+        let (host, st) = resume_test_host(dir2.path(), Some(0x42));
+        st.record_mouse(0);
+        assert!(host
+            .guarded_resume(0x42, &serde_json::json!({ "resume": "safe" }))
+            .is_err());
+        assert!(st.human_takeover.load(Ordering::Acquire));
+        // The target never comes back to the front: refused within the budget.
+        let dir3 = tempfile::tempdir().unwrap();
+        let (host, st) = resume_test_host(dir3.path(), Some(0x99));
+        st.record_mouse(0);
+        assert!(host
+            .guarded_resume(0x42, &serde_json::json!({ "wait_for_focus_ms": 2_000 }))
+            .is_err());
+        // Without an injected clock the host cannot time a quiet period, so it refuses.
+        let dir4 = tempfile::tempdir().unwrap();
+        let bare = RustJobDeckHost::open(dir4.path(), None, None, 0).unwrap();
+        bare.ll_hook_state().record_mouse(0);
+        assert!(bare.guarded_resume(0x42, &serde_json::json!({})).is_err());
     }
 
     #[cfg(windows)]
