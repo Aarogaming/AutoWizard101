@@ -21,7 +21,7 @@ The board is an organizer, not a background execution service. It cannot launch 
 
 | Area | Current home | Boundary |
 | --- | --- | --- |
-| Desktop runtime, Win32 capture/input, scheduler and packaged host | `ProjectMaelstrom/` | C# is the shipped runtime anchor and owns live dispatch policy. |
+| Desktop runtime, Win32 capture/input, scheduler and packaged host | `crates/maelstrom-platform/`, `crates/maelstrom-ide/`, `scripts/build_desktop_rust.ps1` | Rust is the sole runtime and packaged host after the 2026-12-05 cut-over; see `docs/CSHARP_RETIREMENT_20261205.md`. |
 | Navigation geometry, influences, planning, qualification, location and prompts | `MaelstromNavigation/src/` | Canonical Rust core; pure and caller-supplied, with no live input. |
 | Navigation compatibility bridges | `MaelstromNavigation/bridge/csharp/`, `MaelstromNavigation/bridge/python/`, `tools/mn_ffi.py` | Thin compatibility surfaces; not independent navigation authorities. |
 | Rust systems and JSON C ABI | `crates/maelstrom-core/`, `crates/maelstrom-w101/`, `crates/maelstrom-reflex/`, `crates/maelstrom-platform/`, `crates/maelstrom-fallback/`, `crates/maelstrom-ffi/` | Native engines and host adapters; maturity varies by module. |
