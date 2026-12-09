@@ -66,6 +66,12 @@ pub trait RawInputBackend: Send + Sync {
         ))
     }
     fn is_window_foreground(&self, hwnd: u64) -> bool;
+    /// Whether this backend can send `key_code` at all. The actuator checks it before marking a
+    /// key held: a key that can never be sent would otherwise stay "held" with no possible
+    /// release, so the lease could not be released (P-14, 2026-12-09, F13 had no scan code).
+    fn can_send_key(&self, _key_code: u32) -> bool {
+        true
+    }
 }
 
 /// Dual-dispatch mode separating hardware scan codes (`Locomotion`/`RawGame`) from
@@ -279,6 +285,10 @@ impl RawInputBackend for SendInputScanCodeBackend {
 
     fn is_window_foreground(&self, hwnd: u64) -> bool {
         WindowsRawBackend.is_window_foreground(hwnd)
+    }
+
+    fn can_send_key(&self, key_code: u32) -> bool {
+        vk_to_scancode(key_code).is_some()
     }
 }
 
@@ -1286,6 +1296,15 @@ impl InputActuator for FailSafeInputActuator {
             s.active_lease_generation != 0
                 && s.revoked_lease_generation >= s.active_lease_generation
         };
+        // A key the backend can never send is refused before it is tracked as held; otherwise
+        // its release could never succeed and the lease could never be released.
+        if let InputEvent::KeyDown { key_code } | InputEvent::KeyPress { key_code } = event {
+            if !self.backend.can_send_key(*key_code) {
+                return Err(PlatformError::ActuationFailed(format!(
+                    "No scan code mapping for virtual key 0x{key_code:X}; nothing sent"
+                )));
+            }
+        }
         let result = match event {
             InputEvent::KeyDown { key_code } => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1901,6 +1920,61 @@ mod tests {
             actuator.release_all_keys().is_err(),
             "release_all_keys must propagate failed release"
         );
+    }
+
+    #[test]
+    fn a_key_the_backend_cannot_send_is_refused_without_being_left_held() {
+        // P-14 live (2026-12-09): F13 (0x7C) has no scan code; the old path tracked it as held,
+        // its release could never be sent, and the lease release then failed.
+        struct NoF13Backend;
+        impl RawInputBackend for NoF13Backend {
+            fn post_key_down(&self, _: u64, k: u32) -> Result<(), PlatformError> {
+                if k == 0x7C {
+                    Err(PlatformError::ActuationFailed("no scan code".into()))
+                } else {
+                    Ok(())
+                }
+            }
+            fn post_key_up(&self, h: u64, k: u32) -> Result<(), PlatformError> {
+                self.post_key_down(h, k)
+            }
+            fn post_mouse_move(&self, _: u64, _: i32, _: i32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_mouse_down(&self, _: u64, _: u8, _: i32, _: i32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn post_mouse_up(&self, _: u64, _: u8, _: i32, _: i32) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn is_window_foreground(&self, _: u64) -> bool {
+                true
+            }
+            fn can_send_key(&self, k: u32) -> bool {
+                k != 0x7C
+            }
+        }
+        let actuator = FailSafeInputActuator::new_with_backend(
+            Arc::new(NoF13Backend),
+            SafeActuatorConfig {
+                auto_release_on_error: false,
+                min_sleep_clamp_ms: 0,
+                ..SafeActuatorConfig::default()
+            },
+        );
+        for ev in [
+            InputEvent::KeyDown { key_code: 0x7C },
+            InputEvent::KeyPress { key_code: 0x7C },
+        ] {
+            assert!(actuator.dispatch_event(0x1001, &ev).is_err());
+            assert!(actuator.is_clean(), "{ev:?} left the key held");
+        }
+        assert!(actuator.release_all_keys().is_ok());
+        // A sendable key still works and is released.
+        actuator
+            .dispatch_event(0x1001, &InputEvent::KeyPress { key_code: 0x57 })
+            .unwrap();
+        assert!(actuator.is_clean());
     }
 
     #[test]

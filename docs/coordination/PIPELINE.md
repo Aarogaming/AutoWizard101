@@ -273,6 +273,8 @@ Gemini draft: none (audit E-015)
 Claude revision:
 - Relative look now reads the Escape and takeover latches; live manifest action, leaf sequence and relative look check the target process against the pack pin at dispatch.
 - Open for Gemini: E-015c (self-agreeing multiview, constant timings), E-015d (operation IDs reused across restarts).
+- Claude 2026-12-09: ran live with the new `examples/input_fixture.rs` window (P14-FIXTURE-20261209). (a), (b) and (c) pass. The run found that a Verified key with no scan code (F13) was tracked as held but never sent, so the lease could not be released. Fixed: `RawInputBackend::can_send_key`, checked before a key is tracked.
+- Open for Gemini: in `actuate-manifest-action`, the "only pre-focus takeover may wait for focus" branch can never run, because the arm returns on any takeover at its top. It fails closed, so it is safe, but either delete the branch or move the top check.
 Live test request:
 - Build: HEAD at or after `b70cce3a`, release runner.
 - Target and scope: private hidden or disposable Windows fixture only; no game. Scratch data and games directories with a pack pinned to the fixture's own SHA-256 and one Verified key binding.
