@@ -5,7 +5,21 @@
 //! process, installs a daemon, calls a public WAN endpoint, or grants actuation authority. All
 //! results are advisory `Candidate` input for `steward_provider::validate_and_clamp_steward_job_card`.
 
+use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
 use maelstrom_core::privacy_gate::{is_egress_permitted, EgressPolicy};
+
+/// This module's registry, stacked into the platform data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.inference.local-chat",
+        inputs: &["endpoint-spec", "system-prompt", "gbnf-grammar"],
+        outputs: &["advisory-inference-reply"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;

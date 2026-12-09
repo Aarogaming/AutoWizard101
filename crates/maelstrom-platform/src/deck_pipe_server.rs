@@ -7315,8 +7315,16 @@ impl RustJobDeckHost {
                                 frame, envelope,
                             );
                             let bytes = report.encode_xusb();
+                            self.publish_host_action_receipt(
+                                None,
+                                "virtual-gamepad-report",
+                                true,
+                                true,
+                                "Observe-only XUSB report encoded; no device dispatched",
+                            );
                             serde_json::json!({
                                 "ok": true, "observe_only": true,
+                                "capability": crate::virtual_gamepad::REGISTRY.provides[0].capability,
                                 "backend": "unavailable", "backend_available": false,
                                 "report": report, "xusb_bytes": bytes.to_vec(),
                             })
@@ -7363,10 +7371,21 @@ impl RustJobDeckHost {
                     egress_policy: EgressPolicy::LocalOnly,
                 };
                 match endpoint.validate() {
-                    Ok(addr) => serde_json::json!({
-                        "ok": true, "observe_only": true, "endpoint": addr.to_string(),
-                    })
-                    .to_string(),
+                    Ok(addr) => {
+                        self.publish_host_action_receipt(
+                            None,
+                            "local-inference-probe",
+                            true,
+                            true,
+                            "Observe-only endpoint validated; no HTTP request sent",
+                        );
+                        serde_json::json!({
+                            "ok": true, "observe_only": true,
+                            "capability": crate::local_inference_transport::REGISTRY.provides[0].capability,
+                            "endpoint": addr.to_string(),
+                        })
+                        .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }

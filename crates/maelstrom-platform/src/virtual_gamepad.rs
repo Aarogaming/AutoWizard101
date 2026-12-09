@@ -6,8 +6,22 @@
 //! A concrete backend must be injected; the default [`UnavailableGamepadBackend`] fails closed.
 //! No game goal is pursued here; reports are candidate control frames only.
 
+use maelstrom_core::data_service::{CallSpec, ModuleRegistry};
 use maelstrom_core::privacy_gate::EgressPolicy;
 use maelstrom_core::wasd_modulator::{SomaticControlFrame, TractionEnvelope};
+
+/// This module's registry, stacked into the platform data service.
+pub const REGISTRY: ModuleRegistry = ModuleRegistry {
+    module: module_path!(),
+    provides: &[CallSpec {
+        capability: "platform.input.virtual-gamepad-report",
+        inputs: &["somatic-frame", "traction-envelope"],
+        outputs: &["gamepad-report", "xusb-report-bytes"],
+        subscribes: &[],
+        publishes: &[],
+    }],
+    calls: &[],
+};
 
 /// XInput-standard `XUSB_REPORT` byte count used by ViGEmBus virtual Xbox controllers.
 pub const XUSB_REPORT_BYTES: usize = 20;

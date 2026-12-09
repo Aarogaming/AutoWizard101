@@ -12,6 +12,46 @@ use maelstrom_core::data_service::{DataTopic, DataTopicMask};
 use maelstrom_platform::data_server::LoopbackBroadcastServer;
 use maelstrom_platform::data_server::MaelstromDataServer;
 
+#[test]
+fn test_virtual_gamepad_and_local_inference_capabilities_are_registered_and_subscribable() {
+    use maelstrom_core::data_service::DataTopic;
+    let mut srv = MaelstromDataServer::new("build-test");
+
+    let gamepad_cap = maelstrom_platform::virtual_gamepad::REGISTRY.provides[0].capability;
+    let inference_cap =
+        maelstrom_platform::local_inference_transport::REGISTRY.provides[0].capability;
+
+    assert!(srv.categorized.modules().resolve(gamepad_cap).is_some());
+    assert!(srv.categorized.modules().resolve(inference_cap).is_some());
+    let actions = srv.categorized.actions();
+    assert!(actions
+        .registered_capabilities
+        .iter()
+        .any(|c| c == gamepad_cap));
+    assert!(actions
+        .registered_capabilities
+        .iter()
+        .any(|c| c == inference_cap));
+
+    // Publishing the Actions domain notifies topic subscribers with the registered capability list.
+    let rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Actions));
+    let _initial = rx.try_recv().expect("initial Actions snapshot");
+    let mut next = srv.categorized.actions().clone();
+    next.last_receipt_action = Some("virtual-gamepad-test".to_string());
+    let encoded = serde_json::to_string(&next).expect("encode Actions domain");
+    let (revision, notified) = srv
+        .publish_domain_json_with_delivery(DataTopic::Actions as u32, &encoded)
+        .expect("publish Actions domain");
+    assert!(revision > 0);
+    assert!(notified > 0);
+    let pushed = rx.try_recv().expect("Actions notification after publish");
+    assert!(pushed.actions.is_some());
+    assert!(pushed
+        .actions
+        .as_ref()
+        .is_some_and(|a| a.registered_capabilities.iter().any(|c| c == gamepad_cap)));
+}
+
 #[cfg(feature = "w101-builtin")]
 #[test]
 fn test_w101_default_preseeds_knowledge_and_governance() {
