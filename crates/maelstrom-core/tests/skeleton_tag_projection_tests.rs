@@ -133,3 +133,125 @@ fn dodge_score_text_gives_no_numeric_tag() {
         .keys()
         .all(|k| !k.starts_with("/ui/hud/score#")));
 }
+
+/// Minecraft's entity array, end to end on pack data alone: bytes decode by the memory
+/// profile's collection spec, the lexicon's collection mount turns each record into an
+/// instance under the occupants node, and the instances project as soft-path tags with a
+/// count. A fresh, shorter list removes instances, and a stale sync takes them all out.
+#[test]
+fn occupant_instances_come_from_pack_data_and_leave_when_stale() {
+    use maelstrom_core::logical_contract::LogicalKey;
+    use maelstrom_core::memory_plane::{decode_collection_records, MemoryPlaneProfile};
+
+    let games = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minecraft");
+    let profile = MemoryPlaneProfile::from_json(
+        &std::fs::read_to_string(games.join("memory-bindings.json")).unwrap(),
+    )
+    .unwrap();
+    let key = "world.occupants.hitboxes";
+    let spec = &profile.collections[&LogicalKey::new(key).unwrap()];
+
+    let mut buf = vec![0u8; 0x98 * 3];
+    let mut put = |rec: usize, word: usize, v: f32| {
+        let at = rec * 0x98 + word * 4;
+        buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    for (rec, x) in [(0usize, 10.0f32), (1, 20.0)] {
+        for (w, v) in [
+            (0, x),
+            (1, -60.0),
+            (2, 5.0),
+            (3, x + 0.9),
+            (4, -59.1),
+            (5, 5.9),
+        ] {
+            put(rec, w, v);
+        }
+        put(rec, 12, 0.1);
+    }
+    let records = decode_collection_records(spec, &buf);
+    assert_eq!(records.len(), 2);
+
+    let mut w = world("minecraft");
+    w.sync_collection_instances(key, &records, SEC).unwrap();
+    let t = tags(&w, SEC);
+    let count = skeleton_tag_name("/world/active_zone/occupants", "live.count");
+    assert_eq!(t.get(&count), Some(&2.0), "{t:?}");
+    let second_min = skeleton_tag_name(
+        "/world/active_zone/occupants/live-1",
+        "backend.spatial.aabb_min",
+    );
+    assert_eq!(t.get(&format!("{second_min}.x")), Some(&20.0));
+    let vel = skeleton_tag_name(
+        "/world/active_zone/occupants/live-0",
+        "backend.spatial.velocity3d",
+    );
+    assert!((t[&format!("{vel}.x")] - 0.1).abs() < 1e-6);
+
+    // One creature left the list: its instance leaves the world.
+    w.sync_collection_instances(key, &records[..1], 2 * SEC)
+        .unwrap();
+    let t = tags(&w, 2 * SEC);
+    assert_eq!(t.get(&count), Some(&1.0));
+    assert!(!t
+        .keys()
+        .any(|k| k.starts_with("/world/active_zone/occupants/live-1")));
+    assert!(w
+        .entity_by_path("/world/active_zone/occupants/live-1")
+        .is_none());
+
+    // No sync for longer than the age limit: no count and no instance tags.
+    let t = tags(&w, 10 * SEC);
+    assert!(!t.contains_key(&count));
+    assert!(!t
+        .keys()
+        .any(|k| k.starts_with("/world/active_zone/occupants/live-")));
+
+    // A backwards sync and an unmounted key are refused.
+    assert!(w.sync_collection_instances(key, &records, SEC).is_err());
+    assert!(w
+        .sync_collection_instances("world.nothing", &records, 3 * SEC)
+        .is_err());
+    // W101 and Dodge declare no collection mount yet, so nothing reads this key there.
+    assert!(world("dodge")
+        .sync_collection_instances(key, &records, SEC)
+        .is_err());
+}
+
+/// Collection mounts are refused when they would read memory in a mode that forbids it,
+/// store a field under a non-backend label, or hang under a node the presets never create.
+#[test]
+fn malformed_collection_mounts_are_refused() {
+    let raw = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minecraft/lexicon.json"),
+    )
+    .unwrap();
+    for (from, to) in [
+        (
+            r#""backend.spatial.velocity3d""#,
+            r#""obs.vital.health_ratio""#,
+        ),
+        (
+            r#""instance_prefix": "live""#,
+            r#""instance_prefix": "live-1""#,
+        ),
+        (
+            r#""parent_skeleton_path": "/world/active_zone/occupants","#,
+            r#""parent_skeleton_path": "/world/nowhere","#,
+        ),
+    ] {
+        let bad = raw.replacen(from, to, 1);
+        assert_ne!(bad, raw, "case did not apply: {to}");
+        let built = GameLexiconPack::from_json(&bad).and_then(|p| ShadowEcsWorld::from_pack(&p));
+        assert!(built.is_err(), "accepted: {to}");
+    }
+    // Save-only mode: the memory backend mount and the collection mount are both refused.
+    let save_only = raw.replacen(
+        r#""mode": "memory_and_ui_tree""#,
+        r#""mode": "save_and_package_only""#,
+        1,
+    );
+    assert!(GameLexiconPack::from_json(&save_only)
+        .and_then(|p| p.validate())
+        .is_err());
+}

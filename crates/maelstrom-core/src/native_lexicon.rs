@@ -172,6 +172,9 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("backend.vital.secondary_ratio", NativeNamespace::Backend),
     ("backend.spatial.pose3d", NativeNamespace::Backend),
     ("backend.spatial.yaw_rad", NativeNamespace::Backend),
+    ("backend.spatial.aabb_min", NativeNamespace::Backend),
+    ("backend.spatial.aabb_max", NativeNamespace::Backend),
+    ("backend.spatial.velocity3d", NativeNamespace::Backend),
     ("backend.world.zone_id", NativeNamespace::Backend),
     ("backend.world.epoch_or_seed", NativeNamespace::Backend),
     ("backend.combat.phase", NativeNamespace::Backend),
@@ -435,6 +438,30 @@ pub struct ProcessAdapterSpec {
     /// Read-only memory, UI-tree, save, and build-drift mounts.
     #[serde(default)]
     pub backend_mounts: Vec<ProcessBackendMountSpec>,
+    /// Record arrays (memory-plane collections) mounted as live instance nodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collection_mounts: Vec<CollectionMountSpec>,
+}
+
+/// Mounts a memory-plane collection (`memory-bindings.json` `collections`) as live instance
+/// nodes `<parent_skeleton_path>/<instance_prefix>-<n>`, one per decoded record, with the
+/// record's fields stored under the named `backend.*` labels. Game-neutral: an entity list,
+/// a projectile list and a hazard list all mount the same way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionMountSpec {
+    /// Game-local mount identifier.
+    pub mount_id: String,
+    /// Collection key in the pack's memory profile.
+    pub collection_key: LogicalKey,
+    /// Existing skeleton node the instances hang under.
+    pub parent_skeleton_path: String,
+    /// Instance segment prefix (`[A-Za-z0-9_]`).
+    pub instance_prefix: String,
+    /// Record field name to the `backend.*` label it is stored under.
+    pub field_labels: BTreeMap<String, NativeLabel>,
+    /// Qualification trust status.
+    pub status: BindingStatus,
 }
 
 /// Recursive child node inside a branching [`ArchetypeBlueprint`].
@@ -794,6 +821,47 @@ impl GameLexiconPack {
                     return Err(format!(
                         "backend_mount '{}' violates read-only Marionette boundary ('{banned}')",
                         b.mount_id
+                    ));
+                }
+            }
+        }
+
+        let mut seen_collections: Vec<&str> = Vec::new();
+        for c in &self.marionette_process.collection_mounts {
+            if self.marionette_process.mode != ProcessAdapterMode::MemoryAndUiTree {
+                return Err(format!(
+                    "collection_mount '{}' reads memory but adapter mode is {:?}",
+                    c.mount_id, self.marionette_process.mode
+                ));
+            }
+            if c.mount_id.trim().is_empty() || seen_collections.contains(&c.mount_id.as_str()) {
+                return Err(format!(
+                    "collection_mount '{}' empty or duplicated",
+                    c.mount_id
+                ));
+            }
+            seen_collections.push(c.mount_id.as_str());
+            validate_skeleton_path(&c.parent_skeleton_path)?;
+            if c.instance_prefix.is_empty()
+                || !c
+                    .instance_prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err(format!(
+                    "collection_mount '{}' instance_prefix must be [A-Za-z0-9_]+",
+                    c.mount_id
+                ));
+            }
+            if c.field_labels.is_empty() {
+                return Err(format!("collection_mount '{}' maps no fields", c.mount_id));
+            }
+            for label in c.field_labels.values() {
+                if label.namespace() != NativeNamespace::Backend {
+                    return Err(format!(
+                        "collection_mount '{}' field label '{}' must be backend.*",
+                        c.mount_id,
+                        label.as_str()
                     ));
                 }
             }
@@ -1516,6 +1584,9 @@ pub struct ShadowEcsWorld {
     path_index: BTreeMap<String, EntityId>,
     archetypes: BTreeMap<String, ArchetypeBlueprint>,
     verb_bindings: BTreeMap<CapabilityVerb, Vec<String>>,
+    collection_mounts: Vec<CollectionMountSpec>,
+    /// Per collection mount: (timestamp of the last sync, its live instance nodes).
+    collection_live: BTreeMap<String, (u64, Vec<EntityId>)>,
 }
 
 /// Serializable inspection summary produced by [`INSPECT_LEXICON_PACK`].
@@ -1579,6 +1650,8 @@ impl ShadowEcsWorld {
             path_index: BTreeMap::new(),
             archetypes: pack.archetypes.clone(),
             verb_bindings: pack.verb_bindings.clone(),
+            collection_mounts: pack.marionette_process.collection_mounts.clone(),
+            collection_live: BTreeMap::new(),
         };
 
         // Always spawn the two canonical root branches: `/world` and `/ui`.
@@ -1637,6 +1710,15 @@ impl ShadowEcsWorld {
                 .get_mut(&id)
                 .ok_or_else(|| "missing entity for indexed path".to_string())?;
             node.process_mounts.push(b.clone());
+        }
+
+        for c in &world.collection_mounts {
+            if !world.path_index.contains_key(&c.parent_skeleton_path) {
+                return Err(format!(
+                    "collection_mount '{}' targets non-existent skeleton path '{}'",
+                    c.mount_id, c.parent_skeleton_path
+                ));
+            }
         }
 
         for (arch_id, arch) in &pack.archetypes {
@@ -2916,7 +2998,26 @@ impl ShadowEcsWorld {
     pub fn project_path_tags(&self, now_ns: u64, max_age_ns: u64) -> Vec<(String, f64)> {
         let mut out = Vec::new();
         let fresh = |ts: u64| now_ns.saturating_sub(ts) <= max_age_ns;
+        // Collection instances live only as long as their last sync is fresh; each fresh mount
+        // also gives `<parent>#<prefix>.count` so a rung can ask whether any instance exists.
+        let mut stale_instances = BTreeSet::new();
+        for m in &self.collection_mounts {
+            match self.collection_live.get(&m.mount_id) {
+                Some((ts, ids)) if fresh(*ts) => out.push((
+                    skeleton_tag_name(
+                        &m.parent_skeleton_path,
+                        &format!("{}.count", m.instance_prefix),
+                    ),
+                    ids.len() as f64,
+                )),
+                Some((_, ids)) => stale_instances.extend(ids.iter().copied()),
+                None => {}
+            }
+        }
         for node in self.entities.values() {
+            if stale_instances.contains(&node.id) {
+                continue;
+            }
             if let Some(r) = node
                 .surface_reading
                 .as_ref()
@@ -2954,6 +3055,81 @@ impl ShadowEcsWorld {
             }
         }
         out
+    }
+}
+
+impl ShadowEcsWorld {
+    /// Replaces the live instances of every collection mount reading `collection_key` with one
+    /// node per record (`<parent>/<prefix>-<n>`), storing each mapped field under its
+    /// `backend.*` label. Previous instances are removed first, so a creature that left the
+    /// list leaves the world. Returns the number of instances per mount. Fails on a backwards
+    /// timestamp, an unmounted key, or more records than a collection may decode.
+    pub fn sync_collection_instances(
+        &mut self,
+        collection_key: &str,
+        records: &[BTreeMap<String, LogicalValue>],
+        timestamp_ns: u64,
+    ) -> Result<usize, String> {
+        let mounts: Vec<CollectionMountSpec> = self
+            .collection_mounts
+            .iter()
+            .filter(|m| m.collection_key.as_str() == collection_key)
+            .cloned()
+            .collect();
+        if mounts.is_empty() {
+            return Err(format!("no collection_mount reads '{collection_key}'"));
+        }
+        if records.len() > crate::memory_plane::MAX_COLLECTION_RECORDS {
+            return Err(format!(
+                "{} records exceed {}",
+                records.len(),
+                crate::memory_plane::MAX_COLLECTION_RECORDS
+            ));
+        }
+        for m in &mounts {
+            if let Some((prev, _)) = self.collection_live.get(&m.mount_id) {
+                if timestamp_ns < *prev {
+                    return Err(format!(
+                        "backward collection timestamp on '{}': {timestamp_ns} < {prev}",
+                        m.mount_id
+                    ));
+                }
+            }
+            if let Some((_, old)) = self.collection_live.remove(&m.mount_id) {
+                for id in old {
+                    self.remove_leaf(id);
+                }
+            }
+            let mut ids = Vec::with_capacity(records.len());
+            for (i, rec) in records.iter().enumerate() {
+                let path = format!("{}/{}-{i}", m.parent_skeleton_path, m.instance_prefix);
+                let id = self.ensure_node(&path, &[], None)?;
+                let node = self
+                    .entities
+                    .get_mut(&id)
+                    .ok_or_else(|| "missing collection instance node".to_string())?;
+                for (field, label) in &m.field_labels {
+                    if let Some(v) = rec.get(field) {
+                        v.validate()?;
+                        node.properties.insert(*label, v.clone());
+                    }
+                }
+                ids.push(id);
+            }
+            self.collection_live
+                .insert(m.mount_id.clone(), (timestamp_ns, ids));
+        }
+        Ok(records.len())
+    }
+
+    /// Removes a childless node from the tree and its parent's child list.
+    fn remove_leaf(&mut self, id: EntityId) {
+        if let Some(node) = self.entities.remove(&id) {
+            self.path_index.remove(&node.path);
+            if let Some(parent) = node.parent.and_then(|p| self.entities.get_mut(&p)) {
+                parent.children.retain(|c| *c != id);
+            }
+        }
     }
 }
 #[cfg(test)]

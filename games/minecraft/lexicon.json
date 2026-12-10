@@ -139,6 +139,20 @@
   },
   "marionette_process": {
     "mode": "memory_and_ui_tree",
+    "collection_mounts": [
+      {
+        "mount_id": "mc.mem.occupants",
+        "collection_key": "world.occupants.hitboxes",
+        "parent_skeleton_path": "/world/active_zone/occupants",
+        "instance_prefix": "live",
+        "field_labels": {
+          "min": "backend.spatial.aabb_min",
+          "max": "backend.spatial.aabb_max",
+          "velocity": "backend.spatial.velocity3d"
+        },
+        "status": "Candidate"
+      }
+    ],
     "backend_mounts": [
       {
         "mount_id": "mc.mem.player_pose",

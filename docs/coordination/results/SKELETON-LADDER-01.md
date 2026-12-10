@@ -26,6 +26,16 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
   - `scan_skeleton_ladder_decides_over_a_pack_skeleton_under_observe`;
   - platform lib 381 passed. The 1 failure is the shared tree's untracked `deck_pipe_server/tile_goal`, which belongs to another worker and is not in the gate snapshot.
 
+## Next commit: occupant instances from pack data
+- `crates/maelstrom-core/src/native_lexicon.rs`:
+  - three game-neutral labels: `backend.spatial.aabb_min`, `backend.spatial.aabb_max`, `backend.spatial.velocity3d`;
+  - `ProcessAdapterSpec.collection_mounts` (`CollectionMountSpec`), validated: memory mode only, backend labels only, an existing parent path, a `[A-Za-z0-9_]` prefix;
+  - `ShadowEcsWorld::sync_collection_instances` replaces a mount's instances from decoded records;
+  - `project_path_tags` gives `<parent>#<prefix>.count` and drops instances whose sync is stale.
+- `crates/maelstrom-core/src/engine_profiler.rs`: the new field added to one struct literal.
+- `games/minecraft/lexicon.json`: collection mount `mc.mem.occupants` puts the entity array on `/world/active_zone/occupants/live-<n>`.
+- Tests: `skeleton_tag_projection_tests` 6/6; `native_lexicon` lib 8/8; verify-packs PASS; verify-pack-references PASS; platform lib 381 passed (the 1 failure is `tile_goal`, as above).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

@@ -232,6 +232,7 @@ impl EngineFamilyProfiler {
             marionette_process: ProcessAdapterSpec {
                 mode: process_mode,
                 backend_mounts: Vec::new(),
+                collection_mounts: Vec::new(),
             },
             archetypes: BTreeMap::new(),
             verb_bindings: BTreeMap::new(),
