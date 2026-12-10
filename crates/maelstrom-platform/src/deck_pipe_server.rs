@@ -4056,6 +4056,66 @@ impl RustJobDeckHost {
                 .map(|&a| serde_json::json!({ "addr": format!("0x{a:X}"), "xyz": scanner.read_triple(a) }))
                 .collect()
         };
+        if op == "pointers" {
+            // Backward pointer search from the surviving candidates to a pointer stored in
+            // the executable; each path found is followed forward now and kept only if it
+            // lands on an address that still reads as the screen's position.
+            let Some((p, cands)) = self.mem_scan.clone() else {
+                return fail("no candidates; run op first and next".into());
+            };
+            if p != pid {
+                return fail("candidates belong to another process".into());
+            }
+            let Some(module) = scanner.main_module() else {
+                return fail("main module not found".into());
+            };
+            let depth = parsed
+                .get("levels")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(3)
+                .clamp(1, 4) as usize;
+            let max_off = parsed
+                .get("max_offset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(ms::MAX_FIELD_OFFSET);
+            let mut levels: Vec<Vec<ms::PointerHit>> = Vec::new();
+            let mut targets = cands.clone();
+            let mut sizes = Vec::new();
+            for _ in 0..depth {
+                let hits = scanner.pointers_to(&targets, max_off);
+                sizes.push(hits.len());
+                targets = hits.iter().map(|h| h.at).collect();
+                levels.push(hits);
+                if targets.is_empty() {
+                    break;
+                }
+            }
+            let paths = ms::assemble_paths(&levels, module, 64);
+            let verified: Vec<serde_json::Value> = paths
+                .iter()
+                .filter_map(|path| {
+                    let lands = scanner.follow(module.0, path)?;
+                    let xyz = scanner.read_triple(lands)?;
+                    cands.binary_search(&lands).ok()?;
+                    Some(serde_json::json!({
+                        "rva": format!("0x{:X}", path.rva),
+                        "offsets": path.offsets.iter().map(|o| format!("0x{o:X}")).collect::<Vec<_>>(),
+                        "lands": format!("0x{lands:X}"),
+                        "xyz": xyz,
+                    }))
+                })
+                .collect();
+            return serde_json::json!({
+                "ok": true,
+                "op": "pointers",
+                "module_base": format!("0x{:X}", module.0),
+                "module_size": module.1,
+                "level_hits": sizes,
+                "paths_found": paths.len(),
+                "paths_verified": verified,
+            })
+            .to_string();
+        }
         if op == "show" {
             let cands = self
                 .mem_scan

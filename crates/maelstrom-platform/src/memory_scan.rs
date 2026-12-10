@@ -102,6 +102,111 @@ pub fn refine(
         .collect()
 }
 
+/// Furthest a field may sit from the start of the object a pointer leads to, when searching
+/// pointer paths backwards (game objects are a few KB; 4 KB covers a component's fields).
+pub const MAX_FIELD_OFFSET: u64 = 0x1000;
+/// Most pointer hits one backward level keeps.
+pub const MAX_POINTER_HITS: usize = 200_000;
+
+/// One step of a pointer path: memory at `at` holds a pointer `value`, and `value + offset`
+/// is the address one level closer to the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PointerHit {
+    pub at: u64,
+    pub value: u64,
+    pub offset: u64,
+}
+
+/// Appends a [`PointerHit`] for every 8-byte-aligned `u64` in `buf` (mapped at `base`) whose
+/// value lies at most `max_off` below some address in `targets` (sorted ascending); the
+/// offset is to the nearest target at or above it. Stops at `cap` entries.
+/// hot_path
+pub fn match_pointers(
+    buf: &[u8],
+    base: u64,
+    targets: &[u64],
+    max_off: u64,
+    cap: usize,
+    out: &mut Vec<PointerHit>,
+) {
+    let (Some(&lo), Some(&hi)) = (targets.first(), targets.last()) else {
+        return;
+    };
+    let lo = lo.saturating_sub(max_off);
+    let mut at = (8 - (base % 8) as usize) % 8;
+    while at + 8 <= buf.len() && out.len() < cap {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&buf[at..at + 8]);
+        let v = u64::from_le_bytes(b);
+        if v >= lo && v <= hi {
+            let i = targets.partition_point(|&t| t < v);
+            if let Some(&t) = targets.get(i) {
+                if t - v <= max_off {
+                    out.push(PointerHit {
+                        at: base + at as u64,
+                        value: v,
+                        offset: t - v,
+                    });
+                }
+            }
+        }
+        at += 8;
+    }
+}
+
+/// A static pointer path: read the pointer at `module_base + rva`, add `offsets[0]`, read the
+/// pointer there, add the next offset, and so on; after the last offset the address is the
+/// target. Valid across restarts as long as the executable is the same build.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PointerPath {
+    pub rva: u64,
+    pub offsets: Vec<u64>,
+    pub target: u64,
+}
+
+/// Paths from the module to a target, from backward levels: `levels[0]` holds pointers to the
+/// targets, `levels[1]` pointers to `levels[0]` hits, and so on. A hit stored inside
+/// `module` (`(base, size)`) starts a path; it is followed forward level by level down to a
+/// target. At most `cap` paths, shortest first.
+pub fn assemble_paths(
+    levels: &[Vec<PointerHit>],
+    module: (u64, u64),
+    cap: usize,
+) -> Vec<PointerPath> {
+    let in_module = |a: u64| a >= module.0 && a < module.0 + module.1;
+    let mut out = Vec::new();
+    for (depth, level) in levels.iter().enumerate() {
+        for start in level.iter().filter(|h| in_module(h.at)) {
+            let mut offsets = vec![start.offset];
+            let mut addr = start.value + start.offset;
+            let mut ok = true;
+            for below in levels[..depth].iter().rev() {
+                match below.iter().find(|h| h.at == addr) {
+                    Some(h) => {
+                        offsets.push(h.offset);
+                        addr = h.value + h.offset;
+                    }
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                out.push(PointerPath {
+                    rva: start.at - module.0,
+                    offsets,
+                    target: addr,
+                });
+                if out.len() >= cap {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A read-only scanning handle on one process.
 #[cfg(windows)]
 pub struct ProcessScanner {
@@ -219,6 +324,88 @@ impl ProcessScanner {
         })
     }
 
+    /// The main executable's image range `(base, size)`: a pointer stored in here is static,
+    /// the start of a path that survives a restart (module base plus a fixed offset).
+    pub fn main_module(&self) -> Option<(u64, u64)> {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::System::ProcessStatus::{
+            EnumProcessModulesEx, GetModuleInformation, LIST_MODULES_DEFAULT, MODULEINFO,
+        };
+        let mut hmod = HMODULE::default();
+        let mut needed = 0u32;
+        let mut info = MODULEINFO::default();
+        // SAFETY: one-element module array and a correctly sized MODULEINFO; the handle has
+        // query and read rights; the first module listed is the main executable.
+        unsafe {
+            EnumProcessModulesEx(
+                self.handle,
+                &mut hmod,
+                std::mem::size_of::<HMODULE>() as u32,
+                &mut needed,
+                LIST_MODULES_DEFAULT,
+            )
+            .ok()?;
+            GetModuleInformation(
+                self.handle,
+                hmod,
+                &mut info,
+                std::mem::size_of::<MODULEINFO>() as u32,
+            )
+            .ok()?;
+        }
+        Some((
+            info.lpBaseOfDll as usize as u64,
+            u64::from(info.SizeOfImage),
+        ))
+    }
+
+    /// One backward level: every pointer in writable memory to at most `max_off` below an
+    /// address in `targets`. Same bounds as [`Self::first_scan`].
+    pub fn pointers_to(&self, targets: &[u64], max_off: u64) -> Vec<PointerHit> {
+        let mut sorted = targets.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut hits = Vec::new();
+        let mut scanned = 0u64;
+        let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
+        'outer: for (base, size) in self.writable_regions() {
+            let mut off = 0u64;
+            while off < size {
+                if scanned >= SCAN_BUDGET_BYTES || hits.len() >= MAX_POINTER_HITS {
+                    break 'outer;
+                }
+                let n = (size - off).min(SCAN_CHUNK_BYTES as u64) as usize;
+                if self.read_into(base + off, &mut buf[..n]) {
+                    match_pointers(
+                        &buf[..n],
+                        base + off,
+                        &sorted,
+                        max_off,
+                        MAX_POINTER_HITS,
+                        &mut hits,
+                    );
+                }
+                scanned += n as u64;
+                off += n as u64;
+            }
+        }
+        hits
+    }
+
+    /// Follows `path` from the module base now: the address it leads to, if every pointer
+    /// on the way is readable.
+    pub fn follow(&self, module_base: u64, path: &PointerPath) -> Option<u64> {
+        let mut addr = module_base + path.rva;
+        for off in &path.offsets {
+            let mut b = [0u8; 8];
+            if !self.read_into(addr, &mut b) {
+                return None;
+            }
+            addr = u64::from_le_bytes(b).checked_add(*off)?;
+        }
+        Some(addr)
+    }
+
     /// The current triple at `addr`.
     pub fn read_triple(&self, addr: u64) -> Option<[f32; 3]> {
         let mut b = [0u8; 12];
@@ -329,5 +516,41 @@ mod tests {
             &mut hits,
         );
         assert_eq!(hits.len(), 7);
+    }
+
+    /// Two levels back from a target, a pointer stored in the module yields the path
+    /// module+rva -> +0x10 -> +0x48 -> target; a heap-only chain yields none.
+    #[test]
+    fn a_static_pointer_path_is_assembled_back_to_the_module() {
+        let target = 0x5000_0048u64;
+        let mut mem = vec![0u8; 64];
+        // object at 0x5000_0000 (heap); its holder at 0x6000_0010 points to it.
+        mem[0..8].copy_from_slice(&0x5000_0000u64.to_le_bytes());
+        let mut l0 = Vec::new();
+        match_pointers(&mem, 0x6000_0010, &[target], MAX_FIELD_OFFSET, 10, &mut l0);
+        assert_eq!(
+            l0,
+            vec![PointerHit {
+                at: 0x6000_0010,
+                value: 0x5000_0000,
+                offset: 0x48
+            }]
+        );
+        // the module (0x1000_0000, 0x10000) holds at +0x2000 a pointer to the holder's base.
+        let l1 = vec![PointerHit {
+            at: 0x1000_2000,
+            value: 0x6000_0000,
+            offset: 0x10,
+        }];
+        let paths = assemble_paths(&[l0.clone(), l1], (0x1000_0000, 0x10000), 10);
+        assert_eq!(
+            paths,
+            vec![PointerPath {
+                rva: 0x2000,
+                offsets: vec![0x10, 0x48],
+                target
+            }]
+        );
+        assert!(assemble_paths(&[l0], (0x1000_0000, 0x10000), 10).is_empty());
     }
 }
