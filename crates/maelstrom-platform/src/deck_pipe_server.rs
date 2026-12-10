@@ -1081,6 +1081,9 @@ pub struct RustJobDeckHost {
     selected_workspace: Option<String>,
     /// Marionette `mem-scan` state: the scanned process id and the addresses still matching.
     mem_scan: Option<(u32, Vec<u64>)>,
+    /// Marionette `mem-scan entities`: the process id and the located first hitbox record,
+    /// reused while it still holds a valid record.
+    entity_array: Option<(u32, u64)>,
     /// In-memory cache of `(slug, AdapterManifest, Option<hud-calib.json raw>)` for the selected
     /// workspace so 60 Hz `run_bounded_tick` calls avoid reparsing `manifest.json` and
     /// `hud-calib.json` from disk every frame. Invalidated on workspace selection/pin/promote.
@@ -1272,6 +1275,7 @@ impl RustJobDeckHost {
             preflight_owner: None,
             selected_workspace: None,
             mem_scan: None,
+            entity_array: None,
             cached_pack: None,
             audio_loopback_pid: None,
             audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
@@ -4056,16 +4060,66 @@ impl RustJobDeckHost {
                 .map(|&a| serde_json::json!({ "addr": format!("0x{a:X}"), "xyz": scanner.read_triple(a) }))
                 .collect()
         };
-        if op == "pointers" {
-            // Backward pointer search from the surviving candidates to a pointer stored in
-            // the executable; each path found is followed forward now and kept only if it
-            // lands on an address that still reads as the screen's position.
-            let Some((p, cands)) = self.mem_scan.clone() else {
-                return fail("no candidates; run op first and next".into());
+        if op == "dump" {
+            // Raw view of up to 4 KB at `addr`: each 4-byte word as f32 and u32, for working
+            // out an entity record's layout (health, type id, pointers) by hand.
+            let Some(addr) = parsed
+                .get("addr")
+                .and_then(|v| v.as_str())
+                .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            else {
+                return fail("addr (hex string) required".into());
             };
-            if p != pid {
-                return fail("candidates belong to another process".into());
+            let len = parsed
+                .get("len")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(256)
+                .min(4096) as usize
+                & !3;
+            let mut buf = vec![0u8; len];
+            if !scanner.read_into(addr, &mut buf) {
+                return fail(format!("0x{addr:X} unreadable"));
             }
+            let words: Vec<serde_json::Value> = buf
+                .chunks_exact(4)
+                .enumerate()
+                .map(|(i, w)| {
+                    let b = [w[0], w[1], w[2], w[3]];
+                    let f = f32::from_le_bytes(b);
+                    serde_json::json!({
+                        "off": format!("0x{:X}", i * 4),
+                        "f32": if f.is_finite() && f.abs() < 1e7 && (f == 0.0 || f.abs() > 1e-4) { Some(f) } else { None },
+                        "u32": u32::from_le_bytes(b),
+                    })
+                })
+                .collect();
+            return serde_json::json!({ "ok": true, "addr": format!("0x{addr:X}"), "words": words }).to_string();
+        }
+        if op == "pointers" {
+            // Backward pointer search to a pointer stored in the executable, from `targets`
+            // (hex addresses, e.g. the start of an entity array) or else from the surviving
+            // scan candidates; each path is followed forward now and kept only if it lands
+            // on one of those addresses.
+            let explicit: Option<Vec<u64>> =
+                parsed.get("targets").and_then(|t| t.as_array()).map(|a| {
+                    let mut v: Vec<u64> = a
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .filter_map(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+                        .collect();
+                    v.sort_unstable();
+                    v
+                });
+            let cands = match (explicit, self.mem_scan.clone()) {
+                (Some(t), _) if !t.is_empty() => t,
+                (_, Some((p, c))) if p == pid => c,
+                _ => {
+                    return fail(
+                        "no targets and no candidates of this process; run op first and next"
+                            .into(),
+                    )
+                }
+            };
             let Some(module) = scanner.main_module() else {
                 return fail("main module not found".into());
             };
@@ -4113,6 +4167,285 @@ impl RustJobDeckHost {
                 "level_hits": sizes,
                 "paths_found": paths.len(),
                 "paths_verified": verified,
+                "first_level": levels.first().map(|l| l.iter().take(32).map(|h| serde_json::json!({"at": format!("0x{:X}", h.at), "value": format!("0x{:X}", h.value), "offset": format!("0x{:X}", h.offset)})).collect::<Vec<_>>()).unwrap_or_default(),
+            })
+            .to_string();
+        }
+        // Where `area` centres: an explicit `center` [x,y,z]; else a static pointer path
+        // (`path`: {rva, offsets} hex strings, as `pointers` reports it) followed now; else the
+        // screen position. Memory needs no focus, so a paused game can still be read.
+        let center = |host: &Self, scanner: &ms::ProcessScanner| -> Result<[f32; 3], String> {
+            if let Some(c) = parsed
+                .get("center")
+                .and_then(|v| serde_json::from_value::<[f32; 3]>(v.clone()).ok())
+            {
+                return Ok(c);
+            }
+            let hex = |v: &serde_json::Value| {
+                v.as_str()
+                    .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            };
+            if let Some(p) = parsed.get("path") {
+                let rva = p.get("rva").and_then(hex).ok_or("path.rva missing")?;
+                let offsets: Vec<u64> = p
+                    .get("offsets")
+                    .and_then(|o| o.as_array())
+                    .map(|a| a.iter().filter_map(hex).collect())
+                    .unwrap_or_default();
+                let (base, _) = scanner.main_module().ok_or("main module not found")?;
+                let path = ms::PointerPath {
+                    rva,
+                    offsets,
+                    target: 0,
+                };
+                let at = scanner
+                    .follow(base, &path)
+                    .ok_or("pointer path unreadable")?;
+                return scanner
+                    .read_triple(at)
+                    .ok_or_else(|| "position unreadable".to_string());
+            }
+            let read: serde_json::Value =
+                serde_json::from_str(&host.handle_read_position(parsed)).unwrap_or_default();
+            read.get("xyz")
+                .and_then(|v| serde_json::from_value::<[i32; 3]>(v.clone()).ok())
+                .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+                .ok_or_else(|| "screen position not read (both frames must agree)".to_string())
+        };
+        if op == "area" {
+            // Every position triple within `radius` blocks of the screen position (y within
+            // `y_below`/`y_above`), grouped into clusters: entity component arrays show up as
+            // clusters with a fixed stride. Read-only; candidates for `next` are untouched.
+            let r = parsed
+                .get("radius")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(48.0) as f32;
+            let below = parsed
+                .get("y_below")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(3.0) as f32;
+            let above = parsed
+                .get("y_above")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(4.0) as f32;
+            let c = match center(self, &scanner) {
+                Ok(c) => c,
+                Err(e) => return fail(e),
+            };
+            let area = ms::TripleBounds {
+                lo: [c[0] - r, c[1] - below, c[2] - r],
+                hi: [c[0] + r, c[1] + above, c[2] + r],
+            };
+            let (hits, bytes, regions) = scanner.first_scan(&area);
+            let mut clusters = ms::cluster_hits(
+                &hits,
+                parsed
+                    .get("max_gap")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0x400),
+            );
+            clusters.sort_by_key(|k| std::cmp::Reverse(k.count));
+            let top: Vec<serde_json::Value> = clusters
+                .iter()
+                .take(
+                    parsed
+                        .get("clusters")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(24) as usize,
+                )
+                .map(|k| {
+                    let samples: Vec<_> = hits
+                        .iter()
+                        .filter(|&&a| a >= k.start && a <= k.end)
+                        .take(8)
+                        .map(|&a| serde_json::json!([format!("0x{a:X}"), scanner.read_triple(a)]))
+                        .collect();
+                    serde_json::json!({
+                        "start": format!("0x{:X}", k.start),
+                        "count": k.count,
+                        "stride": format!("0x{:X}", k.stride),
+                        "samples": samples,
+                    })
+                })
+                .collect();
+            return serde_json::json!({
+                "ok": true,
+                "op": "area",
+                "center": c,
+                "hits": hits.len(),
+                "clusters_total": clusters.len(),
+                "bytes_scanned": bytes,
+                "regions": regions,
+                "clusters": top,
+            })
+            .to_string();
+        }
+        if op == "entities" {
+            // Bedrock's per-entity hitbox array, found from a static pointer path to its
+            // first record (`path`, as `pointers` reports it) or an explicit `addr`; each
+            // record gives the feet position, box size and velocity, and the codex
+            // (`<games>/<slug>/entities.json`) names the kinds whose collision box (or a baby's,
+            // at half size) matches. The size narrows the kind; it does not prove it.
+            let hex = |v: &serde_json::Value| {
+                v.as_str()
+                    .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            };
+            let start = if let Some(a) = parsed.get("addr").and_then(hex) {
+                a
+            } else if let Some(p) = parsed.get("path") {
+                let Some(rva) = p.get("rva").and_then(hex) else {
+                    return fail("path.rva missing".into());
+                };
+                let offsets: Vec<u64> = p
+                    .get("offsets")
+                    .and_then(|o| o.as_array())
+                    .map(|a| a.iter().filter_map(hex).collect())
+                    .unwrap_or_default();
+                let Some((base, _)) = scanner.main_module() else {
+                    return fail("main module not found".into());
+                };
+                match scanner.follow(
+                    base,
+                    &ms::PointerPath {
+                        rva,
+                        offsets,
+                        target: 0,
+                    },
+                ) {
+                    Some(a) => a,
+                    None => return fail("pointer path unreadable".into()),
+                }
+            } else {
+                // No address given: reuse this session's located array if it still holds
+                // records, else locate it by content around the player (one full area scan).
+                let stride = parsed
+                    .get("stride")
+                    .and_then(|v| v.as_u64())
+                    .map(|s| s as usize)
+                    .unwrap_or(ms::BEDROCK_HITBOX_STRIDE);
+                let still_valid = |a: u64| {
+                    let mut b = vec![0u8; stride];
+                    scanner.read_into(a, &mut b) && ms::parse_hitbox_records(&b, stride).len() == 1
+                };
+                match self.entity_array {
+                    Some((p, a))
+                        if p == pid
+                            && !parsed
+                                .get("relocate")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false)
+                            && still_valid(a) =>
+                    {
+                        a
+                    }
+                    _ => {
+                        let c = match center(self, &scanner) {
+                            Ok(c) => c,
+                            Err(e) => return fail(e),
+                        };
+                        let r = parsed
+                            .get("radius")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(64.0) as f32;
+                        let area = ms::TripleBounds {
+                            lo: [c[0] - r, c[1] - 4.0, c[2] - r],
+                            hi: [c[0] + r, c[1] + 4.0, c[2] + r],
+                        };
+                        let (hits, _, _) = scanner.first_scan(&area);
+                        let found = ms::locate_hitbox_array(&hits, stride, 2, |a, len| {
+                            let mut b = vec![0u8; len];
+                            scanner.read_into(a, &mut b).then_some(b)
+                        });
+                        let Some((a, _)) = found else {
+                            return fail(format!(
+                                "no hitbox array among {} triples near the player",
+                                hits.len()
+                            ));
+                        };
+                        self.entity_array = Some((pid, a));
+                        a
+                    }
+                }
+            };
+            let stride = parsed
+                .get("stride")
+                .and_then(|v| v.as_u64())
+                .map(|s| s as usize)
+                .unwrap_or(ms::BEDROCK_HITBOX_STRIDE);
+            let max = parsed
+                .get("max")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(256)
+                .min(1024) as usize;
+            let mut buf = vec![0u8; stride * max];
+            let mut got = 0;
+            for chunk in buf.chunks_mut(stride * 16) {
+                if !scanner.read_into(start + got as u64, chunk) {
+                    break;
+                }
+                got += chunk.len();
+            }
+            let records = ms::parse_hitbox_records(&buf[..got], stride);
+            let slug = parsed
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .unwrap_or("minecraft");
+            let codex: Vec<(String, [f64; 2])> = self
+                .mcp
+                .games_dir()
+                .and_then(|g| std::fs::read_to_string(g.join(slug).join("entities.json")).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v.get("entries").and_then(|e| e.as_array()).cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|e| {
+                    let id = e
+                        .get("id")?
+                        .as_str()?
+                        .trim_start_matches("minecraft:")
+                        .to_string();
+                    let b = e.get("collision_box")?.as_array()?;
+                    Some((id, [b.first()?.as_f64()?, b.get(1)?.as_f64()?]))
+                })
+                .collect();
+            // Tolerance: the box is stored as f32 corners, so sizes carry ~1e-6 error; 0.011
+            // still separates neighbouring vanilla sizes (e.g. 0.6x1.8 player vs 0.6x1.9 zombie).
+            let kinds = |w: f64, h: f64| -> Vec<String> {
+                let near = |a: f64, b: f64| (a - b).abs() < 0.011;
+                let mut k: Vec<String> = codex
+                    .iter()
+                    .filter(|(_, s)| near(s[0], w) && near(s[1], h))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                k.extend(
+                    codex
+                        .iter()
+                        .filter(|(_, s)| near(s[0] / 2.0, w) && near(s[1] / 2.0, h))
+                        .map(|(id, _)| format!("baby {id}")),
+                );
+                k
+            };
+            let list: Vec<serde_json::Value> = records
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let [w, h] = r.size();
+                    serde_json::json!({
+                        "slot": i,
+                        "feet": r.feet(),
+                        "size": [w, h],
+                        "velocity": r.velocity,
+                        "kinds": kinds(w as f64, h as f64),
+                    })
+                })
+                .collect();
+            return serde_json::json!({
+                "ok": true,
+                "op": "entities",
+                "start": format!("0x{start:X}"),
+                "count": list.len(),
+                "codex_kinds": codex.len(),
+                "entities": list,
             })
             .to_string();
         }

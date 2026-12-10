@@ -207,6 +207,164 @@ pub fn assemble_paths(
     out
 }
 
+/// A run of nearby hits: addresses within `max_gap` of the previous one. Many entities'
+/// positions stored at a fixed stride in one array (an ECS component pool) show up as one
+/// cluster with a dominant `stride`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HitCluster {
+    pub start: u64,
+    pub end: u64,
+    pub count: usize,
+    /// The most common gap between consecutive hits (0 for a single hit).
+    pub stride: u64,
+}
+
+/// Groups sorted `addrs` into clusters whose consecutive gaps are at most `max_gap`.
+pub fn cluster_hits(addrs: &[u64], max_gap: u64) -> Vec<HitCluster> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < addrs.len() {
+        let mut j = i + 1;
+        while j < addrs.len() && addrs[j] - addrs[j - 1] <= max_gap {
+            j += 1;
+        }
+        let mut gaps: Vec<u64> = addrs[i..j].windows(2).map(|w| w[1] - w[0]).collect();
+        gaps.sort_unstable();
+        let mut stride = 0;
+        let mut best = 0;
+        let mut k = 0;
+        while k < gaps.len() {
+            let mut m = k;
+            while m < gaps.len() && gaps[m] == gaps[k] {
+                m += 1;
+            }
+            if m - k > best {
+                best = m - k;
+                stride = gaps[k];
+            }
+            k = m;
+        }
+        out.push(HitCluster {
+            start: addrs[i],
+            end: addrs[j - 1],
+            count: j - i,
+            stride,
+        });
+        i = j;
+    }
+    out
+}
+
+/// Bytes between consecutive records in Bedrock's per-entity hitbox array (live, 2026-12-09,
+/// Minecraft for Windows: records at +0x20, +0xB8, +0x150, ... of the array block).
+pub const BEDROCK_HITBOX_STRIDE: usize = 0x98;
+
+/// One entity's hitbox record: the axis-aligned box (feet at `min.y`) and its velocity.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct HitboxRecord {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Words 12..15 of the record: per-tick motion (y is gravity, -0.08, on the ground).
+    pub velocity: [f32; 3],
+}
+
+impl HitboxRecord {
+    /// Feet centre: the middle of the box's base.
+    pub fn feet(&self) -> [f32; 3] {
+        [
+            (self.min[0] + self.max[0]) / 2.0,
+            self.min[1],
+            (self.min[2] + self.max[2]) / 2.0,
+        ]
+    }
+    /// `[width, height]`, comparable with the codex `collision_box`.
+    pub fn size(&self) -> [f32; 2] {
+        [self.max[0] - self.min[0], self.max[1] - self.min[1]]
+    }
+}
+
+/// Parses consecutive records from `buf` (the array's first record at offset 0), stopping
+/// at the first that is not a plausible entity box (non-finite, inverted, or wider than 8
+/// blocks): the end of the live entries.
+pub fn parse_hitbox_records(buf: &[u8], stride: usize) -> Vec<HitboxRecord> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 60 <= buf.len() {
+        let v = |i: usize| f32_at(buf, at + 4 * i).unwrap_or(f32::NAN);
+        let rec = HitboxRecord {
+            min: [v(0), v(1), v(2)],
+            max: [v(3), v(4), v(5)],
+            velocity: [v(12), v(13), v(14)],
+        };
+        let [w, h] = rec.size();
+        let ok = rec.min.iter().chain(rec.max.iter()).all(|f| f.is_finite())
+            && w > 0.0
+            && w <= 8.0
+            && h > 0.0
+            && h <= 8.0
+            && (rec.max[2] - rec.min[2]) > 0.0;
+        if !ok {
+            break;
+        }
+        out.push(rec);
+        at += stride;
+    }
+    out
+}
+
+/// Finds the longest run of hitbox records at `stride` among `hits` (addresses of position
+/// triples near the player, from an area scan), by content: each hit is tried as a record's
+/// `min` corner, the run is extended backwards while the previous slot is also a valid
+/// record, then parsed forwards. Returns `(first_record, count)` of the longest run (at
+/// least `min_count`). `read(addr, len)` reads target memory. Works after a restart, where
+/// heap addresses change, because nothing here depends on a remembered address.
+pub fn locate_hitbox_array(
+    hits: &[u64],
+    stride: usize,
+    min_count: usize,
+    mut read: impl FnMut(u64, usize) -> Option<Vec<u8>>,
+) -> Option<(u64, usize)> {
+    let mut best: Option<(u64, usize)> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for &h in hits {
+        // Cheap screen: this slot and the next must both parse.
+        let Some(two) = read(h, stride * 2) else {
+            continue;
+        };
+        if parse_hitbox_records(&two, stride).len() < 2 {
+            continue;
+        }
+        let mut start = h;
+        while start >= stride as u64 {
+            let prev = start - stride as u64;
+            match read(prev, stride) {
+                Some(b) if parse_hitbox_records(&b, stride).len() == 1 => start = prev,
+                _ => break,
+            }
+        }
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut count = 0;
+        let mut at = start;
+        loop {
+            let Some(buf) = read(at, stride * 32) else {
+                break;
+            };
+            let n = parse_hitbox_records(&buf, stride).len();
+            count += n;
+            if n < 32 {
+                break;
+            }
+            at += (stride * 32) as u64;
+        }
+        if count >= min_count && best.is_none_or(|(_, c)| count > c) {
+            best = Some((start, count));
+        }
+    }
+    best
+}
+
 /// A read-only scanning handle on one process.
 #[cfg(windows)]
 pub struct ProcessScanner {
@@ -233,11 +391,23 @@ impl ProcessScanner {
     /// Committed, readable-and-writable, non-guard regions (`(base, size)`): where a running
     /// game keeps changing state. Executable and read-only image pages are skipped.
     pub fn writable_regions(&self) -> Vec<(u64, u64)> {
+        self.regions(false)
+    }
+
+    /// As [`Self::writable_regions`], minus thread stacks: every region of an allocation
+    /// that holds a `PAGE_GUARD` page (how Windows grows a stack). A pointer path through a
+    /// stack frame holds only while that frame lives, so static-path searches skip them.
+    pub fn heap_regions(&self) -> Vec<(u64, u64)> {
+        self.regions(true)
+    }
+
+    fn regions(&self, skip_stacks: bool) -> Vec<(u64, u64)> {
         use windows::Win32::System::Memory::{
             VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_READWRITE,
             PAGE_WRITECOPY,
         };
         let mut out = Vec::new();
+        let mut stacks = std::collections::BTreeSet::new();
         let mut addr: usize = 0;
         loop {
             let mut mbi = MEMORY_BASIC_INFORMATION::default();
@@ -257,18 +427,24 @@ impl ProcessScanner {
             let base = mbi.BaseAddress as usize;
             let size = mbi.RegionSize;
             let prot = mbi.Protect.0;
+            if mbi.State == MEM_COMMIT && prot & PAGE_GUARD.0 != 0 {
+                stacks.insert(mbi.AllocationBase as usize as u64);
+            }
             if mbi.State == MEM_COMMIT
                 && prot & PAGE_GUARD.0 == 0
                 && (prot & (PAGE_READWRITE.0 | PAGE_WRITECOPY.0)) != 0
             {
-                out.push((base as u64, size as u64));
+                out.push((base as u64, size as u64, mbi.AllocationBase as usize as u64));
             }
             match base.checked_add(size) {
                 Some(next) if next > addr => addr = next,
                 _ => break,
             }
         }
-        out
+        out.into_iter()
+            .filter(|(_, _, alloc)| !skip_stacks || !stacks.contains(alloc))
+            .map(|(b, s, _)| (b, s))
+            .collect()
     }
 
     /// Reads `buf.len()` bytes at `addr`; `false` if any part is unreadable.
@@ -368,7 +544,7 @@ impl ProcessScanner {
         let mut hits = Vec::new();
         let mut scanned = 0u64;
         let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
-        'outer: for (base, size) in self.writable_regions() {
+        'outer: for (base, size) in self.heap_regions() {
             let mut off = 0u64;
             while off < size {
                 if scanned >= SCAN_BUDGET_BYTES || hits.len() >= MAX_POINTER_HITS {
@@ -447,7 +623,7 @@ pub fn install_entries(exe: &std::path::Path) -> Vec<String> {
     let Some(dir) = exe.parent() else {
         return out;
     };
-    let mut push_dir =
+    let push_dir =
         |d: &std::path::Path, out: &mut Vec<String>, depth: u8| -> Vec<std::path::PathBuf> {
             let mut subdirs = Vec::new();
             if let Ok(rd) = std::fs::read_dir(d) {
@@ -552,5 +728,62 @@ mod tests {
             }]
         );
         assert!(assemble_paths(&[l0], (0x1000_0000, 0x10000), 10).is_empty());
+    }
+
+    /// Five positions at a 0x90 stride form one cluster with that stride; a lone far hit is
+    /// its own cluster.
+    #[test]
+    fn entity_positions_at_a_fixed_stride_cluster_together() {
+        let mut a: Vec<u64> = (0..5).map(|i| 0x1000 + i * 0x90).collect();
+        a.push(0x9_0000);
+        let c = cluster_hits(&a, 0x400);
+        assert_eq!(c.len(), 2);
+        assert_eq!((c[0].count, c[0].stride, c[0].start), (5, 0x90, 0x1000));
+        assert_eq!((c[1].count, c[1].stride), (1, 0));
+    }
+
+    /// Two live records are parsed (feet centre, size, velocity); the zeroed slot after them
+    /// ends the walk.
+    #[test]
+    fn hitbox_records_parse_until_the_first_empty_slot() {
+        let s = BEDROCK_HITBOX_STRIDE;
+        let mut mem = vec![0u8; 3 * s];
+        put(&mut mem, 0, [145.05, -60.0, 73.51]);
+        put(&mut mem, 12, [145.95, -59.1, 74.41]);
+        put(&mut mem, 48, [0.0, -0.08, 0.0]);
+        put(&mut mem, s, [93.4, -60.0, 101.18]);
+        put(&mut mem, s + 12, [94.3, -58.13, 102.08]);
+        let r = parse_hitbox_records(&mem, s);
+        assert_eq!(r.len(), 2);
+        let [w, h] = r[0].size();
+        assert!((w - 0.9).abs() < 1e-3 && (h - 0.9).abs() < 1e-3);
+        assert!((r[1].feet()[0] - 93.85).abs() < 1e-3 && r[1].feet()[1] == -60.0);
+        assert_eq!(r[0].velocity[1], -0.08);
+    }
+
+    /// A hit in the middle of a five-record array finds the array's first record and its
+    /// full length; a lone valid box elsewhere loses to it.
+    #[test]
+    fn the_hitbox_array_is_located_from_any_hit_inside_it() {
+        let s = BEDROCK_HITBOX_STRIDE;
+        let base = 0x10_0000u64;
+        let mut mem = vec![0u8; 16 * s];
+        let rec = |mem: &mut Vec<u8>, i: usize, x: f32| {
+            put(mem, i * s, [x, -60.0, 5.0]);
+            put(mem, i * s + 12, [x + 0.9, -59.1, 5.9]);
+        };
+        for i in 2..7 {
+            rec(&mut mem, i, 10.0 + i as f32);
+        }
+        rec(&mut mem, 12, 40.0);
+        let read = |a: u64, len: usize| {
+            let at = a.checked_sub(base)? as usize;
+            Some(mem.get(at..(at + len).min(mem.len()))?.to_vec())
+        };
+        let hits = [base + 4 * s as u64, base + 12 * s as u64];
+        assert_eq!(
+            locate_hitbox_array(&hits, s, 2, read),
+            Some((base + 2 * s as u64, 5))
+        );
     }
 }
