@@ -2973,6 +2973,8 @@ impl RustJobDeckHost {
         );
         // Look steps sent during the hold (`look_during_hold`), reported with the trial.
         let mut looks_sent = 0u32;
+        // What an `aim` look turned toward, reported with the trial.
+        let mut aimed_at: Option<crate::entity_sight::EntityBlob> = None;
         let (binding_key, initial_status): (String, BindingStatus) = if let Some(action_id) = parsed
             .get("action_id")
             .and_then(|v| v.as_str())
@@ -3143,6 +3145,56 @@ impl RustJobDeckHost {
             }
             (action_id.to_string(), b.status)
         } else if let Some(rel) = parsed.get("relative_look") {
+            // `aim`: find what is in view on the before frame (`entity_sight`, superflat
+            // background) and turn to put it on the crosshair: "largest" (usually nearest) or
+            // "nearest" (closest to the crosshair). Nothing in view: nothing is sent.
+            let mut rel = rel.clone();
+            if let Some(how) = rel.get("aim").and_then(|v| v.as_str()) {
+                use crate::entity_sight as es;
+                let blobs = es::entity_blobs_bgra(
+                    &before_bgra,
+                    width,
+                    height,
+                    es::BackgroundModel::Superflat,
+                );
+                let (chx, chy) = es::crosshair(width, height, es::DEFAULT_TITLE_PX);
+                let target = match how {
+                    "nearest" => blobs.iter().min_by(|a, b| {
+                        let d = |e: &es::EntityBlob| (e.cx - chx).hypot(e.cy - chy);
+                        d(a).total_cmp(&d(b))
+                    }),
+                    _ => blobs.first(),
+                };
+                let Some(t) = target.copied() else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "sent": false,
+                        "counted_for_calibration": false,
+                        "error": "aim: nothing in view to aim at",
+                    })
+                    .to_string();
+                };
+                let (adx, ady) = es::counts_to_center(
+                    t.cx,
+                    t.cy,
+                    width,
+                    height,
+                    es::DEFAULT_TITLE_PX,
+                    rel.get("focal_px")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(es::DEFAULT_FOCAL_PX_AT_2560),
+                    rel.get("deg_per_count")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(es::DEFAULT_DEG_PER_COUNT),
+                );
+                rel["dx"] = adx.into();
+                rel["dy"] = ady.into();
+                if rel.get("duration_ms").is_none() {
+                    rel["duration_ms"] = 500.into();
+                }
+                aimed_at = Some(t);
+            }
+            let rel = &rel;
             let dx = rel.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let dy = rel.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             // A zero look moves nothing, so a trial of it measures nothing; counted, it failed
@@ -3403,6 +3455,7 @@ impl RustJobDeckHost {
                 "counted_for_calibration": false,
                 "receipt": null,
                 "looks_sent": looks_sent,
+                "aimed_at": aimed_at,
             });
             if let Some(dir) = evidence_dir.as_ref() {
                 let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -3422,6 +3475,7 @@ impl RustJobDeckHost {
                 "receipt": null,
                 "burst": burst_summary,
                 "looks_sent": looks_sent,
+                "aimed_at": aimed_at,
             });
             if let Some(dir) = evidence_dir.as_ref() {
                 let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -3498,6 +3552,7 @@ impl RustJobDeckHost {
                     "counted_for_calibration": true,
                     "burst": burst_summary,
                     "looks_sent": looks_sent,
+                    "aimed_at": aimed_at,
                 });
                 if let Some(dir) = evidence_dir.as_ref() {
                     let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -8959,6 +9014,36 @@ impl RustJobDeckHost {
                     Err(e) => {
                         serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
                     }
+                }
+            }
+            // Marionette pre-context: from the attached window's own executable, find the
+            // install, compile what its files say about every creature, and write it into the
+            // workspace (`entities.json` + lexicon archetypes). Read-only toward the game.
+            "compile-codex" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("minecraft");
+                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64());
+                let Some(games_dir) = self.mcp.games_dir().map(|p| p.to_path_buf()) else {
+                    return serde_json::json!({ "ok": false, "error": "games_dir not bound" })
+                        .to_string();
+                };
+                if slug.is_empty()
+                    || !slug
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return serde_json::json!({ "ok": false, "error": "slug must be one path component" })
+                        .to_string();
+                }
+                match crate::bedrock_codex::compile_into_workspace(
+                    hwnd,
+                    None,
+                    &games_dir.join(slug),
+                ) {
+                    Ok(v) => v.to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
             "run-card" => self.handle_run_card_trial(&parsed, now_ms),

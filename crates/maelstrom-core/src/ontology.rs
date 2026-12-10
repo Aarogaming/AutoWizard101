@@ -47,6 +47,9 @@ use crate::spatial_index::{EntityKind, SpatialEntity3D, AABB3D};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProvenanceOrigin {
     StaticWadExtract,
+    /// Read from any engine's installed asset files (behaviour packs, archives, data tables)
+    /// by a read-only extractor; carries the source files' hashes (PROP-ASSET-CODEX-01).
+    StaticAssetExtract,
     EmpiricalLiveObservation,
     ManualSeed,
     SyntheticTestFixture,

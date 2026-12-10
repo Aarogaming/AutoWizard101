@@ -107,7 +107,7 @@ pub enum NativeNamespace {
 ///
 /// Every entry is validated as a [`LogicalKey`] and belongs to exactly one [`NativeNamespace`].
 pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
-    // 1. reality.* (20 keys)
+    // 1. reality.* (26 keys)
     ("reality.manifold.zone", NativeNamespace::Reality),
     ("reality.manifold.arena_2d", NativeNamespace::Reality),
     ("reality.entity.player", NativeNamespace::Reality),
@@ -115,6 +115,11 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("reality.entity.hostile", NativeNamespace::Reality),
     ("reality.entity.ally", NativeNamespace::Reality),
     ("reality.entity.collectible", NativeNamespace::Reality),
+    // Combat disposition beyond `hostile`/`ally` (PROP-ASSET-CODEX-01): attacks only once
+    // provoked, never attacks, or neither attacks nor flees (ambient, projectiles, vehicles).
+    ("reality.entity.neutral", NativeNamespace::Reality),
+    ("reality.entity.passive", NativeNamespace::Reality),
+    ("reality.entity.inert", NativeNamespace::Reality),
     ("reality.role.quest_giver", NativeNamespace::Reality),
     ("reality.role.vendor", NativeNamespace::Reality),
     ("reality.tier.mob", NativeNamespace::Reality),
@@ -128,6 +133,9 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("reality.connector.fast_travel", NativeNamespace::Reality),
     ("reality.hazard.aoe", NativeNamespace::Reality),
     ("reality.hazard.projectile", NativeNamespace::Reality),
+    ("reality.hazard.melee", NativeNamespace::Reality),
+    ("reality.hazard.explosion", NativeNamespace::Reality),
+    ("reality.hazard.status_effect", NativeNamespace::Reality),
     ("reality.predicate.in_combat", NativeNamespace::Reality),
     ("reality.predicate.is_loading", NativeNamespace::Reality),
     ("reality.predicate.arrived", NativeNamespace::Reality),
@@ -189,7 +197,7 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("act.communicate.advance_dialogue", NativeNamespace::Act),
     ("act.communicate.dismiss_modal", NativeNamespace::Act),
     ("act.secure.evade_or_retreat", NativeNamespace::Act),
-    // 6. knowledge.* (7 keys — Static domain relations & properties)
+    // 6. knowledge.* (19 keys — Static domain relations & properties)
     ("knowledge.rel.drops_item", NativeNamespace::Knowledge),
     ("knowledge.rel.located_in_zone", NativeNamespace::Knowledge),
     ("knowledge.rel.requires_tool", NativeNamespace::Knowledge),
@@ -200,6 +208,21 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ),
     ("knowledge.prop.stack_limit", NativeNamespace::Knowledge),
     ("knowledge.prop.variant_code", NativeNamespace::Knowledge),
+    // Archetype facts an installed asset states (PROP-ASSET-CODEX-01): the pre-context that
+    // lets a sighting be read like a labelled hitbox (name, health, size, threat). Sizes and
+    // speeds are in the game's own units; list relations are `|`-joined archetype ids.
+    ("knowledge.prop.display_name", NativeNamespace::Knowledge),
+    ("knowledge.prop.health_max", NativeNamespace::Knowledge),
+    ("knowledge.prop.hitbox_width", NativeNamespace::Knowledge),
+    ("knowledge.prop.hitbox_height", NativeNamespace::Knowledge),
+    ("knowledge.prop.move_speed", NativeNamespace::Knowledge),
+    ("knowledge.prop.aggro_radius", NativeNamespace::Knowledge),
+    ("knowledge.prop.attack_damage", NativeNamespace::Knowledge),
+    ("knowledge.prop.harm_modes", NativeNamespace::Knowledge),
+    ("knowledge.rel.targets", NativeNamespace::Knowledge),
+    ("knowledge.rel.targets_when_provoked", NativeNamespace::Knowledge),
+    ("knowledge.rel.avoids", NativeNamespace::Knowledge),
+    ("knowledge.rel.tempted_by", NativeNamespace::Knowledge),
 ];
 
 /// Validated member of [`FROZEN_NATIVE_LEXICON`].

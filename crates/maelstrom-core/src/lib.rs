@@ -41,6 +41,7 @@ pub mod digital_twin;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod engine_profiler;
+pub mod entity_codex;
 pub mod epigenetic_traits;
 pub mod executive_state;
 pub mod external_prior;

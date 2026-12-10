@@ -126,6 +126,13 @@ pub enum VisualTrialGraderKind {
     /// superflat a 200-count look moved the horizon about 500 px while phase matching reported
     /// shifts on the wrong axis (P-48, 2026-12-09). Inconclusive with no horizon in view.
     HorizonShift,
+    /// Something in view (`crate::entity_sight`, superflat background) sits on the crosshair
+    /// in the after frame: an `aim` look landed. Inconclusive with no horizon in view.
+    EntityCentred,
+    /// The creature on the crosshair in the before frame reacted to a hit: it flashed red,
+    /// was knocked back, or is gone. Grades `Attack`; inconclusive when nothing was on the
+    /// crosshair before (nothing to hit).
+    HitReaction,
 }
 
 impl VisualTrialGraderKind {
@@ -143,6 +150,8 @@ impl VisualTrialGraderKind {
             "position_moved" => Ok(Self::PositionMoved),
             "position_rose" => Ok(Self::PositionRose),
             "horizon_shift" | "horizon" => Ok(Self::HorizonShift),
+            "entity_centred" | "entity_centered" => Ok(Self::EntityCentred),
+            "hit_reaction" => Ok(Self::HitReaction),
             other => Err(format!("unsupported visual grader '{other}'")),
         }
     }
@@ -282,6 +291,9 @@ pub fn grade_visual_trial(
                 primary_metric: mag,
             })
         }
+        VisualTrialGraderKind::EntityCentred | VisualTrialGraderKind::HitReaction => Ok(
+            grade_entity_trial(grader, before_bgra, after_bgra, width, height),
+        ),
         VisualTrialGraderKind::HorizonShift => {
             let (a, b) = (
                 horizon_row_bgra(before_bgra, width, height),
@@ -2007,4 +2019,122 @@ mod scene_diff_diagnostic {
             );
         }
     }
+}
+
+/// Margin around the crosshair, as a share of frame width, within which a creature counts as
+/// on it: 1.5% is 38 px on a 2560 client, a little under half a block at four blocks away.
+const CROSSHAIR_MARGIN_SHARE: f64 = 0.015;
+/// Redness rise (mean red minus mean of green and blue) of a creature's region read as the
+/// hit flash: Minecraft tints a hurt mob red for about half a second.
+const HIT_FLASH_REDNESS_RISE: f64 = 12.0;
+/// Centre movement, as a share of frame width, read as knockback.
+const HIT_KNOCKBACK_SHARE: f64 = 0.03;
+
+/// Mean red minus mean of green and blue over a box.
+fn redness(bgra: &[u8], width: u32, b: &crate::entity_sight::EntityBlob) -> f64 {
+    let (mut sum, mut n) = (0f64, 0f64);
+    for y in (b.y..b.y + b.h).step_by(2) {
+        for x in (b.x..b.x + b.w).step_by(2) {
+            let i = ((y * width + x) * 4) as usize;
+            if let Some(px) = bgra.get(i..i + 3) {
+                sum += f64::from(px[2]) - (f64::from(px[0]) + f64::from(px[1])) / 2.0;
+                n += 1.0;
+            }
+        }
+    }
+    sum / n.max(1.0)
+}
+
+/// [`VisualTrialGraderKind::EntityCentred`] and [`VisualTrialGraderKind::HitReaction`].
+fn grade_entity_trial(
+    grader: VisualTrialGraderKind,
+    before: &[u8],
+    after: &[u8],
+    width: u32,
+    height: u32,
+) -> VisualGradeVerdict {
+    use crate::entity_sight as es;
+    let (chx, chy) = es::crosshair(width, height, es::DEFAULT_TITLE_PX);
+    let margin = f64::from(width) * CROSSHAIR_MARGIN_SHARE;
+    let on_crosshair = |b: &es::EntityBlob| {
+        chx >= f64::from(b.x) - margin
+            && chx <= f64::from(b.x + b.w) + margin
+            && chy >= f64::from(b.y) - margin
+            && chy <= f64::from(b.y + b.h) + margin
+    };
+    let seen = |f: &[u8]| es::entity_blobs_bgra(f, width, height, es::BackgroundModel::Superflat);
+    let horizon = |f: &[u8]| horizon_row_bgra(f, width, height).is_some();
+    let verdict = |passed, detail, metric, inconclusive| VisualGradeVerdict {
+        passed,
+        grader,
+        detail,
+        primary_metric: metric,
+        inconclusive,
+        observed_movers: Vec::new(),
+    };
+    let after_blobs = seen(after);
+    if grader == VisualTrialGraderKind::EntityCentred {
+        let nearest = after_blobs
+            .iter()
+            .map(|b| ((b.cx - chx).hypot(b.cy - chy), on_crosshair(b), *b))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        return match nearest {
+            Some((d, on, b)) => verdict(
+                on,
+                format!(
+                    "nearest thing {}x{} at {},{}: centre {d:.0} px from the crosshair, {}",
+                    b.w,
+                    b.h,
+                    b.x,
+                    b.y,
+                    if on { "on it" } else { "off it" }
+                ),
+                d,
+                false,
+            ),
+            None => verdict(
+                false,
+                "nothing in view after the look".into(),
+                0.0,
+                !horizon(after),
+            ),
+        };
+    }
+    // HitReaction: the creature on the crosshair before the click.
+    let Some(target) = seen(before).into_iter().find(|b| on_crosshair(b)) else {
+        return verdict(
+            false,
+            "nothing on the crosshair before the hit".into(),
+            0.0,
+            true,
+        );
+    };
+    let red_before = redness(before, width, &target);
+    let same = after_blobs.iter().min_by(|a, b| {
+        let d = |e: &es::EntityBlob| (e.cx - target.cx).hypot(e.cy - target.cy);
+        d(a).total_cmp(&d(b))
+    });
+    let (passed, detail, metric) = match same {
+        None => (true, "target gone after the hit".to_string(), 0.0),
+        Some(b) => {
+            let moved = (b.cx - target.cx).hypot(b.cy - target.cy);
+            let red_rise = redness(after, width, b) - red_before;
+            let knocked = moved >= f64::from(width) * HIT_KNOCKBACK_SHARE;
+            let flashed = red_rise >= HIT_FLASH_REDNESS_RISE;
+            (
+                knocked || flashed,
+                format!(
+                    "target {}x{} at {},{}: moved {moved:.0} px, redness {red_rise:+.1}{}{}",
+                    target.w,
+                    target.h,
+                    target.x,
+                    target.y,
+                    if knocked { ", knocked back" } else { "" },
+                    if flashed { ", hit flash" } else { "" }
+                ),
+                red_rise,
+            )
+        }
+    };
+    verdict(passed, detail, metric, false)
 }

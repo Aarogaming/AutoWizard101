@@ -283,6 +283,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // `--compile-bedrock-codex --hwnd <attached game window> [--workspace games/minecraft]`
+    // (or `--data-root <install data folder>`): finds the install from the window's own
+    // executable, reads the vanilla behaviour packs read-only, writes entities.json and hangs
+    // the same facts on lexicon.json. The resident host runs the same step as `compile-codex`.
+    if args.iter().any(|a| a == "--compile-bedrock-codex") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let hwnd = match get_flag("--hwnd") {
+            Some(h) => Some(
+                h.parse::<u64>()
+                    .map_err(|_| format!("--hwnd {h}: not a number"))?,
+            ),
+            None => None,
+        };
+        let data_root = get_flag("--data-root").map(std::path::PathBuf::from);
+        let ws = get_flag("--workspace").unwrap_or_else(|| "games/minecraft".into());
+        let summary = maelstrom_platform::bedrock_codex::compile_into_workspace(
+            hwnd,
+            data_root.as_deref(),
+            std::path::Path::new(&ws),
+        )?;
+        println!("{summary}");
+        return Ok(());
+    }
+
     if args.iter().any(|a| a == "--status") {
         print_status();
         return Ok(());

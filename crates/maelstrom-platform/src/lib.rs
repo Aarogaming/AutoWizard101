@@ -79,6 +79,8 @@ pub mod platform_runner;
 pub mod position_hud;
 pub mod position_plausibility;
 pub mod trial_burst;
+pub mod entity_sight;
+pub mod bedrock_codex;
 pub mod remote_gateway;
 pub mod replay_harness;
 pub mod replay_index;

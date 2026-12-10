@@ -81,6 +81,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::dispatch_supervisor::REGISTRY,
     &crate::durable_scheduler::REGISTRY,
     &crate::engine_profiler::REGISTRY,
+    &crate::entity_codex::REGISTRY,
     &crate::external_prior::REGISTRY,
     &crate::folio::REGISTRY,
     &crate::hardware_profile::REGISTRY,
