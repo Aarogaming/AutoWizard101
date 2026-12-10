@@ -53,10 +53,70 @@ pub fn known_local_app_data() -> Result<PathBuf, String> {
     }
 }
 
+/// Beside the shared `game-input.lock`: who holds it. The lock itself is a byte the C# app
+/// also reads, so the holder's identity lives in this separate file; a refused controller reads
+/// it to say who has the game (and until when, for a session hold) instead of a bare "busy".
+pub const HOLDER_FILE: &str = "game-input.holder.json";
+
+/// The holder record this process wrote; removed on drop, and only if it is still ours (a
+/// later holder's record is never deleted).
+#[derive(Debug)]
+struct HolderRecord {
+    path: PathBuf,
+    pid: u32,
+}
+
+impl HolderRecord {
+    fn write(dir: &Path, owner: &str) -> Self {
+        let pid = std::process::id();
+        let path = dir.join(HOLDER_FILE);
+        let _ = std::fs::write(
+            &path,
+            serde_json::json!({ "owner": owner, "pid": pid }).to_string(),
+        );
+        Self { path, pid }
+    }
+}
+
+impl Drop for HolderRecord {
+    fn drop(&mut self) {
+        let ours = read_holder_at(&self.path)
+            .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+            .is_some_and(|p| p == u64::from(self.pid));
+        if ours {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn read_holder_at(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The current holder record under `local_app_data`, if any (it may be stale if a holder
+/// died without cleanup; the lock, not this file, decides who holds the game).
+pub fn current_holder(local_app_data: &Path) -> Option<serde_json::Value> {
+    read_holder_at(&user_lease_dir(local_app_data).join(HOLDER_FILE))
+}
+
+/// " (held by <owner>, pid <n>[, session until unix ms <t>])", or "" when unknown.
+fn holder_suffix(dir: &Path) -> String {
+    let Some(v) = read_holder_at(&dir.join(HOLDER_FILE)) else {
+        return String::new();
+    };
+    let owner = v.get("owner").and_then(|o| o.as_str()).unwrap_or("?");
+    let pid = v.get("pid").and_then(|p| p.as_u64()).unwrap_or(0);
+    match v.get("session_until_unix_ms").and_then(|t| t.as_u64()) {
+        Some(t) => format!(" (held by {owner}, pid {pid}, session until unix ms {t})"),
+        None => format!(" (held by {owner}, pid {pid})"),
+    }
+}
 /// Both leases a live Rust input owner holds. Fields drop in order, so the shared per-user lease is
 /// released first and the data-directory lease after it.
 #[derive(Debug)]
 pub struct UserInputLease {
+    // Dropped first: the record goes before the lock it describes.
+    _holder: Option<HolderRecord>,
     _user: Option<OsGameInputLease>,
     _data: OsGameInputLease,
 }
@@ -78,9 +138,14 @@ impl UserInputLease {
         let user = if same_directory(data_dir, &user_dir) {
             None
         } else {
-            Some(OsGameInputLease::acquire(owner, &user_dir)?)
+            Some(
+                OsGameInputLease::acquire(owner, &user_dir)
+                    .map_err(|e| format!("{e}{}", holder_suffix(&user_dir)))?,
+            )
         };
+        let holder = user.as_ref().map(|_| HolderRecord::write(&user_dir, owner));
         Ok(Self {
+            _holder: holder,
             _user: user,
             _data: data,
         })
@@ -91,6 +156,16 @@ impl UserInputLease {
         self._data.owner()
     }
 
+    /// Records a session hold's end (unix ms, from the host's injected wall clock) in the
+    /// holder file, so a refused controller can say until when the game is taken.
+    pub fn note_session_until(&self, until_unix_ms: Option<u64>) {
+        let Some(h) = &self._holder else { return };
+        let mut v = serde_json::json!({ "owner": self.owner(), "pid": h.pid });
+        if let Some(t) = until_unix_ms {
+            v["session_until_unix_ms"] = serde_json::json!(t);
+        }
+        let _ = std::fs::write(&h.path, v.to_string());
+    }
     /// Returns `true` when a separate per-user lease file is held alongside the data-dir lock.
     pub fn shares_user_lease(&self) -> bool {
         self._user.is_some()
@@ -98,6 +173,7 @@ impl UserInputLease {
 
     /// Explicitly releases the shared per-user lease first, then the data-directory lease.
     pub fn release(self) -> Result<(), String> {
+        drop(self._holder);
         let user_res = match self._user {
             Some(user) => user.release(),
             None => Ok(()),
@@ -168,5 +244,28 @@ mod tests {
         let data = tempfile::tempdir().expect("tempdir");
         assert!(UserInputLease::acquire("runner", Path::new(""), data.path()).is_err());
         assert!(UserInputLease::acquire("runner", Path::new("relative"), data.path()).is_err());
+    }
+
+    /// A refused controller is told who holds the game and until when; the record goes when
+    /// the lease does, so the next holder starts clean.
+    #[test]
+    fn a_refusal_names_the_holder_and_the_record_leaves_with_the_lease() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let a = tempfile::tempdir().expect("tempdir");
+        let b = tempfile::tempdir().expect("tempdir");
+        let held = UserInputLease::acquire("claude-session", base.path(), a.path()).expect("first");
+        held.note_session_until(Some(1_700_000_000_000));
+        let err = UserInputLease::acquire("codex", base.path(), b.path()).expect_err("busy");
+        assert!(err.contains("held by claude-session"), "{err}");
+        assert!(err.contains("session until unix ms 1700000000000"), "{err}");
+        assert_eq!(
+            current_holder(base.path()).and_then(|v| v["owner"].as_str().map(String::from)),
+            Some("claude-session".to_string())
+        );
+        held.release().expect("release");
+        assert!(current_holder(base.path()).is_none());
+        let next = UserInputLease::acquire("codex", base.path(), b.path()).expect("now free");
+        drop(next);
+        assert!(current_holder(base.path()).is_none());
     }
 }

@@ -1056,6 +1056,13 @@ impl HostInputLease {
         }
     }
 
+    /// Writes the session end into the shared holder record (no-op for a data-only lease).
+    fn note_session_until(&self, until_unix_ms: Option<u64>) {
+        if let Self::SharedUser(l) = self {
+            l.note_session_until(until_unix_ms);
+        }
+    }
+
     fn release(self) -> Result<(), String> {
         match self {
             Self::DataOnly(l) => l.release(),
@@ -1063,6 +1070,23 @@ impl HostInputLease {
         }
     }
 }
+
+/// A session hold: one owner keeps the game for a bounded window across its per-batch
+/// `lease-release` calls. Between batches the lease is parked here (`self.lease` is None, so
+/// nothing dispatches) but its locks stay taken, so no other client of this host and no other
+/// host can drive the game until the owner ends the session or it expires. Expiry is checked
+/// on every lease command with the host clock; an idle host keeps the hold until its next
+/// command or until it stops, which also drops the lock.
+struct SessionHold {
+    owner: String,
+    /// Host-clock ms (`handle_command`'s `now_ms`) after which the hold lapses.
+    until_ms: u64,
+    /// The lease while no batch is running; None while the owner holds it in `self.lease`.
+    parked: Option<HostInputLease>,
+}
+
+/// Longest session one `lease-acquire` may ask for (30 min); the owner renews by asking again.
+const MAX_SESSION_HOLD_MS: u64 = 30 * 60 * 1000;
 
 /// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`,
 /// `UserInputLease`/`OsGameInputLease`, persistent `FailSafeInputActuator`, `DispatchSupervisor`,
@@ -1100,6 +1124,8 @@ pub struct RustJobDeckHost {
     audio_pump: Option<crate::wasapi_loopback::WasapiLoopbackPump>,
     ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
     lease: Option<HostInputLease>,
+    /// Session hold across per-batch releases; see [`SessionHold`].
+    session_hold: Option<SessionHold>,
     /// Monotonically increasing lease generation for exact-generation revocation (`P-38` / `P-39`).
     lease_generation: u64,
     /// Persistent fail-safe live actuator (`SendInputScanCodeBackend` tagged with
@@ -1290,6 +1316,7 @@ impl RustJobDeckHost {
                 crate::ll_input_hooks::MAELSTROM_LL_EXEMPT_TAG,
             ),
             lease: None,
+            session_hold: None,
             lease_generation: 0,
             live_actuator,
             dispatch_supervisor,
@@ -1409,6 +1436,23 @@ impl RustJobDeckHost {
                 .join("input-recovery-required.txt")
                 .exists()
         })
+    }
+
+    /// Ends a session hold whose window has passed: a parked lease is dropped (releasing the
+    /// shared lock and its holder record); a lease in use stays until its own release.
+    fn expire_session_hold(&mut self, now_ms: u64) {
+        if self
+            .session_hold
+            .as_ref()
+            .is_some_and(|h| now_ms >= h.until_ms)
+        {
+            if let Some(hold) = self.session_hold.take() {
+                drop(hold.parked);
+            }
+            if let Some(l) = self.lease.as_ref() {
+                l.note_session_until(None);
+            }
+        }
     }
 
     /// Releases any keys/buttons tracked as held by this host's persistent live actuator.
@@ -5477,6 +5521,61 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
                         .to_string();
                 }
+                self.expire_session_hold(now_ms);
+                let asked_owner = parsed
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("rust-job-deck-host")
+                    .to_string();
+                // `session_ms`: keep the game for this owner across its own lease-release calls.
+                let session_ms = parsed
+                    .get("session_ms")
+                    .and_then(|v| v.as_u64())
+                    .map(|ms| ms.min(MAX_SESSION_HOLD_MS));
+                if let Some(hold) = self.session_hold.as_mut() {
+                    if hold.owner != asked_owner {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "input-held-for-session",
+                            "holder": hold.owner,
+                            "session_remaining_ms": hold.until_ms.saturating_sub(now_ms),
+                        })
+                        .to_string();
+                    }
+                    if let Some(ms) = session_ms {
+                        hold.until_ms = now_ms.saturating_add(ms);
+                    }
+                    let remaining = hold.until_ms.saturating_sub(now_ms);
+                    if let Some(parked) = hold.parked.take() {
+                        let until_wall = self.host_wall_ms.as_ref().map(|c| c() + remaining);
+                        parked.note_session_until(until_wall);
+                        self.lease_generation = self.lease_generation.saturating_add(1);
+                        let _ = self
+                            .live_actuator
+                            .activate_lease_generation(self.lease_generation);
+                        self.lease = Some(parked);
+                        self.publish_host_governance("LeaseAcquired");
+                        return serde_json::json!({
+                            "ok": true,
+                            "generation": self.lease_generation,
+                            "owner": asked_owner,
+                            "resumed_session": true,
+                            "session_remaining_ms": remaining,
+                        })
+                        .to_string();
+                    }
+                }
+                if let Some(l) = self.lease.as_ref().filter(|l| l.owner() != asked_owner) {
+                    if parsed.get("owner").is_some() {
+                        // Another client of this host holds the game: never share it.
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "input-lease-held-by-another-owner",
+                            "holder": l.owner(),
+                        })
+                        .to_string();
+                    }
+                }
                 if self.lease.is_some() {
                     return serde_json::json!({
                         "ok": true,
@@ -5510,6 +5609,17 @@ impl RustJobDeckHost {
                             .live_actuator
                             .activate_lease_generation(self.lease_generation);
                         self.lease = Some(lease);
+                        if let Some(ms) = session_ms {
+                            let until_wall = self.host_wall_ms.as_ref().map(|c| c() + ms);
+                            if let Some(l) = self.lease.as_ref() {
+                                l.note_session_until(until_wall);
+                            }
+                            self.session_hold = Some(SessionHold {
+                                owner: owner_str.clone(),
+                                until_ms: now_ms.saturating_add(ms),
+                                parked: None,
+                            });
+                        }
                         self.publish_host_governance("LeaseAcquired");
                         self.publish_host_action_receipt(
                             None,
@@ -5530,6 +5640,13 @@ impl RustJobDeckHost {
                 }
             }
             "lease-release" => {
+                self.expire_session_hold(now_ms);
+                if parsed.get("end_session").and_then(|v| v.as_bool()) == Some(true) {
+                    // The parked lease (if any) drops here; its holder record goes first.
+                    if let Some(hold) = self.session_hold.take() {
+                        drop(hold.parked);
+                    }
+                }
                 if self.lease.is_some() && self.lease_generation > 0 {
                     if let Err(err) = self.live_actuator.revoke_lease_generation(
                         self.connected_hwnd.unwrap_or(0),
@@ -5546,7 +5663,16 @@ impl RustJobDeckHost {
                 } else {
                     self.emergency_release_live_inputs();
                 }
-                self.lease = None;
+                // Under a session hold the lease is parked, not dropped: dispatch stops (no
+                // `self.lease`) but the locks stay with the session owner.
+                let lease = self.lease.take();
+                let held_for_session = match (self.session_hold.as_mut(), lease) {
+                    (Some(hold), Some(l)) => {
+                        hold.parked = Some(l);
+                        true
+                    }
+                    _ => false,
+                };
                 self.publish_host_governance("LeaseReleased");
                 self.publish_host_action_receipt(
                     None,
@@ -5559,6 +5685,7 @@ impl RustJobDeckHost {
                     "ok": true,
                     "held": false,
                     "generation": self.lease_generation,
+                    "held_for_session": held_for_session,
                 })
                 .to_string()
             }
@@ -18529,6 +18656,89 @@ mod tests {
         assert_eq!(b_aliases.len(), 1, "{snap_b}");
         assert_eq!(b_aliases[0]["id"], "zone.name");
         assert_eq!(b_aliases[0]["value"], "Krokotopia/KT_Hub");
+    }
+
+    /// A session hold keeps the game with one owner across its per-batch releases: another
+    /// client of the same host and another host are both refused (the other host is told
+    /// who holds it); the owner resumes without a gap; ending the session or letting it
+    /// lapse frees the game.
+    #[cfg(windows)]
+    #[test]
+    fn a_session_hold_keeps_the_game_across_batches_until_it_ends() {
+        let local_app_data = tempfile::tempdir().expect("local_app_data");
+        let dir_a = tempfile::tempdir().expect("dir_a");
+        let dir_b = tempfile::tempdir().expect("dir_b");
+        let mut a = RustJobDeckHost::open(dir_a.path(), None, None, 10)
+            .expect("host_a")
+            .with_local_app_data(local_app_data.path().to_path_buf());
+        let mut b = RustJobDeckHost::open(dir_b.path(), None, None, 10)
+            .expect("host_b")
+            .with_local_app_data(local_app_data.path().to_path_buf());
+        let call = |h: &mut RustJobDeckHost, req: &str, now: u64| -> serde_json::Value {
+            serde_json::from_str(&h.handle_command(req, now)).expect("json")
+        };
+        let acq = r#"{"command":"lease-acquire","owner":"claude","session_ms":1000}"#;
+        assert_eq!(call(&mut a, acq, 100)["ok"], true);
+        let rel = call(&mut a, r#"{"command":"lease-release"}"#, 200);
+        assert_eq!(rel["held_for_session"], true, "{rel}");
+        // Between batches: nothing may dispatch here, and nobody else gets the game.
+        assert_eq!(
+            call(&mut a, r#"{"command":"lease-status"}"#, 210)["held"],
+            false
+        );
+        let other = call(
+            &mut a,
+            r#"{"command":"lease-acquire","owner":"codex"}"#,
+            220,
+        );
+        assert_eq!(other["error"], "input-held-for-session", "{other}");
+        assert_eq!(other["holder"], "claude");
+        let far = call(
+            &mut b,
+            r#"{"command":"lease-acquire","owner":"codex"}"#,
+            230,
+        );
+        assert_eq!(far["ok"], false, "{far}");
+        assert!(
+            far["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("held by claude"),
+            "{far}"
+        );
+        // The owner's next batch resumes the parked lease.
+        let again = call(
+            &mut a,
+            r#"{"command":"lease-acquire","owner":"claude"}"#,
+            300,
+        );
+        assert_eq!(again["resumed_session"], true, "{again}");
+        call(&mut a, r#"{"command":"lease-release"}"#, 400);
+        // Lapsed at 1100: the next lease command frees the game.
+        call(&mut a, r#"{"command":"lease-release"}"#, 1200);
+        let now_free = call(
+            &mut b,
+            r#"{"command":"lease-acquire","owner":"codex"}"#,
+            1300,
+        );
+        assert_eq!(now_free["ok"], true, "{now_free}");
+        call(&mut b, r#"{"command":"lease-release"}"#, 1400);
+        // An explicit end frees it at once.
+        assert_eq!(call(&mut a, acq, 1500)["ok"], true);
+        call(&mut a, r#"{"command":"lease-release"}"#, 1600);
+        call(
+            &mut a,
+            r#"{"command":"lease-release","end_session":true}"#,
+            1700,
+        );
+        assert_eq!(
+            call(
+                &mut b,
+                r#"{"command":"lease-acquire","owner":"codex"}"#,
+                1800
+            )["ok"],
+            true
+        );
     }
 
     #[cfg(windows)]
