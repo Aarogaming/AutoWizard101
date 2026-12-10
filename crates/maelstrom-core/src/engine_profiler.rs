@@ -451,7 +451,8 @@ pub enum AntiCheatClassification {
 }
 
 /// Stage-0 anti-cheat pre-check result pairing [`AntiCheatClassification`] with the enforced
-/// `max_allowed_detent` ceiling (`0` = `OffSurfaceOnly`, `2` = reviewed client-side read-only).
+/// `max_allowed_detent` ceiling (`0` = `OffSurfaceOnly`, `2` = reviewed client-side read-only,
+/// `3` = full client interop, allowed only when no anti-cheat is detected).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AntiCheatDetentVerdict {
     /// Detected anti-cheat tier.
@@ -513,7 +514,11 @@ pub fn detect_anticheat_and_clamp_detent(
 
     AntiCheatDetentVerdict {
         classification: AntiCheatClassification::NoneDetected,
-        max_allowed_detent: requested_detent.min(2),
+        // Owner, 2026-12-09: "Marionette full permissions allowed for Minecraft, and any game
+        // that doesn't have an active anti-cheat in place that would be triggered by it." With
+        // no signature found the ceiling is the top detent (3, DeepInterop); servers and network
+        // traffic stay out of scope at every detent (AGENTS.md runtime boundaries).
+        max_allowed_detent: requested_detent.min(3),
     }
 }
 
@@ -787,6 +792,12 @@ mod tests {
 
         let clean = detect_anticheat_and_clamp_detent(&["Minecraft.Windows.exe"], 2);
         assert_eq!(clean.max_allowed_detent, 2);
+        // Owner grant 2026-12-09: no anti-cheat allows full client interop (Detent 3), never
+        // above it; any anti-cheat signature still forces 0 whatever is requested.
+        let full = detect_anticheat_and_clamp_detent(&["Minecraft.Windows.exe"], 9);
+        assert_eq!(full.max_allowed_detent, 3);
+        let eac_full = detect_anticheat_and_clamp_detent(&["BEService.exe"], 3);
+        assert_eq!(eac_full.max_allowed_detent, 0);
 
         let mut fsm = OnboardingFsm::new("mc");
         let _ = fsm.complete_cold_disk_recon(&["EasyAntiCheat.dll"], 2);
