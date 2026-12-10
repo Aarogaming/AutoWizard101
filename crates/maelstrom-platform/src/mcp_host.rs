@@ -5826,11 +5826,18 @@ mod tests {
                 .unwrap();
         assert_eq!(mem_prof["ok"], true, "{mem_prof}");
         assert_eq!(mem_prof["binding_count"], 3, "{mem_prof}");
+        // Minecraft carries the player pose chain found live (owner grant 2026-12-09).
+        let mc_prof: serde_json::Value = serde_json::from_str(
+            &observe.validate_memory_plane_profile_sync(Some("minecraft"), None),
+        )
+        .unwrap();
+        assert_eq!(mc_prof["ok"], true, "{mc_prof}");
+        assert_eq!(mc_prof["binding_count"], 1, "{mc_prof}");
 
         // Shadow-ECS & dual-plane lexicon inspection across all 3 shipped workspaces under Observe ceiling.
         for (slug, expected_mode) in [
             ("w101", "memory_and_ui_tree"),
-            ("minecraft", "save_and_package_only"),
+            ("minecraft", "memory_and_ui_tree"),
             ("dodge", "unsupported"),
         ] {
             let res: serde_json::Value = serde_json::from_str(

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "game_id": "minecraft",
+  "pinned_build_fingerprint": "minecraft-sha256:5c4e95001e6c63124f01c3dd0c45e2c740ea06c8303efe7a86cd2dc3a573efe2",
+  "pointer_width_bytes": 8,
+  "bindings": {
+    "world.player.pose_xyz": {
+      "module": "Minecraft.Windows.exe",
+      "offsets": ["0x138E3578", "0x610", "0x8"],
+      "value_type": { "kind": "vec3_f32_le" },
+      "status": "Candidate",
+      "bounds": { "min": -30000000.0, "max": 30000000.0 },
+      "equality_fence": true
+    }
+  }
+}

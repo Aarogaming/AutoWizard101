@@ -1,0 +1,78 @@
+# Game packs mapped onto the skeleton
+
+Dated 2026-12-10. This covers what each game pack (`games/<id>/`) supplies, which skeleton slot it lands in by soft path, who reads it today, and what is missing. Rules from the owner:
+- Packs are data only, the nervous system. The program keeps the muscles: game-neutral cards and the actuator.
+- Decisions are ladder rungs over tags filled by the data service.
+- A skeleton change applies to every adapter: Minecraft, W101 and Dodge.
+
+## 1. The skeleton today
+
+| Part | Where | What it holds |
+|---|---|---|
+| Shadow-ECS presets | `maelstrom-core/src/native_lexicon.rs` `instantiate_preset` | One block per preset:<br>• `vital_hud`: `/ui/hud/{health,secondary,stamina}`, `/ui/prompts/{interact,objective}`<br>• `modal_slot_inventory`: `/ui/modals/primary_window/{tabs,slot_grid}`, `/ui/modals/confirm_dialog`<br>• `spatial_3d_zone`: `/world/active_zone/{player,occupants,affordances,connectors,hazards}`<br>• `turn_tactical_arena`: `/world/active_zone/duel_arena/{allies,hostiles}`, `/ui/arena/*`<br>• `continuous_survival_hotbar`: `/ui/hud/{hotbar,crosshair}`, `/world/active_zone/voxel_focus`<br>• `reflex_2d_arena`: `/world/arena_2d/{avatar,hazards}`, `/ui/hud/score` |
+| Labels | `FROZEN_NATIVE_LEXICON` | `reality.*` 29, `ui.*` 16, `obs.*` 10, `backend.*` 11, `act.*` 17, `knowledge.prop/rel` 19 |
+| Pack overlay | `games/<id>/lexicon.json` (`GameLexiconPack`) | Five sections:<br>• `ui_mounts`: a sensor onto a `/ui/*` path<br>• `action_mounts`: an `act.*` verb onto a binding, aimed at a path<br>• `backend_mounts`: a Marionette channel (`memory_binding`, `engine_ui_tree`, `save_artifact`, `package_build`) onto a path<br>• `archetypes`: codex entries under `/world/active_zone/occupants`<br>• `verb_bindings` |
+| Bindings | `manifest.json` (`AdapterManifest`) | `provides_data` (sensors), `requires_functions` (keys and buttons), `skeleton_slots` |
+| Memory | `memory-bindings.json` (`memory_plane::MemoryPlaneProfile`) | Build-pinned, read-only pointer chains. Lexicon backend mounts name them by key. |
+| Tags | `tag_db.rs` `TagDatabase` | Flat names:<br>• `sys.{health_pct,mana_pct,in_combat,is_loading,is_focused,in_dialogue,interact_prompt,...}`<br>• `nav.{hazard_count,arrived}`<br>• `cmd.{pause,flee,heal_potion,evasive_retreat}` |
+| Rungs | `ladder_logic.rs` | `LadderRung`: XIC / XIO / Compare contacts, OTE / OTL / OTU / TON coils, `scan_cycle_3_phase` |
+| Data service | `data_service.rs`, `data_server.rs` | Topics Context, Knowledge, Intent, Resources, Actions, Governance |
+
+## 2. Minecraft (`games/minecraft/`)
+
+| File | Kind | Reader today | Skeleton slot | Status |
+|---|---|---|---|---|
+| `manifest.json` | sensors, bindings, slots | `AdapterManifest` | `provides_data` feeds `/ui/hud/*`; `world.creatures_on_screen` feeds the tick's target tracker (`c6b22895`); `requires_functions` holds act bindings | lands. `Attack` is still Candidate. |
+| `lexicon.json` | overlay and 131 codex archetypes | `ShadowEcsWorld::from_pack` | presets `vital_hud`, `spatial_3d_zone`, `modal_slot_inventory`, `continuous_survival_hotbar`; archetypes under `/world/active_zone/occupants` | lands. Mode is now `memory_and_ui_tree`. Spawn point moved to `/world/active_zone`, since it is not the player's pose. |
+| `memory-bindings.json` (new) | pointer chain | `memory_plane` | `world.player.pose_xyz` → `/world/active_zone/player` `backend.spatial.pose3d` | lands as Candidate. Pinned to the build it was found on (`5c4e9500…`); reads eye height (feet + 1.62). |
+| `entities.json` | codex (131 entities) | `bedrock_codex`, `knowledge_db`, host | `knowledge.prop.*` / `knowledge.rel.*` on archetypes | lands |
+| `hud-calib.json`, `calib.json`, `position-font*.json` | layouts and calibration | `adapter_sensors`, `position_hud` | ROIs of `/ui/hud/*`; HUD position reader | lands |
+| `decks.json`, `build-specs.json`, `intents.json`, `curriculum.json`, `pack-tables.json` | procedures, goals, curriculum | `mpck_tools`, `universal_goal`, `calibration_runner` | deck leaves → `requires_functions`; build specs → goals | lands, but build-spec predicates are not tags |
+| `blocks.json`, `crafting.json`, `farming.json` | facts (block properties, recipes, crop cycles) | **none** | `/knowledge/recipes` and block properties | missing reader and missing neutral slot |
+| `world_observations.json` | read-only save observations | **none** | `/world/active_zone` facts | missing reader |
+| `place-and-reacquire.json` | card fill-in (steps, goal mask) | **none** | card instance | missing reader |
+| live entity list (memory, `mem-scan entities`) | per-mob position, size, velocity | host-private `entity_array` | instances under `/world/active_zone/occupants` | missing. It needs a neutral collection binding (below). |
+| health search (`mem-scan values`) | stat address discovery | host-private `mem_values` | `knowledge.prop.health_max` check; live health on occupant instances | missing |
+
+## 3. W101 (`games/w101/`)
+
+From the 2026-12-10 survey:
+- Bindings, layouts and the overlay land: `manifest`, `lexicon`, `memory-bindings`, `calib`, `decks`, `build-specs`. HUD sections for fishing, silver chest, pet games, fairgrounds, garden and character select have no skeleton node.
+- The knowledge catalogs are published by the data service as raw blobs that nothing parses: `world_topology`, `quest_anchors`, `combat_knowledge`, `activity_catalog`, `fishing_catalog`, `gardening_and_bazaar_catalog`, `pet_and_chest_catalog`. `maelstrom-w101` runs on Rust copies of the same tables instead (`W101GamePack::canonical`, `default_map_router`, `LoreKeySource::for_schools`, the boss list in `combat_knowledge_pack.rs`).
+- `primitives.json`, `intents.json`, `navigation-destinations.json`, `pet_talents.json` and `cards/*.json` are only digested or used in tests.
+- The sidecars (`*.wat`) hold decisions (heal, AoE, exit, quest planning) and should become rungs.
+
+## 4. Dodge (`games/dodge/`)
+
+The preset is `reflex_2d_arena`. It has one UI mount (`/ui/hud/score`) and four `act.navigate.*` mounts onto `/world/arena_2d/avatar`, with no Marionette backend (`unsupported`). It lands as is and is the smallest test of any neutral slot added below.
+
+## 5. Neutral slots the skeleton lacks
+
+Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
+1. **Occupant instances:** live children of `/world/active_zone/occupants` (and `/world/arena_2d/hazards`), each pointing at an archetype and carrying pose, size, velocity and health. The memory plane needs a game-neutral **collection binding** (a record array found by stride and record shape, or by a pointer chain). Today a binding reads one value. W101 entity list / Bedrock hitbox array / Dodge hazards from vision.
+2. **`/knowledge/topology/{regions,links,anchors}`:** W101 worlds, quest anchors and map router / dimensions, portals, waypoints / one arena.
+3. **`/knowledge/abilities`:** spells / items and enchants / none.
+4. **`/knowledge/recipes`:** W101 crafting and garden / `crafting.json`, `farming.json` / none.
+5. **`/knowledge/affinity_matrix`** and **`/knowledge/modifiers`:** schools and pet talents / damage types and enchants.
+6. **`/activities/<id>`:** card fill-ins (enter, select, exit, cooldown, max failures). Absorbs `cards/*.json` and `place-and-reacquire.json`.
+7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**.
+8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`).
+9. **Neutral tags:** `arena.round` and `arena.action_points` (replacing W101 `combat.round` / `combat.pips`), `sys.stamina_pct`, `res.*` pools, `nav.fast_travel_ready`, `obs.ui.minigame_open`, `target.*`.
+10. **`/policy/<domain>` thresholds** as tags that rungs compare against.
+
+## 6. Runtime gaps between the skeleton and the loop
+
+1. **No persistent world.** `ShadowEcsWorld` is built per request (`shadow-ecs-tick`). The host keeps none, so mounts are never filled continuously.
+2. **No path-to-tag bridge.** Nothing projects skeleton paths into `TagDatabase`, and the host never builds a `TagDatabase`. The tick's tracker output reaches only internal bits.
+3. **Rungs are never scanned live.** Rungs run only on dry-run or watchdog commands. There is no routine store loaded from the skeleton.
+4. **A coil cannot call a card.** Coils write f64 tags. `card_stack` `ReadyToActuate` has no consumer. `LeafIntent` has no hold step.
+5. **Game names in core.** `data_service.rs` W101 fields and defaults, `ontology::resolve_world_hub`, `folio.rs` W101 theming, `client_preflight` W101 sections, `primitives.rs` hard-coded VK_W / VK_X. `CREATURE_SIGHT_PROVIDER` names a background model ("superflat"), which is data, so it should be a pack-declared parameter.
+
+## 7. Order of work
+
+1. Persistent `ShadowEcsWorld` per selected pack. It is filled each tick from the mounts that already exist: sensors, memory bindings, the tracker.
+2. Path-to-tag projection into a host-owned `TagDatabase`, with soft-path tag names.
+3. A rung store loaded from the skeleton and scanned every tick (`scan_cycle_3_phase`).
+4. Coil outputs call cards. The card executor turns fill-ins (from tags) into `LeafStep`s, which the existing actuator sends.
+5. Neutral slots from section 5, starting with occupant instances (collection binding), filled by all three packs.
+6. Move W101 decisions (vitals recovery, combat thresholds, sidecars, policies) into rungs, and delete the Rust copies of pack tables.

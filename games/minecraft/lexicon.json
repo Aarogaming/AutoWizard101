@@ -138,8 +138,21 @@
     ]
   },
   "marionette_process": {
-    "mode": "save_and_package_only",
+    "mode": "memory_and_ui_tree",
     "backend_mounts": [
+      {
+        "mount_id": "mc.mem.player_pose",
+        "skeleton_path": "/world/active_zone/player",
+        "channel": {
+          "kind": "memory_binding",
+          "binding_key": "world.player.pose_xyz"
+        },
+        "observation_key": "backend.spatial.pose3d",
+        "backend_label": "backend.spatial.pose3d",
+        "agreement_tolerance": 2.0,
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation"
+      },
       {
         "mount_id": "mc.save.world_name",
         "skeleton_path": "/world/active_zone",
@@ -155,7 +168,7 @@
       },
       {
         "mount_id": "mc.save.spawn_pose",
-        "skeleton_path": "/world/active_zone/player",
+        "skeleton_path": "/world/active_zone",
         "channel": {
           "kind": "save_artifact",
           "field_path": "level.spawn_xyz"
