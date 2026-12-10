@@ -1749,6 +1749,13 @@ impl Drop for FailSafeInputActuator {
     }
 }
 
+/// A closed camera path for [`LookSchedule::shape`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookShape {
+    Circle,
+    FigureEight,
+}
+
 /// One planned mouse delta of a [`LookSchedule`], due `at_ms` after the schedule starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LookStep {
@@ -1795,6 +1802,45 @@ impl LookSchedule {
         step_ms: u64,
         max_step_px: i32,
     ) -> Self {
+        let (tx, ty) = (f64::from(total_dx), f64::from(total_dy));
+        Self::traced(duration_ms, ramp_ms, step_ms, max_step_px, |s| {
+            (tx * s, ty * s)
+        })
+    }
+
+    /// Traces a closed `shape` of `radius` counts once over `duration_ms`, eased in and out
+    /// like [`Self::eased`], starting and ending where it began (so a return-to-start grader
+    /// can check it). Mouse +x turns right and +y looks down.
+    pub fn shape(
+        shape: LookShape,
+        radius: f64,
+        duration_ms: u64,
+        ramp_ms: u64,
+        step_ms: u64,
+        max_step_px: i32,
+    ) -> Self {
+        let tau = std::f64::consts::TAU;
+        Self::traced(duration_ms, ramp_ms, step_ms, max_step_px, |s| {
+            let th = tau * s;
+            match shape {
+                // Rightwards along the top first, then down and round.
+                LookShape::Circle => (radius * th.sin(), radius * (1.0 - th.cos())),
+                // Lissajous 1:2, crossing itself at the start point.
+                LookShape::FigureEight => (radius * th.sin(), radius * th.sin() * th.cos()),
+            }
+        })
+    }
+
+    /// Samples `curve(progress)` (progress 0 to 1, eased by raised-cosine ramps) once per
+    /// `step_ms` and emits the integer differences, rounding carried forward so the steps sum
+    /// to `curve(1) - curve(0)`.
+    fn traced(
+        duration_ms: u64,
+        ramp_ms: u64,
+        step_ms: u64,
+        max_step_px: i32,
+        curve: impl Fn(f64) -> (f64, f64),
+    ) -> Self {
         let step = step_ms.max(1);
         let n = duration_ms.div_ceil(step).max(1);
         let dur = (n * step) as f64;
@@ -1811,12 +1857,16 @@ impl LookSchedule {
             .map(|i| rate((i as f64 + 0.5) * step as f64))
             .collect();
         let total: f64 = weights.iter().sum();
+        let (x0, y0) = curve(0.0);
         let (mut cum, mut prev_x, mut prev_y) = (0.0f64, 0i32, 0i32);
         let mut steps = Vec::with_capacity(n as usize);
         for (i, w) in weights.iter().enumerate() {
             cum += w / total;
-            let x = (f64::from(total_dx) * cum).round() as i32;
-            let y = (f64::from(total_dy) * cum).round() as i32;
+            // The last sample is exactly the curve's end (floating sums can stop short of 1).
+            let s = if i + 1 == weights.len() { 1.0 } else { cum };
+            let (cx, cy) = curve(s);
+            let x = (cx - x0).round() as i32;
+            let y = (cy - y0).round() as i32;
             if x != prev_x || y != prev_y {
                 steps.push(LookStep {
                     at_ms: i as u64 * step,
@@ -2717,6 +2767,22 @@ mod tests {
             assert_eq!(
                 LookSchedule::eased(dx, 0, dur, ramp, 8, 400).total(),
                 (dx, 0)
+            );
+        }
+        // Closed shapes come back to the start, move both axes, and stay within the radius.
+        for shape in [LookShape::Circle, LookShape::FigureEight] {
+            let c = LookSchedule::shape(shape, 200.0, 2000, 400, 8, 400);
+            assert_eq!(c.total(), (0, 0), "{shape:?} closes");
+            let (mut x, mut y, mut max_x, mut max_y) = (0i32, 0i32, 0i32, 0i32);
+            for st in &c.steps {
+                (x, y) = (x + st.dx, y + st.dy);
+                (max_x, max_y) = (max_x.max(x.abs()), max_y.max(y.abs()));
+            }
+            assert!((199..=201).contains(&max_x), "{shape:?} x reach {max_x}");
+            let want_y = if shape == LookShape::Circle { 400 } else { 100 };
+            assert!(
+                (want_y - 1..=want_y + 1).contains(&max_y),
+                "{shape:?} y {max_y}"
             );
         }
 

@@ -3105,7 +3105,15 @@ impl RustJobDeckHost {
             // A zero look moves nothing, so a trial of it measures nothing; counted, it failed
             // TurnCamera three times when used as a pause between live jumps (2026-12-09).
             // Pauses belong in `countdown_ms`.
-            if dx == 0 && dy == 0 {
+            let shape = match rel.get("shape").and_then(|v| v.as_str()) {
+                Some("circle") => Some(crate::safe_input_actuator::LookShape::Circle),
+                Some("figure8") => Some(crate::safe_input_actuator::LookShape::FigureEight),
+                Some(other) => {
+                    return serde_json::json!({ "ok": false, "sent": false, "error": format!("unknown look shape {other:?}; use circle or figure8") }).to_string();
+                }
+                None => None,
+            };
+            if dx == 0 && dy == 0 && shape.is_none() {
                 return serde_json::json!({
                     "ok": false,
                     "sent": false,
@@ -3126,12 +3134,34 @@ impl RustJobDeckHost {
             };
             // `duration_ms` turns smoothly (eased in and out, `look_schedule_from_json`); without
             // it the whole delta goes out at once, which snaps the view.
-            let eased = rel.get("duration_ms").and_then(|v| v.as_u64()).map(|d| {
-                let mut spec = rel.clone();
-                spec["total_dx"] = dx.into();
-                spec["total_dy"] = dy.into();
-                look_schedule_from_json(&spec, d)
-            });
+            // `shape` ("circle" | "figure8") traces a closed path of `radius` counts.
+            let eased = if let Some(shape) = shape {
+                let dur = rel
+                    .get("duration_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2_000)
+                    .min(4_000);
+                Some(crate::safe_input_actuator::LookSchedule::shape(
+                    shape,
+                    rel.get("radius")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(200.0)
+                        .clamp(1.0, 2_000.0),
+                    dur,
+                    rel.get("ramp_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(dur / 4),
+                    8,
+                    max_step,
+                ))
+            } else {
+                rel.get("duration_ms").and_then(|v| v.as_u64()).map(|d| {
+                    let mut spec = rel.clone();
+                    spec["total_dx"] = dx.into();
+                    spec["total_dy"] = dy.into();
+                    look_schedule_from_json(&spec, d)
+                })
+            };
             if !dry_run {
                 let res = match (eased.as_ref(), self.host_clock_ms.as_ref()) {
                     (Some(look), Some(clock)) => self

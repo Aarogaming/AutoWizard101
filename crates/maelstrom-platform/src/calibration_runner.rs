@@ -121,6 +121,11 @@ pub enum VisualTrialGraderKind {
     /// went -60 -> -59 on superflat while `PhaseShiftNonzero` saw 1.2 px: sky and a horizon at
     /// infinity barely move when the camera rises one block (P-48, 2026-12-09).
     PositionRose,
+    /// The sky/ground horizon row ([`horizon_row_bgra`]) moved at least
+    /// [`HORIZON_MIN_SHIFT_PX`]: pitch measured where the image-shift graders see nothing. On
+    /// superflat a 200-count look moved the horizon about 500 px while phase matching reported
+    /// shifts on the wrong axis (P-48, 2026-12-09). Inconclusive with no horizon in view.
+    HorizonShift,
 }
 
 impl VisualTrialGraderKind {
@@ -137,6 +142,7 @@ impl VisualTrialGraderKind {
             "any_frame_change" => Ok(Self::AnyFrameChange),
             "position_moved" => Ok(Self::PositionMoved),
             "position_rose" => Ok(Self::PositionRose),
+            "horizon_shift" | "horizon" => Ok(Self::HorizonShift),
             other => Err(format!("unsupported visual grader '{other}'")),
         }
     }
@@ -267,6 +273,24 @@ pub fn grade_visual_trial(
                 // matched at conf 0.00-0.01 and were counted as failed turns (2026-12-09).
                 inconclusive: est.confidence < 0.20,
                 primary_metric: mag,
+            })
+        }
+        VisualTrialGraderKind::HorizonShift => {
+            let (a, b) = (
+                horizon_row_bgra(before_bgra, width, height),
+                horizon_row_bgra(after_bgra, width, height),
+            );
+            let moved = match (a, b) {
+                (Some(a), Some(b)) => Some(f64::from(b) - f64::from(a)),
+                _ => None,
+            };
+            Ok(VisualGradeVerdict {
+                passed: moved.is_some_and(|d| d.abs() >= HORIZON_MIN_SHIFT_PX),
+                grader,
+                detail: format!("horizon row {a:?} -> {b:?} (down is positive: looked up)"),
+                primary_metric: moved.unwrap_or(0.0),
+                // A view of only sky or only ground has no horizon to measure.
+                inconclusive: moved.is_none(),
             })
         }
         VisualTrialGraderKind::PhaseShiftReturnOrigin => {
@@ -1213,6 +1237,51 @@ mod tests {
 
     /// The live superflat jump: Y -60 -> -59 passes; standing still, walking flat, a fall or a
     /// missing read do not.
+
+    /// Sky over grass: the horizon is found where it is drawn, follows it when the view
+    /// pitches, and a view of only sky has none (inconclusive, not a failure).
+    #[test]
+    fn horizon_is_found_and_tracked_and_absent_in_plain_sky() {
+        let (w, h) = (200u32, 100u32);
+        let frame = |horizon: u32| {
+            let mut f = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    // Sky (pale blue) above, grass (green) below, with a little texture.
+                    let px = if y < horizon {
+                        [240, 220, 190, 255]
+                    } else {
+                        [60, 170 + ((x ^ y) & 15) as u8, 90, 255]
+                    };
+                    f[i..i + 4].copy_from_slice(&px);
+                }
+            }
+            f
+        };
+        assert_eq!(horizon_row_bgra(&frame(50), w, h), Some(50));
+        assert_eq!(horizon_row_bgra(&frame(80), w, h), Some(80));
+        assert_eq!(horizon_row_bgra(&frame(200), w, h), None, "all sky");
+        let up = grade_visual_trial(
+            VisualTrialGraderKind::HorizonShift,
+            &frame(50),
+            &frame(80),
+            w,
+            h,
+        )
+        .unwrap();
+        assert!(up.passed && !up.inconclusive, "{}", up.detail);
+        assert_eq!(up.primary_metric, 30.0);
+        let sky = grade_visual_trial(
+            VisualTrialGraderKind::HorizonShift,
+            &frame(50),
+            &frame(200),
+            w,
+            h,
+        )
+        .unwrap();
+        assert!(!sky.passed && sky.inconclusive);
+    }
     #[test]
     fn position_rose_needs_y_to_rise_a_block() {
         let rose = |a, b| grade_position(VisualTrialGraderKind::PositionRose, a, b, 350);
@@ -1609,4 +1678,52 @@ mod tests {
         assert!(grade_visual_trial(K::AnyFrameChange, &a, &b[..16], w, h).is_err());
         assert!(K::parse_str("made_up").is_err());
     }
+}
+
+/// Smallest horizon movement graded as a pitch change: 8 px is about 0.4 degree at the
+/// 2560x1380 client's measured ~1,170 px focal length, well above the row estimate's jitter.
+pub const HORIZON_MIN_SHIFT_PX: f64 = 8.0;
+
+/// Row where the view changes from sky to ground, or `None` when there is no clear boundary
+/// (only sky, only ground, or a screen over the view).
+///
+/// Scores each row by mean green minus mean blue over the middle 40% of the width (clear of
+/// the coordinate text on the left and the hand at the bottom right): sky and clouds score
+/// zero or below, grass and most terrain above. The horizon is the split that maximises the
+/// mean score below minus the mean score above, accepted when that contrast is at least 15
+/// and each side holds at least 3% of the scanned rows. The title bar (top 4%) and the hotbar
+/// (bottom 8%) are skipped.
+pub fn horizon_row_bgra(bgra: &[u8], width: u32, height: u32) -> Option<u32> {
+    let (w, h) = (width as usize, height as usize);
+    if w < 16 || h < 16 || bgra.len() < w * h * 4 {
+        return None;
+    }
+    let (x0, x1) = (w * 3 / 10, w * 7 / 10);
+    let (y0, y1) = (h * 4 / 100, h * 92 / 100);
+    let scores: Vec<f64> = (y0..y1)
+        .map(|y| {
+            let row = &bgra[(y * w + x0) * 4..(y * w + x1) * 4];
+            let (mut g, mut b, mut n) = (0u64, 0u64, 0u64);
+            for px in row.chunks_exact(4).step_by(4) {
+                b += u64::from(px[0]);
+                g += u64::from(px[1]);
+                n += 1;
+            }
+            (g as f64 - b as f64) / n.max(1) as f64
+        })
+        .collect();
+    let total: f64 = scores.iter().sum();
+    let min_side = (scores.len() * 3 / 100).max(1);
+    let (mut above, mut best) = (0.0f64, None::<(usize, f64)>);
+    for (i, s) in scores.iter().enumerate() {
+        if i >= min_side && scores.len() - i >= min_side {
+            let contrast = (total - above) / (scores.len() - i) as f64 - above / i as f64;
+            if best.is_none_or(|(_, c)| contrast > c) {
+                best = Some((i, contrast));
+            }
+        }
+        above += s;
+    }
+    best.filter(|&(_, c)| c >= 15.0)
+        .map(|(i, _)| (y0 + i) as u32)
 }
