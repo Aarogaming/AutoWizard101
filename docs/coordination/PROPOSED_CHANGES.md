@@ -1438,3 +1438,32 @@ Cross-referencing **all** active entries in `PROPOSED_CHANGES.md` (Waves 1–4, 
 - Evidence gate: offline fixture tests per extractor (round-trip, truncated archive fails closed, stacking order, disposition rules incl. anger groups); one live Calibrate receipt per disposition class before any codex fact drives Play decisions.
 - Status: **partly built.** `bedrock_codex.rs` compiles 131 Bedrock entities from the attached window (34 Hostile, 19 Neutral, 24 Passive, 40 Inert, 14 Unclassified); the resident host runs it as `compile-codex {slug, hwnd}` (CLI: `maelstrom-runner --compile-bedrock-codex --hwnd`). The game-neutral `CodexEntry` (`crates/maelstrom-core/src/entity_codex.rs`) hangs each entry on the existing lexicon skeleton as a Candidate `ArchetypeBlueprint` under `/world/active_zone/occupants`, using 15 new frozen labels (`reality.entity.neutral|passive|inert`, `reality.hazard.melee|explosion|status_effect`, `knowledge.prop.display_name|health_max|hitbox_width|hitbox_height|move_speed|aggro_radius|attack_damage|harm_modes`, `knowledge.rel.targets|targets_when_provoked|avoids|tempted_by`) and `ProvenanceOrigin::StaticAssetExtract`; re-extraction never overwrites hand-seeded archetypes. Known misreads still to fix: bee, polar bear and piglin read Hostile, zoglin reads Neutral; warden, creaking and ender dragon are left Unclassified. Not yet built: running `compile-codex` automatically on attach, live per-sighting instances (`spawn_archetype` with `ScreenRect` anchors), the live overlay, the self-test trials, and block properties (Bedrock compiles vanilla block hardness into the executable; no data file states them).
 - Duplication: extends `PROP-EXTERNAL-PRIOR-TRUST-01` (trust ladder) and `PROP-ENGINE-AUTOPROFILER-01` (family detection); supersedes the wiki-first path of `PROP-DISTILL-01` for any fact an installed asset states. Zero new crates.
+
+#### `PROP-LOOP-INTENT-ACT-01`: the main loop acts on a guided intent by itself (`perception built; act stage proposed`)
+- Layer: control (`crates/maelstrom-platform/src/deck_pipe_server.rs`: `run_bounded_tick` / `step_closed_loop_organs` and the resident serve loop); reuses kernel `card_stack::GoalIntent`, `steering`, `nav_controller`, and `maelstrom-reflex::target_tracker`. No new controller module.
+- Problem (2026-12-10, live Minecraft): the only way to make Maelstrom chase and hit a mob was a client sending `run-card` batches one at a time, each with its own countdown, with turn, walk and swing chosen by the client. That is a hand-driven script, not the system acting. The map of what exists:
+  - `host-tick` (`run_bounded_tick`) perceives and journals but dispatches nothing.
+  - Its card stack decides legality, fizzle and resolution, but sends no input.
+  - The host only ticks when a pipe command arrives.
+  - The only perceive-decide-act loop is W101's `PlatformRuntimeRunner` (`w101-builtin`).
+- Built (`c6b22895`): the loop's `ByteTrackAssociator` now gets real detections every tick from the perception source the selected pack declares (`provides_data` adapter hook `entity_sight.superflat`; Minecraft declares `world.creatures_on_screen`). The tick's `primary_target` is a tracked creature, with velocity and lead position.
+- Proposed act stage, with every piece reused:
+  1. **Intent:** `card_stack.set_goal(GoalIntent)` from a pipe command, e.g. `intent-set {kind:"strike", target:"primary", swings, duration_ms}`. The goal outlives the stack, as `PROP-INTENT-01` already requires.
+  2. **Decide, inside `step_closed_loop_organs`:** runs only while a goal is set, the session lease is held (`4f711c79`), and the `DispatchSupervisor` allows dispatch.
+     - The primary track's `lead_position` gives the bearing; `steering::compute_steering_moving_target` gives the angle error.
+     - `leaf_executor::steering_error_to_relative_look_dx` turns it into mouse counts.
+     - `NavController` decides step, hold, and the hazard, fall and health aborts.
+     - On-screen size, or memory range when `mem-scan entities` is available, decides arrival. Arrival switches approach to strike.
+     - Strike cadence comes from `maelstrom_vm::CooldownPolicyState`, set at least to the mob's 500 ms hurt window.
+  3. **Act:** the existing `FailSafeInputActuator` calls. MoveForward is held across ticks with the look applied each tick, and Attack is tapped on cadence, so inputs overlap rather than running as separate cards. The one change: `ChordPart` taps must accept a mouse button (today they are refused at `safe_input_actuator.rs:1486`).
+  4. **Self-tick:** while a goal is active, the resident serve loop steps `run_bounded_tick` between pipe requests at the capture rate. With no goal, behaviour is unchanged.
+  5. **Verify:** each strike is graded by `grade_entity_trial` `HitReaction`. When the health address is known (`mem-scan values`), the drop in health grades it instead. Receipts go to the calibration ledger, so Attack can earn `Verified`.
+- Contract changes (the reason this is written down before it is built):
+  - `host-tick` may now send input.
+  - The host may act without an incoming command.
+  - Both apply only while an explicit goal is set, under the session lease, the supervisor, the Escape hard stop and human takeover. Any of those clears the stack and releases held input, and the goal is kept for re-planning.
+  - `Observe` mode never acts.
+- Evidence gate:
+  - Offline tests with synthetic frames: approach, strike cadence, release on abort, and nothing sent without a goal.
+  - Then one live Calibrate run in which the loop alone turns, walks and hits a pig, recorded in `LIVE_QUALIFICATION_RECORD.md`.
+- Duplication: replaces the hand-driven `run-card` chains used on 2026-12-10, and the standalone pursuit controller drafted and deleted that day.
