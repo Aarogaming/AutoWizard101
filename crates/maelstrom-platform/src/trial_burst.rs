@@ -243,6 +243,11 @@ pub struct BurstSummary {
     /// Horizontal speed between the first and last block crossing (blocks per second); `None`
     /// with fewer than two crossings.
     pub speed_bps: Option<f64>,
+    /// How far the direction of travel turned between the first and last third of the
+    /// crossings, in degrees, positive clockwise seen from above (Minecraft yaw: turning right).
+    /// `None` without at least six block crossings. Integer coordinates make it coarse: on a
+    /// 17-block walk one block of rounding is about 3 degrees.
+    pub heading_change_deg: Option<f64>,
 }
 
 /// Summarises recorded frames (empty input gives a zero summary).
@@ -272,6 +277,7 @@ pub fn summarize(frames: &[BurstFrame]) -> BurstSummary {
         .collect();
     let peak_y = positions.iter().map(|(_, p)| p[1]).max();
     let (distance_blocks, speed_bps) = walk_speed(&positions);
+    let heading_change_deg = heading_change_deg(&positions);
     BurstSummary {
         frames: frames.len(),
         span_ms,
@@ -282,6 +288,7 @@ pub fn summarize(frames: &[BurstFrame]) -> BurstSummary {
         peak_y,
         distance_blocks,
         speed_bps,
+        heading_change_deg,
     }
 }
 
@@ -309,6 +316,38 @@ fn walk_speed(positions: &[(u64, [i32; 3])]) -> (Option<f64>, Option<f64>) {
         _ => None,
     };
     (Some(horizontal(first, last)), speed)
+}
+
+/// Signed turn of the direction of travel ([`BurstSummary::heading_change_deg`]). Heading is
+/// Minecraft yaw: `atan2(-dx, dz)` (x east, z south), so turning right increases it.
+fn heading_change_deg(positions: &[(u64, [i32; 3])]) -> Option<f64> {
+    let crossings: Vec<[i32; 3]> = positions
+        .windows(2)
+        .filter(|w| w[0].1[0] != w[1].1[0] || w[0].1[2] != w[1].1[2])
+        .map(|w| w[1].1)
+        .collect();
+    if crossings.len() < 6 {
+        return None;
+    }
+    let third = crossings.len() / 3;
+    let heading = |a: [i32; 3], b: [i32; 3]| {
+        f64::from(-(b[0] - a[0]))
+            .atan2(f64::from(b[2] - a[2]))
+            .to_degrees()
+    };
+    let first = heading(crossings[0], crossings[third]);
+    let last = heading(
+        crossings[crossings.len() - 1 - third],
+        crossings[crossings.len() - 1],
+    );
+    let mut d = last - first;
+    while d > 180.0 {
+        d -= 360.0;
+    }
+    while d <= -180.0 {
+        d += 360.0;
+    }
+    Some(d)
 }
 
 #[cfg(test)]
@@ -355,6 +394,26 @@ mod tests {
         assert_eq!(s.speed_bps, None);
     }
 
+    /// A walk that bends from due south (+z) to due west (-x) turned right by 90 degrees; a
+    /// straight walk turned 0; too few crossings give nothing.
+    #[test]
+    fn heading_change_follows_the_bend_of_the_path() {
+        let mut pos = Vec::new();
+        let mut t = 0;
+        for z in 0..=6 {
+            pos.push((t, [0, -60, z]));
+            t += 100;
+        }
+        for x in 1..=6 {
+            pos.push((t, [-x, -60, 6]));
+            t += 100;
+        }
+        let d = heading_change_deg(&pos).unwrap();
+        assert!((d - 90.0).abs() < 1e-9, "{d}");
+        let straight: Vec<_> = (0..10).map(|z| (z as u64 * 100, [0, -60, z])).collect();
+        assert_eq!(heading_change_deg(&straight), Some(0.0));
+        assert_eq!(heading_change_deg(&straight[..4]), None);
+    }
     /// A walk: speed runs crossing to crossing, so standing before and after does not count.
     #[test]
     fn a_walk_burst_measures_speed() {

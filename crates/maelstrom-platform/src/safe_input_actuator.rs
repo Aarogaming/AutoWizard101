@@ -1222,7 +1222,43 @@ impl FailSafeInputActuator {
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<u64, PlatformError> {
+        self.hold_then_release_looking(
+            hwnd,
+            up_ev,
+            lease,
+            now_ms,
+            hold_ms,
+            None,
+            clock_ms,
+            should_abort,
+        )
+        .map(|(held, _)| held)
+    }
+
+    /// [`Self::hold_then_release`] that also turns the camera while the key is down: every
+    /// `look.every_ms` it sends one `(look.dx, look.dy)` delta through
+    /// [`Self::dispatch_guarded_relative_look`] (step bound, lease, foreground), so walking and
+    /// turning happen together under the one input owner. A failed look releases everything.
+    /// Returns `(time held, look steps sent)`.
+    #[allow(clippy::too_many_arguments)]
+    fn hold_then_release_looking(
+        &self,
+        hwnd: u64,
+        up_ev: &InputEvent,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        hold_ms: u64,
+        look: Option<HoldLook>,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(u64, u32), PlatformError> {
         let start = clock_ms();
+        let guard = look.map(|l| CursorLockGuard {
+            pointer_locked: true,
+            foreground_verified: true,
+            max_step_px: l.max_step_px,
+        });
+        let (mut next_look_ms, mut looks) = (0u64, 0u32);
         loop {
             let held = clock_ms().saturating_sub(start);
             if should_abort()
@@ -1239,6 +1275,23 @@ impl FailSafeInputActuator {
             if held >= hold_ms {
                 break;
             }
+            if let (Some(l), Some(g)) = (look, guard.as_ref()) {
+                if held >= next_look_ms {
+                    if let Err(err) = self.dispatch_guarded_relative_look(
+                        hwnd,
+                        l.dx,
+                        l.dy,
+                        g,
+                        lease,
+                        now_ms.saturating_add(held),
+                    ) {
+                        let _ = self.release_all_held(hwnd);
+                        return Err(err);
+                    }
+                    looks += 1;
+                    next_look_ms = held + l.every_ms.max(1);
+                }
+            }
             self.sleep_step_ms(hold_ms.saturating_sub(held).min(10));
         }
         // The release itself is sent under the hold's start time so an expiring lease never
@@ -1247,7 +1300,7 @@ impl FailSafeInputActuator {
             let _ = self.release_all_held(hwnd);
             return Err(err);
         }
-        Ok(clock_ms().saturating_sub(start).max(hold_ms))
+        Ok((clock_ms().saturating_sub(start).max(hold_ms), looks))
     }
 
     /// Dispatches a manifest binding gated by [`maelstrom_core::onboard_packet::OnboardPermissionMode::may_dispatch`]
@@ -1298,6 +1351,54 @@ impl FailSafeInputActuator {
             return Ok(0);
         }
         self.hold_then_release(hwnd, &up_ev, lease, now_ms, hold_ms, clock_ms, should_abort)
+    }
+
+    /// [`Self::dispatch_manifest_action_for_mode_with_hold`] for a key binding, turning the
+    /// camera by `look` while the key is down. Same mode gate (`Calibrate` may hold
+    /// Candidates; `Play` only Verified bindings) and the same release on abort, foreground
+    /// loss or lease expiry. Returns `(time held, look steps sent)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_manifest_action_for_mode_with_hold_and_look(
+        &self,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+        action_id: &str,
+        mode: maelstrom_core::onboard_packet::OnboardPermissionMode,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        hold_ms: u64,
+        look: HoldLook,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(u64, u32), PlatformError> {
+        use maelstrom_core::mimicry::BindingTrigger;
+
+        let binding = manifest
+            .requires_functions
+            .get(action_id)
+            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
+        if !mode.may_dispatch(binding.status) {
+            return Err(PlatformError::AccessDenied(format!(
+                "Binding '{action_id}' ({:?}) not permitted under {:?}",
+                binding.status, mode
+            )));
+        }
+        let BindingTrigger::Key(vk) = binding.trigger else {
+            return Err(PlatformError::AccessDenied(format!(
+                "look-during-hold needs a key binding; '{action_id}' is a mouse button"
+            )));
+        };
+        self.dispatch_with_lease(hwnd, &InputEvent::KeyDown { key_code: vk }, lease, now_ms)?;
+        self.hold_then_release_looking(
+            hwnd,
+            &InputEvent::KeyUp { key_code: vk },
+            lease,
+            now_ms,
+            hold_ms.max(1),
+            Some(look),
+            clock_ms,
+            should_abort,
+        )
     }
 
     /// Dispatches a `KeyUp`-first sequence of [`maelstrom_core::wasd_modulator::KeyChordEdge`]s
@@ -1599,6 +1700,17 @@ impl Drop for FailSafeInputActuator {
             let _ = self.release_all_held(hwnd);
         }
     }
+}
+
+/// A camera turn applied while a key is held ([`FailSafeInputActuator::dispatch_manifest_action_for_mode_with_hold_and_look`]):
+/// one `(dx, dy)` mouse delta every `every_ms`, each clamped to `max_step_px` by
+/// [`CursorLockGuard`]. Lets a trial measure walking while turning, or strafing around a point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldLook {
+    pub dx: i32,
+    pub dy: i32,
+    pub every_ms: u64,
+    pub max_step_px: i32,
 }
 
 /// Deterministic cursor-lock guard (`PROP-LOOK-01`) preventing camera spin on absolute-cursor
@@ -2355,6 +2467,108 @@ mod tests {
         assert!(actuator.is_clean());
     }
 
+    /// Walking while turning: the key goes down once, looks arrive every `every_ms` while it
+    /// is held, then the key comes up; oversized steps are clamped; a takeover releases the key.
+    #[test]
+    fn a_hold_with_look_turns_while_the_key_is_down_and_fails_closed() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x7779;
+        mock.set_foreground(Some(hwnd));
+        let lease = InputLeaseToken::acquire(1, "test-look-hold", 0, 10_000);
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","requires_functions":{
+            "MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"}}}"#,
+        )
+        .expect("manifest");
+        let look = HoldLook {
+            dx: 5,
+            dy: 0,
+            every_ms: 100,
+            max_step_px: 50,
+        };
+        let t = AtomicU64::new(0);
+        let (held, looks) = actuator
+            .dispatch_manifest_action_for_mode_with_hold_and_look(
+                &manifest,
+                "MoveForward",
+                maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+                hwnd,
+                &lease,
+                100,
+                500,
+                look,
+                || t.fetch_add(10, Ordering::Relaxed),
+                || false,
+            )
+            .expect("hold with look");
+        assert!(held >= 500);
+        assert_eq!(looks, 5, "one look per 100 ms of a 500 ms hold");
+        let ev = mock.recorded_events();
+        assert!(matches!(
+            ev.first(),
+            Some(MockRawEvent::KeyDown { key_code: 87, .. })
+        ));
+        assert!(matches!(
+            ev.last(),
+            Some(MockRawEvent::KeyUp { key_code: 87, .. })
+        ));
+        let moves = ev
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::RelativeMouseMove { dx: 5, dy: 0, .. }))
+            .count();
+        assert_eq!(moves, 5);
+        assert!(actuator.is_clean());
+
+        // A look step past the bound is clamped to it (the guard's existing rule).
+        mock.clear_events();
+        let t2 = AtomicU64::new(0);
+        actuator
+            .dispatch_manifest_action_for_mode_with_hold_and_look(
+                &manifest,
+                "MoveForward",
+                maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+                hwnd,
+                &lease,
+                100,
+                200,
+                HoldLook { dx: 500, ..look },
+                || t2.fetch_add(10, Ordering::Relaxed),
+                || false,
+            )
+            .expect("clamped look");
+        assert!(mock
+            .recorded_events()
+            .iter()
+            .all(|e| !matches!(e, MockRawEvent::RelativeMouseMove { dx, .. } if *dx != 50)));
+
+        // A takeover mid-hold stops the turn and releases the key.
+        let t3 = AtomicU64::new(0);
+        let err = actuator.dispatch_manifest_action_for_mode_with_hold_and_look(
+            &manifest,
+            "MoveForward",
+            maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+            hwnd,
+            &lease,
+            100,
+            1_000,
+            look,
+            || t3.fetch_add(10, Ordering::Relaxed),
+            || t3.load(Ordering::Relaxed) > 250,
+        );
+        assert!(
+            matches!(err, Err(PlatformError::AccessDenied(_))),
+            "{err:?}"
+        );
+        assert!(
+            actuator.is_clean(),
+            "an aborted look-hold must release the key"
+        );
+    }
     #[test]
     fn long_hover_click_uses_the_qualified_timing_and_checks_before_the_button_goes_down() {
         let cfg = SafeActuatorConfig {

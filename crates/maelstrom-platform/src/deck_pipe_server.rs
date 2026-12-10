@@ -2971,6 +2971,8 @@ impl RustJobDeckHost {
             now_ms,
             5_000,
         );
+        // Look steps sent during the hold (`look_during_hold`), reported with the trial.
+        let mut looks_sent = 0u32;
         let (binding_key, initial_status): (String, BindingStatus) = if let Some(action_id) = parsed
             .get("action_id")
             .and_then(|v| v.as_str())
@@ -2997,7 +2999,26 @@ impl RustJobDeckHost {
                 .requires_functions
                 .entry(action_id.to_string())
                 .or_insert_with(|| b.clone());
-            let dispatch_res = if dry_run {
+            // Optional camera turn while the key is held (walking while turning, strafing
+            // around a point): one guarded delta every `every_ms` (`HoldLook`).
+            let hold_look =
+                parsed
+                    .get("look_during_hold")
+                    .map(|l| crate::safe_input_actuator::HoldLook {
+                        dx: l.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+                        dy: l.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+                        every_ms: l
+                            .get("every_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(50)
+                            .clamp(10, 1_000),
+                        max_step_px: l
+                            .get("max_step_px")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(200)
+                            .clamp(1, 400) as i32,
+                    });
+            let dispatch_res: Result<(u64, u32), crate::PlatformError> = if dry_run {
                 let mock =
                     std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
                 mock.set_foreground(Some(hwnd.max(1)));
@@ -3009,33 +3030,70 @@ impl RustJobDeckHost {
                     },
                 );
                 let t = std::sync::atomic::AtomicU64::new(now_ms);
-                act.dispatch_manifest_action_for_mode_with_hold(
-                    &trial_manifest,
-                    action_id,
-                    mode,
-                    hwnd.max(1),
-                    &lease_tok,
-                    now_ms,
-                    hold_ms,
-                    || t.fetch_add(10, std::sync::atomic::Ordering::Relaxed),
-                    || false,
-                )
-            } else if let Some(ref clock) = self.host_clock_ms {
-                self.live_actuator
-                    .dispatch_manifest_action_for_mode_with_hold(
+                let tick = || t.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
+                match hold_look {
+                    Some(look) => act.dispatch_manifest_action_for_mode_with_hold_and_look(
                         &trial_manifest,
                         action_id,
                         mode,
-                        hwnd,
+                        hwnd.max(1),
                         &lease_tok,
                         now_ms,
                         hold_ms,
-                        || {
-                            burst_poll();
-                            clock()
-                        },
-                        || self.stopped || self.paused || self.ll_latched(),
-                    )
+                        look,
+                        tick,
+                        || false,
+                    ),
+                    None => act
+                        .dispatch_manifest_action_for_mode_with_hold(
+                            &trial_manifest,
+                            action_id,
+                            mode,
+                            hwnd.max(1),
+                            &lease_tok,
+                            now_ms,
+                            hold_ms,
+                            tick,
+                            || false,
+                        )
+                        .map(|h| (h, 0)),
+                }
+            } else if let Some(ref clock) = self.host_clock_ms {
+                let tick = || {
+                    burst_poll();
+                    clock()
+                };
+                let abort = || self.stopped || self.paused || self.ll_latched();
+                match hold_look {
+                    Some(look) => self
+                        .live_actuator
+                        .dispatch_manifest_action_for_mode_with_hold_and_look(
+                            &trial_manifest,
+                            action_id,
+                            mode,
+                            hwnd,
+                            &lease_tok,
+                            now_ms,
+                            hold_ms,
+                            look,
+                            tick,
+                            abort,
+                        ),
+                    None => self
+                        .live_actuator
+                        .dispatch_manifest_action_for_mode_with_hold(
+                            &trial_manifest,
+                            action_id,
+                            mode,
+                            hwnd,
+                            &lease_tok,
+                            now_ms,
+                            hold_ms,
+                            tick,
+                            abort,
+                        )
+                        .map(|h| (h, 0)),
+                }
             } else {
                 self.live_actuator
                     .dispatch_verified_manifest_action(
@@ -3045,10 +3103,14 @@ impl RustJobDeckHost {
                         &lease_tok,
                         now_ms,
                     )
-                    .map(|()| 0)
+                    .map(|()| (0, 0))
             };
-            if let Err(err) = dispatch_res {
-                return serde_json::json!({ "ok": false, "error": format!("{err:?}") }).to_string();
+            match dispatch_res {
+                Ok((_, n)) => looks_sent = n,
+                Err(err) => {
+                    return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
+                        .to_string()
+                }
             }
             (action_id.to_string(), b.status)
         } else if let Some(rel) = parsed.get("relative_look") {
@@ -3254,6 +3316,7 @@ impl RustJobDeckHost {
                 "cleanup_verified": cleanup_verified,
                 "counted_for_calibration": false,
                 "receipt": null,
+                "looks_sent": looks_sent,
             });
             if let Some(dir) = evidence_dir.as_ref() {
                 let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -3329,6 +3392,7 @@ impl RustJobDeckHost {
                     "cleanup_verified": cleanup_verified,
                     "counted_for_calibration": true,
                     "burst": burst_summary,
+                    "looks_sent": looks_sent,
                 });
                 if let Some(dir) = evidence_dir.as_ref() {
                     let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -18499,6 +18563,32 @@ mod tests {
         .expect("zero_look");
         assert_eq!(zero_look["ok"], false, "{zero_look}");
         assert_eq!(zero_look["counted_for_calibration"], false, "{zero_look}");
+        // 4d. Walking while turning: the hold sends look steps while the key is down.
+        let look_hold: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "run-card",
+                    "mode": "Calibrate",
+                    "dry_run": true,
+                    "manifest_json": candidate_manifest,
+                    "trial_id": "look_hold",
+                    "action_id": "SprintForward",
+                    "hold_ms": 200,
+                    "look_during_hold": { "dx": 4, "dy": 0, "every_ms": 50 },
+                    "grader": "radial_zoom_forward",
+                    "width": w,
+                    "height": h,
+                    "before_bgra": before,
+                    "after_bgra": after_fwd,
+                })
+                .to_string(),
+                180,
+            ),
+        )
+        .expect("look_hold");
+        assert_eq!(look_hold["ok"], true, "{look_hold}");
+        assert_eq!(look_hold["looks_sent"], 4, "{look_hold}");
+        assert_eq!(look_hold["counted_for_calibration"], false, "{look_hold}");
         // 5. Release lease and verify host-reload stages verified shadow runner cleanly.
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 200);
         let reload_ok: serde_json::Value = serde_json::from_str(
