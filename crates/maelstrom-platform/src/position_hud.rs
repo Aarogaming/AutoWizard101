@@ -234,11 +234,62 @@ pub fn segment_lines(crop: &[u8], cw: u32, ch: u32) -> Vec<Vec<GlyphBits>> {
         while y < ch as usize && row_ink[y] {
             y += 1;
         }
-        if y - top >= 4 {
-            lines.push(segment_band(crop, cw, top, y));
+        if let Some((t, b)) = refine_band(crop, cw, top, y) {
+            lines.push(segment_band(crop, cw, t, b));
         }
     }
     lines
+}
+
+/// Narrows the row band `top..bottom` to the rows of its own text run: the columns from the
+/// first inked column up to the first blank gap wider than [`MAX_TEXT_GAP_LINES`] band
+/// heights, re-measured until stable. Without it, cloud edges right of the HUD text in a rainy
+/// superflat sky shared the text's rows, the band came out taller than the text, and every
+/// glyph was resampled at the wrong scale (distances 1-24 instead of 0). `None` when no run
+/// of at least 4 rows remains (too thin to be text).
+fn refine_band(crop: &[u8], cw: u32, mut top: usize, mut bottom: usize) -> Option<(usize, usize)> {
+    let ink = |x: usize, y: usize| crop[(y * cw as usize + x) * 4] == 0;
+    // Three passes: each can only shrink the band; two sufficed on every live frame.
+    for _ in 0..3 {
+        if bottom - top < 4 {
+            return None;
+        }
+        let col_ink = |x: usize| (top..bottom).any(|y| ink(x, y));
+        let first = (0..cw as usize).find(|&x| col_ink(x))?;
+        let max_gap = MAX_TEXT_GAP_LINES * (bottom - top) as f64;
+        let (mut last, mut x) = (first, first);
+        while x < cw as usize {
+            if col_ink(x) {
+                if (x - last) as f64 > max_gap {
+                    break;
+                }
+                last = x;
+            }
+            x += 1;
+        }
+        // The tallest run of rows inked within the text run's columns.
+        let row_on = |y: usize| (first..=last).any(|x| ink(x, y));
+        let (mut best, mut y) = (None::<(usize, usize)>, top);
+        while y < bottom {
+            if !row_on(y) {
+                y += 1;
+                continue;
+            }
+            let t = y;
+            while y < bottom && row_on(y) {
+                y += 1;
+            }
+            if best.map_or(true, |(bt, bb)| y - t > bb - bt) {
+                best = Some((t, y));
+            }
+        }
+        let (t, b) = best?;
+        if (t, b) == (top, bottom) {
+            break;
+        }
+        (top, bottom) = (t, b);
+    }
+    (bottom - top >= 4).then_some((top, bottom))
 }
 
 /// Widest blank gap, in line heights, still inside one HUD text line ([`segment_band`]).
