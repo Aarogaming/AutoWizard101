@@ -105,7 +105,7 @@
       "slot_kind": "control_binding",
       "status": "Candidate",
       "active_revision": 1,
-      "active_trigger": { "Key": 162 },
+      "active_trigger": { "Key": 160 },
       "provenance": "EmpiricalLiveObservation",
       "dependent_cards": ["deck.approach"]
     },
@@ -113,7 +113,7 @@
       "slot_kind": "control_binding",
       "status": "Candidate",
       "active_revision": 1,
-      "active_trigger": { "Key": 160 },
+      "active_trigger": { "Key": 162 },
       "provenance": "ManualSeed",
       "dependent_cards": []
     },

@@ -1250,8 +1250,16 @@ impl FailSafeInputActuator {
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<(u64, u32), PlatformError> {
-        let (held, looks) =
-            self.run_look_schedule(hwnd, lease, now_ms, hold_ms, look, clock_ms, should_abort)?;
+        let (held, looks) = self.run_look_schedule(
+            hwnd,
+            lease,
+            now_ms,
+            hold_ms,
+            look,
+            &[],
+            clock_ms,
+            should_abort,
+        )?;
         // The release itself is sent under the hold's start time so an expiring lease never
         // blocks letting go; if it still fails, everything held is released.
         if let Err(err) = self.dispatch_with_lease(hwnd, up_ev, lease, now_ms) {
@@ -1275,6 +1283,7 @@ impl FailSafeInputActuator {
         now_ms: u64,
         duration_ms: u64,
         look: Option<&LookSchedule>,
+        taps: &[KeyTap],
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<(u64, u32), PlatformError> {
@@ -1285,6 +1294,7 @@ impl FailSafeInputActuator {
             max_step_px: l.max_step_px,
         });
         let (mut next, mut sent) = (0usize, 0u32);
+        let mut tap_state = vec![0u8; taps.len()];
         loop {
             let held = clock_ms().saturating_sub(start);
             if should_abort()
@@ -1320,10 +1330,41 @@ impl FailSafeInputActuator {
                     sent += 1;
                 }
             }
+            // Timed taps: down at `at_ms`, up at `up_ms` (0 = not yet, 1 = down, 2 = done).
+            for (t, st) in taps.iter().zip(tap_state.iter_mut()) {
+                let ev = match *st {
+                    0 if held >= t.at_ms => Some(InputEvent::KeyDown { key_code: t.vk }),
+                    1 if held >= t.up_ms => Some(InputEvent::KeyUp { key_code: t.vk }),
+                    _ => None,
+                };
+                if let Some(ev) = ev {
+                    if let Err(err) =
+                        self.dispatch_with_lease(hwnd, &ev, lease, now_ms.saturating_add(held))
+                    {
+                        let _ = self.release_all_held(hwnd);
+                        return Err(err);
+                    }
+                    *st += 1;
+                }
+            }
             if held >= duration_ms {
                 break;
             }
             self.sleep_step_ms(duration_ms.saturating_sub(held).min(8));
+        }
+        // A tap still down when the time runs out is let go now.
+        for (t, st) in taps.iter().zip(&tap_state) {
+            if *st == 1 {
+                if let Err(err) = self.dispatch_with_lease(
+                    hwnd,
+                    &InputEvent::KeyUp { key_code: t.vk },
+                    lease,
+                    now_ms,
+                ) {
+                    let _ = self.release_all_held(hwnd);
+                    return Err(err);
+                }
+            }
         }
         Ok((clock_ms().saturating_sub(start).max(duration_ms), sent))
     }
@@ -1345,6 +1386,7 @@ impl FailSafeInputActuator {
             now_ms,
             look.end_ms(),
             Some(look),
+            &[],
             clock_ms,
             should_abort,
         )
@@ -1401,9 +1443,11 @@ impl FailSafeInputActuator {
     }
 
     /// [`Self::dispatch_manifest_action_for_mode_with_hold`] for a key binding, turning the
-    /// camera by `look` while the key is down. Same mode gate (`Calibrate` may hold
-    /// Candidates; `Play` only Verified bindings) and the same release on abort, foreground
-    /// loss or lease expiry. Returns `(time held, look steps sent)`.
+    /// camera by `look` while the key is down and pressing `chord` keys with it: a part with
+    /// no `hold_ms` is held for the whole hold (Sprint with MoveForward), one with `hold_ms`
+    /// is tapped at `at_ms` (Jump mid-walk). Every key is resolved and mode-gated like the
+    /// main one (`Calibrate` may press Candidates; `Play` only Verified bindings), and abort,
+    /// foreground loss or lease expiry release all of them. Returns `(time held, look steps)`.
     #[allow(clippy::too_many_arguments)]
     pub fn dispatch_manifest_action_for_mode_with_hold_and_look(
         &self,
@@ -1414,38 +1458,82 @@ impl FailSafeInputActuator {
         lease: &InputLeaseToken,
         now_ms: u64,
         hold_ms: u64,
-        look: &LookSchedule,
+        look: Option<&LookSchedule>,
+        chord: &[ChordPart],
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<(u64, u32), PlatformError> {
         use maelstrom_core::mimicry::BindingTrigger;
 
-        let binding = manifest
-            .requires_functions
-            .get(action_id)
-            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
-        if !mode.may_dispatch(binding.status) {
-            return Err(PlatformError::AccessDenied(format!(
-                "Binding '{action_id}' ({:?}) not permitted under {:?}",
-                binding.status, mode
-            )));
-        }
-        let BindingTrigger::Key(vk) = binding.trigger else {
-            return Err(PlatformError::AccessDenied(format!(
-                "look-during-hold needs a key binding; '{action_id}' is a mouse button"
-            )));
+        let key_of = |id: &str| -> Result<u32, PlatformError> {
+            let binding = manifest
+                .requires_functions
+                .get(id)
+                .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{id}'")))?;
+            if !mode.may_dispatch(binding.status) {
+                return Err(PlatformError::AccessDenied(format!(
+                    "Binding '{id}' ({:?}) not permitted under {:?}",
+                    binding.status, mode
+                )));
+            }
+            match binding.trigger {
+                BindingTrigger::Key(vk) => Ok(vk),
+                BindingTrigger::MouseButton(_) => Err(PlatformError::AccessDenied(format!(
+                    "a held chord needs key bindings; '{id}' is a mouse button"
+                ))),
+            }
         };
+        // Resolve everything before the first key goes down: a bad part sends nothing.
+        let vk = key_of(action_id)?;
+        let mut held_extra = Vec::new();
+        let mut taps = Vec::new();
+        for part in chord {
+            let k = key_of(&part.action_id)?;
+            match part.hold_ms {
+                None => held_extra.push(k),
+                Some(h) => taps.push(KeyTap {
+                    vk: k,
+                    at_ms: part.at_ms,
+                    up_ms: part.at_ms + h.max(1),
+                }),
+            }
+        }
         self.dispatch_with_lease(hwnd, &InputEvent::KeyDown { key_code: vk }, lease, now_ms)?;
-        self.hold_then_release_looking(
-            hwnd,
-            &InputEvent::KeyUp { key_code: vk },
-            lease,
-            now_ms,
-            hold_ms.max(1),
-            Some(look),
-            clock_ms,
-            should_abort,
-        )
+        for k in &held_extra {
+            if let Err(err) =
+                self.dispatch_with_lease(hwnd, &InputEvent::KeyDown { key_code: *k }, lease, now_ms)
+            {
+                let _ = self.release_all_held(hwnd);
+                return Err(err);
+            }
+        }
+        let res = self
+            .run_look_schedule(
+                hwnd,
+                lease,
+                now_ms,
+                hold_ms.max(1),
+                look,
+                &taps,
+                clock_ms,
+                should_abort,
+            )
+            .and_then(|(held, looks)| {
+                // Released under the hold's start time, as in `hold_then_release`.
+                for k in std::iter::once(vk).chain(held_extra.iter().copied()) {
+                    self.dispatch_with_lease(
+                        hwnd,
+                        &InputEvent::KeyUp { key_code: k },
+                        lease,
+                        now_ms,
+                    )?;
+                }
+                Ok((held, looks))
+            });
+        if res.is_err() {
+            let _ = self.release_all_held(hwnd);
+        }
+        res
     }
 
     /// Dispatches a `KeyUp`-first sequence of [`maelstrom_core::wasd_modulator::KeyChordEdge`]s
@@ -1756,6 +1844,24 @@ pub enum LookShape {
     FigureEight,
 }
 
+/// A key pressed with a held action ([`FailSafeInputActuator::dispatch_manifest_action_for_mode_with_hold_and_look`]),
+/// named by its manifest action: held for the whole hold when `hold_ms` is `None` (Sprint with
+/// MoveForward), else tapped for `hold_ms` starting `at_ms` into the hold (Jump mid-walk).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChordPart {
+    pub action_id: String,
+    pub at_ms: u64,
+    pub hold_ms: Option<u64>,
+}
+
+/// A resolved timed tap: key `vk` down at `at_ms`, up at `up_ms` into the hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyTap {
+    pub vk: u32,
+    pub at_ms: u64,
+    pub up_ms: u64,
+}
+
 /// One planned mouse delta of a [`LookSchedule`], due `at_ms` after the schedule starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LookStep {
@@ -1810,7 +1916,10 @@ impl LookSchedule {
 
     /// Traces a closed `shape` of `radius` counts once over `duration_ms`, eased in and out
     /// like [`Self::eased`], starting and ending where it began (so a return-to-start grader
-    /// can check it). Mouse +x turns right and +y looks down.
+    /// can check it). Mouse +x turns right and +y looks down. Mind the pitch limit: a circle
+    /// spans `2 * radius` vertically from its start, a figure of eight `radius / 2` each way;
+    /// past straight up or down the game clamps the view and the path no longer closes (a
+    /// radius-400 circle from level, about 104 degrees down, ended 271 px off: 2026-12-09).
     pub fn shape(
         shape: LookShape,
         radius: f64,
@@ -2675,7 +2784,8 @@ mod tests {
                 &lease,
                 100,
                 500,
-                &look,
+                Some(&look),
+                &[],
                 || t.fetch_add(10, Ordering::Relaxed),
                 || false,
             )
@@ -2710,7 +2820,8 @@ mod tests {
                 &lease,
                 100,
                 200,
-                &LookSchedule::constant(500, 0, 100, 200, 50),
+                Some(&LookSchedule::constant(500, 0, 100, 200, 50)),
+                &[],
                 || t2.fetch_add(10, Ordering::Relaxed),
                 || false,
             )
@@ -2730,7 +2841,8 @@ mod tests {
             &lease,
             100,
             1_000,
-            &look,
+            Some(&look),
+            &[],
             || t3.fetch_add(10, Ordering::Relaxed),
             || t3.load(Ordering::Relaxed) > 250,
         );
@@ -2745,6 +2857,97 @@ mod tests {
     }
 
     /// An eased turn sums exactly to its totals, starts and ends slow, peaks in the middle,
+
+    /// A sprinting walk with a jump: W and Ctrl go down together, Space is tapped at 200 ms
+    /// for 80 ms, all three come up at the end; an unknown chord key sends nothing at all.
+    #[test]
+    fn a_chord_holds_sprint_and_taps_jump_during_the_walk() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x777b;
+        mock.set_foreground(Some(hwnd));
+        let lease = InputLeaseToken::acquire(1, "test-chord", 0, 10_000);
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","requires_functions":{
+            "MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"},
+            "Sprint":{"trigger":{"Key":162},"revision":1,"status":"Candidate","provenance":"ManualSeed"},
+            "Jump":{"trigger":{"Key":32},"revision":1,"status":"Candidate","provenance":"ManualSeed"}}}"#,
+        )
+        .expect("manifest");
+        let chord = [
+            ChordPart {
+                action_id: "Sprint".into(),
+                at_ms: 0,
+                hold_ms: None,
+            },
+            ChordPart {
+                action_id: "Jump".into(),
+                at_ms: 200,
+                hold_ms: Some(80),
+            },
+        ];
+        let t = AtomicU64::new(0);
+        actuator
+            .dispatch_manifest_action_for_mode_with_hold_and_look(
+                &manifest,
+                "MoveForward",
+                maelstrom_core::onboard_packet::OnboardPermissionMode::Calibrate,
+                hwnd,
+                &lease,
+                100,
+                500,
+                None,
+                &chord,
+                || t.fetch_add(10, Ordering::Relaxed),
+                || false,
+            )
+            .expect("chord");
+        let keys: Vec<(bool, u32)> = mock
+            .recorded_events()
+            .iter()
+            .filter_map(|e| match e {
+                MockRawEvent::KeyDown { key_code, .. } => Some((true, *key_code)),
+                MockRawEvent::KeyUp { key_code, .. } => Some((false, *key_code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                (true, 87),
+                (true, 162),
+                (true, 32),
+                (false, 32),
+                (false, 87),
+                (false, 162)
+            ]
+        );
+        assert!(actuator.is_clean());
+        // Play may not press the Candidate Sprint; nothing goes down.
+        mock.clear_events();
+        let err = actuator.dispatch_manifest_action_for_mode_with_hold_and_look(
+            &manifest,
+            "MoveForward",
+            maelstrom_core::onboard_packet::OnboardPermissionMode::Play,
+            hwnd,
+            &lease,
+            100,
+            500,
+            None,
+            &chord,
+            || t.fetch_add(10, Ordering::Relaxed),
+            || false,
+        );
+        assert!(err.is_err());
+        assert!(
+            mock.recorded_events().is_empty(),
+            "a refused chord sends nothing"
+        );
+    }
     /// and a smooth TurnCamera sends it as small steps, not one jump.
     #[test]
     fn an_eased_look_ramps_in_and_out_and_sums_to_its_total() {

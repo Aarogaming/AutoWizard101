@@ -3000,10 +3000,52 @@ impl RustJobDeckHost {
                 .entry(action_id.to_string())
                 .or_insert_with(|| b.clone());
             // Optional camera turn while the key is held (walking while turning, strafing
-            // around a point): eased with `total_dx`/`total_dy`, else a constant rate.
+            // around a point): a `shape`, eased `total_dx`/`total_dy`, or a constant rate.
             let hold_look = parsed
                 .get("look_during_hold")
                 .map(|l| look_schedule_from_json(l, hold_ms));
+            // Optional chord: `with_held` actions held for the whole hold (Sprint), `taps`
+            // pressed at `at_ms` for `hold_ms` (Jump mid-walk). Each is resolved like the main
+            // action and gated again by the actuator.
+            let mut chord = Vec::new();
+            let with_held = parsed.get("with_held").and_then(|v| v.as_array());
+            for id in with_held.into_iter().flatten().filter_map(|v| v.as_str()) {
+                chord.push(crate::safe_input_actuator::ChordPart {
+                    action_id: id.to_string(),
+                    at_ms: 0,
+                    hold_ms: None,
+                });
+            }
+            let taps = parsed.get("taps").and_then(|v| v.as_array());
+            for t in taps.into_iter().flatten() {
+                let Some(id) = t.get("action_id").and_then(|v| v.as_str()) else {
+                    return serde_json::json!({ "ok": false, "sent": false, "error": "a tap needs action_id" }).to_string();
+                };
+                chord.push(crate::safe_input_actuator::ChordPart {
+                    action_id: id.to_string(),
+                    at_ms: t
+                        .get("at_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0)
+                        .min(hold_ms),
+                    hold_ms: Some(
+                        t.get("hold_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(80)
+                            .clamp(10, 1_000),
+                    ),
+                });
+            }
+            for part in &chord {
+                let Some(pb) = manifest.calibration_binding(&part.action_id) else {
+                    return serde_json::json!({ "ok": false, "sent": false, "error": format!("missing-binding:{}", part.action_id) }).to_string();
+                };
+                trial_manifest
+                    .requires_functions
+                    .entry(part.action_id.clone())
+                    .or_insert_with(|| pb.clone());
+            }
+            let combined = hold_look.is_some() || !chord.is_empty();
             let dispatch_res: Result<(u64, u32), crate::PlatformError> = if dry_run {
                 let mock =
                     std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
@@ -3017,8 +3059,8 @@ impl RustJobDeckHost {
                 );
                 let t = std::sync::atomic::AtomicU64::new(now_ms);
                 let tick = || t.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
-                match hold_look {
-                    Some(look) => act.dispatch_manifest_action_for_mode_with_hold_and_look(
+                if combined {
+                    act.dispatch_manifest_action_for_mode_with_hold_and_look(
                         &trial_manifest,
                         action_id,
                         mode,
@@ -3026,23 +3068,24 @@ impl RustJobDeckHost {
                         &lease_tok,
                         now_ms,
                         hold_ms,
-                        &look,
+                        hold_look.as_ref(),
+                        &chord,
                         tick,
                         || false,
-                    ),
-                    None => act
-                        .dispatch_manifest_action_for_mode_with_hold(
-                            &trial_manifest,
-                            action_id,
-                            mode,
-                            hwnd.max(1),
-                            &lease_tok,
-                            now_ms,
-                            hold_ms,
-                            tick,
-                            || false,
-                        )
-                        .map(|h| (h, 0)),
+                    )
+                } else {
+                    act.dispatch_manifest_action_for_mode_with_hold(
+                        &trial_manifest,
+                        action_id,
+                        mode,
+                        hwnd.max(1),
+                        &lease_tok,
+                        now_ms,
+                        hold_ms,
+                        tick,
+                        || false,
+                    )
+                    .map(|h| (h, 0))
                 }
             } else if let Some(ref clock) = self.host_clock_ms {
                 let tick = || {
@@ -3050,9 +3093,8 @@ impl RustJobDeckHost {
                     clock()
                 };
                 let abort = || self.stopped || self.paused || self.ll_latched();
-                match hold_look {
-                    Some(look) => self
-                        .live_actuator
+                if combined {
+                    self.live_actuator
                         .dispatch_manifest_action_for_mode_with_hold_and_look(
                             &trial_manifest,
                             action_id,
@@ -3061,12 +3103,13 @@ impl RustJobDeckHost {
                             &lease_tok,
                             now_ms,
                             hold_ms,
-                            &look,
+                            hold_look.as_ref(),
+                            &chord,
                             tick,
                             abort,
-                        ),
-                    None => self
-                        .live_actuator
+                        )
+                } else {
+                    self.live_actuator
                         .dispatch_manifest_action_for_mode_with_hold(
                             &trial_manifest,
                             action_id,
@@ -3078,7 +3121,7 @@ impl RustJobDeckHost {
                             tick,
                             abort,
                         )
-                        .map(|h| (h, 0)),
+                        .map(|h| (h, 0))
                 }
             } else {
                 self.live_actuator
@@ -18978,7 +19021,9 @@ mod tests {
     }
 }
 
-/// Builds the run-card camera move from JSON. With `total_dx`/`total_dy`: an eased turn of
+/// Builds the run-card camera move from JSON. With `shape` ("circle" | "figure8") and
+/// `radius`: that closed path over the duration (`LookSchedule::shape`). With
+/// `total_dx`/`total_dy`: an eased turn of
 /// exactly that many counts over `duration_ms` (default `default_duration_ms`), ramping in
 /// and out over `ramp_ms` (default a quarter of the duration) in 8 ms steps, about two per
 /// 60 Hz frame. Otherwise `(dx, dy)` every `every_ms` (10-1000, default 50) for the
@@ -18987,7 +19032,7 @@ fn look_schedule_from_json(
     l: &serde_json::Value,
     default_duration_ms: u64,
 ) -> crate::safe_input_actuator::LookSchedule {
-    use crate::safe_input_actuator::LookSchedule;
+    use crate::safe_input_actuator::{LookSchedule, LookShape};
     let int = |k: &str| l.get(k).and_then(|v| v.as_i64());
     let max_step = int("max_step_px").unwrap_or(200).clamp(1, 400) as i32;
     let duration = l
@@ -18995,6 +19040,23 @@ fn look_schedule_from_json(
         .and_then(|v| v.as_u64())
         .unwrap_or(default_duration_ms)
         .min(4_000);
+    let shape = match l.get("shape").and_then(|v| v.as_str()) {
+        Some("circle") => Some(LookShape::Circle),
+        Some("figure8") => Some(LookShape::FigureEight),
+        _ => None,
+    };
+    if let Some(shape) = shape {
+        let ramp = l
+            .get("ramp_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(duration / 4);
+        let radius = l
+            .get("radius")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(200.0)
+            .clamp(1.0, 2_000.0);
+        return LookSchedule::shape(shape, radius, duration, ramp, 8, max_step);
+    }
     if int("total_dx").is_some() || int("total_dy").is_some() {
         let ramp = l
             .get("ramp_ms")
@@ -19021,5 +19083,27 @@ fn look_schedule_from_json(
             duration,
             max_step,
         )
+    }
+}
+
+#[cfg(test)]
+mod look_json_tests {
+    use super::look_schedule_from_json;
+
+    /// A walk's `look_during_hold` shape is honoured (a circle once round, back to the start),
+    /// not read as a zero constant rate: the live cycle's first run sent no looks that way.
+    #[test]
+    fn a_look_shape_in_json_traces_the_shape() {
+        let s = look_schedule_from_json(
+            &serde_json::json!({ "shape": "circle", "radius": 250 }),
+            3_000,
+        );
+        assert_eq!(s.total(), (0, 0));
+        assert!(s.steps.len() > 100, "{}", s.steps.len());
+        let eased = look_schedule_from_json(&serde_json::json!({ "total_dx": 700 }), 900);
+        assert_eq!(eased.total(), (700, 0));
+        let constant =
+            look_schedule_from_json(&serde_json::json!({ "dx": 3, "every_ms": 50 }), 500);
+        assert_eq!(constant.total(), (30, 0));
     }
 }
