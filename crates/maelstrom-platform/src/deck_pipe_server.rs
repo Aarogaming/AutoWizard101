@@ -1085,6 +1085,10 @@ struct SessionHold {
     parked: Option<HostInputLease>,
 }
 
+/// `provides_data` adapter-hook id a pack declares to have the loop track creatures on screen
+/// against the superflat background (`entity_sight`).
+pub const CREATURE_SIGHT_PROVIDER: &str = "entity_sight.superflat";
+
 /// Longest session one `lease-acquire` may ask for (30 min); the owner renews by asking again.
 const MAX_SESSION_HOLD_MS: u64 = 30 * 60 * 1000;
 
@@ -1148,6 +1152,8 @@ pub struct RustJobDeckHost {
     ca_grid: Box<maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64>,
     aer_tracker: Box<maelstrom_core::delta_vision::AerVisionTracker>,
     target_tracker: maelstrom_reflex::ByteTrackAssociator,
+    /// (pack slug, declares the creature-sight provider): cached per selected pack.
+    creature_sight_pack: Option<(String, bool)>,
     card_stack: maelstrom_core::card_stack::StackResolver,
     ternary_som: Box<maelstrom_core::ternary_hdc::OnlineTernarySom>,
     cms_sketch: Box<maelstrom_core::ternary_hdc::CountMinSketch4x256>,
@@ -1334,6 +1340,7 @@ impl RustJobDeckHost {
             ca_grid: Box::new(maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64::new()),
             aer_tracker: Box::new(maelstrom_core::delta_vision::AerVisionTracker::default()),
             target_tracker: maelstrom_reflex::ByteTrackAssociator::default(),
+            creature_sight_pack: None,
             card_stack: maelstrom_core::card_stack::StackResolver::new(5_000),
             ternary_som: Box::new(maelstrom_core::ternary_hdc::OnlineTernarySom::default()),
             cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
@@ -12008,6 +12015,55 @@ impl RustJobDeckHost {
     }
 
     #[inline(never)]
+    /// Creature detections for the loop's target tracker, from the perception source the
+    /// selected pack declares in `provides_data` (an `adapter_hook` whose `provider_id` is
+    /// [`CREATURE_SIGHT_PROVIDER`]). A pack that declares none feeds nothing: the superflat
+    /// background model would read W101 or real terrain as noise. Coordinates are fractions
+    /// of the frame, the tracker's units (its centroid gate is 0.18 of the frame).
+    fn creature_detections(
+        &mut self,
+        frame: Option<(&[u8], u32, u32)>,
+    ) -> Vec<maelstrom_reflex::onnx_detector::UiDetectionBox> {
+        let Some((bgra, w, h)) = frame else {
+            return Vec::new();
+        };
+        let slug = self.selected_workspace.clone().unwrap_or_default();
+        let declared = match &self.creature_sight_pack {
+            Some((s, on)) if *s == slug => *on,
+            _ => {
+                let on = self.mcp.read_workspace_manifest(&slug).is_ok_and(|m| {
+                    m.provides_data.values().any(|b| {
+                        matches!(b, maelstrom_core::adapter_manifest::SensorBinding::AdapterHook {
+                            provider_id, ..
+                        } if provider_id == CREATURE_SIGHT_PROVIDER)
+                    })
+                });
+                self.creature_sight_pack = Some((slug, on));
+                on
+            }
+        };
+        if !declared || w == 0 || h == 0 {
+            return Vec::new();
+        }
+        crate::entity_sight::entity_blobs_bgra(
+            bgra,
+            w,
+            h,
+            crate::entity_sight::BackgroundModel::Superflat,
+        )
+        .into_iter()
+        .map(|b| maelstrom_reflex::onnx_detector::UiDetectionBox {
+            class_id: 0,
+            cx: (b.cx / f64::from(w)) as f32,
+            cy: (b.cy / f64::from(h)) as f32,
+            width: b.w as f32 / w as f32,
+            height: b.h as f32 / h as f32,
+            // More samples, steadier blob: 12+ samples clears the tracker's 0.60 high gate.
+            confidence: (b.samples as f32 / 20.0).clamp(0.15, 0.95),
+        })
+        .collect()
+    }
+
     fn step_closed_loop_organs(
         &mut self,
         frame: Option<(&[u8], u32, u32)>,
@@ -12050,7 +12106,10 @@ impl RustJobDeckHost {
             ^ u64::from(hazard_seeds);
         let cms_freq = self.cms_sketch.observe(scene_sig);
 
-        let _ = self.target_tracker.update(&[], 1.0 / 60.0);
+        // Creatures the selected pack's declared perception sees (none for packs that declare
+        // no creature source), so the tracker's primary target is a real thing on screen.
+        let creatures = self.creature_detections(frame);
+        let _ = self.target_tracker.update(&creatures, 1.0 / 60.0);
         let primary_target = self.target_tracker.primary_target(None);
         {
             let mut truth = self.multi_radix_frame.truth_writer();
@@ -18787,6 +18846,68 @@ mod tests {
                 .expect("cleanup_b");
         assert_eq!(cleanup_b["ok"], false, "{cleanup_b}");
         assert_eq!(cleanup_b["recovery_required"], true, "{cleanup_b}");
+    }
+
+    /// The loop's target tracker sees what the selected pack's declared perception sees: with
+    /// the Minecraft pack (which declares the superflat creature source) a pink creature on a
+    /// sky-over-grass frame becomes a confirmed primary target where it is drawn; with no pack
+    /// selected the same frame tracks nothing.
+    #[test]
+    fn the_tick_tracks_creatures_the_pack_declares() {
+        let games = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let (w, h) = (640u32, 345u32);
+        let mut f = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let px = if (440..500).contains(&x) && (170..215).contains(&y) {
+                    [150, 140, 240, 255] // pig pink
+                } else if y < 176 {
+                    [240, 225, 200, 255]
+                } else {
+                    [70, 175 + ((x ^ y) & 7) as u8, 100, 255]
+                };
+                f[i..i + 4].copy_from_slice(&px);
+            }
+        }
+        let rois = std::collections::BTreeMap::new();
+        let run = |select: bool| {
+            let data = tempfile::tempdir().expect("data");
+            let mut host = RustJobDeckHost::open(data.path(), Some(games.clone()), None, 100)
+                .expect("open host");
+            if select {
+                let sel: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(r#"{"command":"adapter-select","slug":"minecraft"}"#, 101),
+                )
+                .expect("select");
+                assert_eq!(sel["ok"], true, "{sel}");
+            }
+            let mut last = serde_json::Value::Null;
+            for t in 0..4u64 {
+                last = serde_json::from_str(&host.run_bounded_tick(
+                    &rois,
+                    Some((&f, w, h)),
+                    200 + t * 16,
+                ))
+                .expect("tick");
+            }
+            last
+        };
+        let seen = run(true);
+        let target = &seen["closed_loop"]["primary_target"];
+        assert_eq!(target["lifecycle"], "Confirmed", "{seen}");
+        let x = target["x"].as_f64().expect("x");
+        assert!((x - 470.0 / 640.0).abs() < 0.03, "tracked at {x}");
+        let unselected = run(false);
+        assert!(
+            unselected["closed_loop"]["primary_target"].is_null(),
+            "{unselected}"
+        );
     }
 
     #[test]

@@ -35,6 +35,11 @@
       "kind": "ocr_region",
       "roi_key": "hud.actionbar",
       "phases": ["gameplay"]
+    },
+    "world.creatures_on_screen": {
+      "kind": "adapter_hook",
+      "provider_id": "entity_sight.superflat",
+      "phases": ["gameplay"]
     }
   },
   "requires_functions": {
