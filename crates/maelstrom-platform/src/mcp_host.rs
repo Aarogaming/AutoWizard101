@@ -691,6 +691,30 @@ pub struct InspectShadowEcsSkeletonArgs {
     pub query_component: Option<String>,
 }
 
+/// One reading supplied to `scan_skeleton_ladder`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SkeletonReadingArg {
+    /// Sensor or binding key a lexicon mount names (`"vital.health_ratio"`).
+    pub key: String,
+    /// Number, bool, `[x, y, z]` or text.
+    pub value: serde_json::Value,
+    /// `"surface"` (sensors, the default) or `"process"` (Marionette bindings).
+    #[serde(default)]
+    pub plane: Option<String>,
+}
+
+/// Arguments for `scan_skeleton_ladder`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ScanSkeletonLadderArgs {
+    /// Workspace slug under `games/` whose lexicon mounts the readings.
+    pub slug: String,
+    /// `SkeletonLadderProgram` JSON (rungs over soft-path tags plus `card.*` bindings).
+    pub program_json: String,
+    /// Readings to place on the skeleton before the scan.
+    #[serde(default)]
+    pub readings: Vec<SkeletonReadingArg>,
+}
+
 /// Arguments for `compose_vlm_som_preview`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ComposeVlmSomPreviewArgs {
@@ -1985,6 +2009,16 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<InspectShadowEcsSkeletonArgs>,
     ) -> String {
         self.inspect_shadow_ecs_skeleton_sync(&args)
+    }
+
+    #[tool(
+        description = "Dry-run a game-neutral ladder program over a pack's skeleton: place readings on the lexicon mounts, project soft-path tags, scan the rungs and return the card requests (Observe; sends nothing)"
+    )]
+    async fn scan_skeleton_ladder(
+        &self,
+        Parameters(args): Parameters<ScanSkeletonLadderArgs>,
+    ) -> String {
+        self.scan_skeleton_ladder_sync(&args)
     }
 
     #[tool(
@@ -4141,6 +4175,97 @@ impl MaelstromMcpServer {
     /// Loads and validates a [`maelstrom_core::native_lexicon::GameLexiconPack`], invokes
     /// [`maelstrom_core::native_lexicon::InspectLexiconPack`] via `MasterRegistry`, instantiates
     /// [`maelstrom_core::native_lexicon::ShadowEcsWorld`], and optionally runs an `EcsQuery`.
+    /// Offline dry run of the decide stage: the same path the host tick takes (lexicon mounts →
+    /// soft-path tags → `SkeletonLadderProgram::scan`), on readings the caller supplies.
+    pub fn scan_skeleton_ladder_sync(&self, args: &ScanSkeletonLadderArgs) -> String {
+        use maelstrom_core::logical_contract::{
+            AttachmentPlane, LogicalKey, LogicalValue, Observation,
+        };
+        use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
+        use maelstrom_core::skeleton_ladder::SkeletonLadderProgram;
+
+        if let Err(denied) = self.authorize_tool("scan_skeleton_ladder") {
+            return denied;
+        }
+        let fail = |e: String| serde_json::json!({ "ok": false, "error": e }).to_string();
+        let base = self
+            .games_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("games"));
+        let lex_path = base.join(&args.slug).join("lexicon.json");
+        let Ok(raw) = std::fs::read_to_string(&lex_path) else {
+            return fail(format!("unable to read {}", lex_path.display()));
+        };
+        let mut world =
+            match GameLexiconPack::from_json(&raw).and_then(|p| ShadowEcsWorld::from_pack(&p)) {
+                Ok(w) => w,
+                Err(e) => return fail(e),
+            };
+        let mut program = match SkeletonLadderProgram::from_json(&args.program_json) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        // One instant for every reading, so all are fresh for the single scan.
+        const AT_NS: u64 = 1_000_000_000;
+        let mut mounted = Vec::new();
+        for r in &args.readings {
+            let value = match &r.value {
+                serde_json::Value::Bool(b) => LogicalValue::Bool(*b),
+                serde_json::Value::Number(n) => match n.as_f64() {
+                    Some(f) => LogicalValue::Float(f),
+                    None => return fail(format!("reading '{}': not a finite number", r.key)),
+                },
+                serde_json::Value::String(s) => LogicalValue::Text(s.clone()),
+                serde_json::Value::Array(a) if a.len() == 3 => {
+                    let c: Vec<f64> = a.iter().filter_map(|v| v.as_f64()).collect();
+                    match c[..] {
+                        [x, y, z] => LogicalValue::Vec3([x, y, z]),
+                        _ => return fail(format!("reading '{}': vec3 needs 3 numbers", r.key)),
+                    }
+                }
+                _ => return fail(format!("reading '{}': unsupported value", r.key)),
+            };
+            let plane = match r.plane.as_deref() {
+                None | Some("surface") => AttachmentPlane::Surface,
+                Some("process") => AttachmentPlane::Process,
+                Some(other) => return fail(format!("reading '{}': plane '{other}'", r.key)),
+            };
+            let key = match LogicalKey::new(&r.key) {
+                Ok(k) => k,
+                Err(e) => return fail(e),
+            };
+            let obs = Observation {
+                key,
+                value,
+                timestamp_ns: AT_NS,
+                plane,
+                source: "mcp.scan_skeleton_ladder".into(),
+                epoch_generation: 1,
+            };
+            match world.ingest_observation(&obs) {
+                Ok(n) => mounted.push(serde_json::json!({ "key": r.key, "nodes": n })),
+                Err(e) => return fail(e),
+            }
+        }
+        let mut tags = maelstrom_core::tag_db::TagDatabase::new();
+        tags.sync_skeleton_tags(world.project_path_tags(AT_NS, AT_NS));
+        let report = program.scan(&tags, 0.0);
+        let skeleton_tags: std::collections::BTreeMap<&String, &f64> = tags
+            .raw_tags()
+            .iter()
+            .filter(|(n, _)| maelstrom_core::native_lexicon::is_skeleton_tag_name(n))
+            .collect();
+        serde_json::json!({
+            "ok": true,
+            "workspace": args.slug,
+            "program_id": program.program_id,
+            "mounted": mounted,
+            "tags": skeleton_tags,
+            "report": report,
+        })
+        .to_string()
+    }
+
     pub fn inspect_shadow_ecs_skeleton_sync(&self, args: &InspectShadowEcsSkeletonArgs) -> String {
         use maelstrom_core::native_lexicon::{
             EcsQuery, GameLexiconPack, InspectLexiconPack, NativeLabel, NativeLexiconInspector,
@@ -4835,6 +4960,7 @@ impl MaelstromMcpServer {
             "decode_minecraft_save_facts" => call_param!(decode_minecraft_save_facts),
             "validate_memory_plane_profile" => call_param!(validate_memory_plane_profile),
             "inspect_shadow_ecs_skeleton" => call_param!(inspect_shadow_ecs_skeleton),
+            "scan_skeleton_ladder" => call_param!(scan_skeleton_ladder),
             "compose_vlm_som_preview" => call_param!(compose_vlm_som_preview),
             "profile_engine_workspace" => call_param!(profile_engine_workspace),
             "evaluate_mc_achievement_corpus" => call_param!(evaluate_mc_achievement_corpus),
@@ -5070,7 +5196,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 91);
+        assert_eq!(server.tool_router.list_all().len(), 92);
         assert!(server
             .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
@@ -5334,13 +5460,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 91);
+        assert_eq!(catalog.len(), 92);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            57
+            58
         );
         assert_eq!(
             catalog
@@ -5610,13 +5736,13 @@ mod tests {
         assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 91);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 92);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
         assert!(lines[3]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"tool_count\":91"));
+            .contains("\"tool_count\":92"));
         // Propose tool denied under Observe ceiling.
         assert_eq!(lines[4]["id"], 5);
         assert_eq!(lines[4]["result"]["isError"], true);
@@ -5637,7 +5763,7 @@ mod tests {
             McpToolPrivilege::Observe,
         );
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 91);
+        assert_eq!(tools.len(), 92);
         for tool in tools {
             let res = server.dispatch_tool_json(
                 tool.name.as_ref(),
@@ -5790,6 +5916,76 @@ mod tests {
         {
             assert_eq!(parsed["ok"], false, "{parsed}");
         }
+    }
+
+    #[test]
+    fn scan_skeleton_ladder_decides_over_a_pack_skeleton_under_observe() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let observe = MaelstromMcpServer::with_privilege_ceiling(
+            vec![],
+            Some(repo_root.join("games")),
+            None,
+            McpToolPrivilege::Observe,
+        );
+        let program = r#"{"program_id": "p", "rungs": [{"rung_index": 0, "comment": "",
+            "contacts": [{"Compare": {"tag": "/ui/hud/health#obs.vital.health_ratio", "op": "Less", "threshold": 0.3}}],
+            "coils": [{"Ote": {"tag": "card.recover"}}]}],
+            "card_coils": [{"coil_tag": "card.recover", "card_id": "use_recovery",
+            "fill_ins": {"health": {"kind": "tag", "tag": "/ui/hud/health#obs.vital.health_ratio"}}}]}"#;
+        let run = |slug: &str, health: f64| -> serde_json::Value {
+            serde_json::from_str(&observe.scan_skeleton_ladder_sync(&ScanSkeletonLadderArgs {
+                slug: slug.into(),
+                program_json: program.into(),
+                readings: vec![
+                    SkeletonReadingArg {
+                        key: "vital.health_ratio".into(),
+                        value: serde_json::json!(health),
+                        plane: None,
+                    },
+                    SkeletonReadingArg {
+                        key: "world.player.pose_xyz".into(),
+                        value: serde_json::json!([1.0, 2.0, 3.0]),
+                        plane: Some("process".into()),
+                    },
+                ],
+            }))
+            .unwrap()
+        };
+        for slug in ["minecraft", "w101"] {
+            let low = run(slug, 0.2);
+            assert_eq!(low["ok"], true, "{low}");
+            assert_eq!(
+                low["report"]["requests"][0]["card_id"], "use_recovery",
+                "{low}"
+            );
+            assert_eq!(
+                low["report"]["requests"][0]["params"]["health"], 0.2,
+                "{low}"
+            );
+            assert_eq!(
+                low["mounted"][1]["nodes"], 1,
+                "{slug}: pose on the player: {low}"
+            );
+            let fine = run(slug, 0.9);
+            assert_eq!(fine["report"]["requests"], serde_json::json!([]), "{fine}");
+        }
+        let bad: serde_json::Value =
+            serde_json::from_str(&observe.scan_skeleton_ladder_sync(&ScanSkeletonLadderArgs {
+                slug: "minecraft".into(),
+                program_json: program.replace(
+                    r#"{"Ote": {"tag": "card.recover"}}"#,
+                    r#"{"Ote": {"tag": "sys.health_pct"}}"#,
+                ),
+                readings: vec![],
+            }))
+            .unwrap();
+        assert_eq!(
+            bad["ok"], false,
+            "a program that writes an input is refused: {bad}"
+        );
     }
 
     #[test]

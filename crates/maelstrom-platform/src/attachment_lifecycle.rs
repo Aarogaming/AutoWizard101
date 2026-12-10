@@ -831,6 +831,7 @@ mod tests {
             pinned_build_fingerprint: format!("w101-sha256:{SHA}"),
             pointer_width_bytes: 8,
             bindings,
+            collections: Default::default(),
         };
         let mut text = vec![0x90, 0x48, 0x8B, 0x05];
         text.extend_from_slice(&0x0010_0000i32.to_le_bytes());

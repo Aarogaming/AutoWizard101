@@ -1,0 +1,32 @@
+# SKELETON-LADDER-01: skeleton world, soft-path tags and the decide stage (offline)
+
+Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no live input, no build slot beyond the local gate.
+
+## Baseline handed off
+- `fdde9624`: every pack mapped onto the skeleton (`docs/PACK_SKELETON_MAP.md`), Minecraft player pose as a memory binding. Local-Gate passed (rust, packs, encoding; full).
+- `5168ad34`: the host keeps the selected pack's `ShadowEcsWorld` and projects it into soft-path tags. Local-Gate passed (rust, packs, encoding; full).
+  - Changed paths: `crates/maelstrom-core/src/native_lexicon.rs`, `crates/maelstrom-core/src/tag_db.rs`, `crates/maelstrom-core/tests/skeleton_tag_projection_tests.rs`, `crates/maelstrom-platform/src/deck_pipe_server.rs` (only my 7 hunks, committed from a temp index), `games/minecraft/lexicon.json`, `docs/PACK_SKELETON_MAP.md`.
+  - Tests: `skeleton_tag_projection_tests` 4/4; platform lib 379 passed, 0 failed, 5 ignored (includes `the_tick_keeps_the_pack_skeleton_and_projects_it_into_tags`); `cargo xtask verify-packs` PASS (3 packs).
+
+## This slice
+- `crates/maelstrom-core/src/skeleton_ladder.rs` (new; registered in `lib.rs` and `module_registries.rs`): `SkeletonLadderProgram` scans rungs over soft-path tags and returns `CardRequest`s with fill-ins.
+- Tests: `crates/maelstrom-core/tests/skeleton_ladder_tests.rs` 5/5. They show:
+  - one program decides for W101 and Minecraft;
+  - no reading, or a pause, asks for nothing;
+  - a missing fill-in withholds the card;
+  - timers and latches persist until reset;
+  - programs that write observations or dangle are refused.
+
+## Same commit: collection binding and the ladder's first caller
+- `crates/maelstrom-core/src/memory_plane.rs`: `MemoryPlaneProfile.collections` holds `MemoryCollectionSpec` entries. A spec gives the stride, the fields at offsets (numeric or vec3), an optional box check and `ContentNearAnchor` locate. `decode_collection_records` is pure and stops at the first implausible record. Profiles without collections are unchanged (`serde(default)`, skipped when empty).
+- `games/minecraft/memory-bindings.json` declares `world.occupants.hitboxes` (Bedrock record layout as pack data). `crates/maelstrom-platform/src/attachment_lifecycle.rs` changes only in a test literal, for the new field.
+- `crates/maelstrom-platform/src/mcp_host.rs` adds the Observe tool `scan_skeleton_ladder`, which dry-runs a program over a pack skeleton with supplied readings. This gives `skeleton_ladder` a non-test caller (`unused_modules` ratchet). Pinned tool counts: 91 -> 92 tools, 57 -> 58 at Observe.
+- Tests:
+  - `pack_memory_bindings_tests` 3/3 (Bedrock-shaped records decode; malformed collections are refused);
+  - `scan_skeleton_ladder_decides_over_a_pack_skeleton_under_observe`;
+  - platform lib 381 passed. The 1 failure is the shared tree's untracked `deck_pipe_server/tile_goal`, which belongs to another worker and is not in the gate snapshot.
+
+## Overlap recorded (not edited by this slice)
+- `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
+- `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.
+- `crates/maelstrom-core/tests/module_accountability.rs` fails in the shared working tree only. The cause is another worker's untracked `deck_pipe_server/operator_notice` module, which has no REGISTRY. Gate snapshots exclude it.

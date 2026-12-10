@@ -7,10 +7,24 @@
     "world.player.pose_xyz": {
       "module": "Minecraft.Windows.exe",
       "offsets": ["0x138E3578", "0x610", "0x8"],
-      "value_type": { "kind": "vec3_f32_le" },
+      "value_type": {"kind": "vec3_f32_le"},
       "status": "Candidate",
-      "bounds": { "min": -30000000.0, "max": 30000000.0 },
+      "bounds": {"min": -30000000.0, "max": 30000000.0},
       "equality_fence": true
+    }
+  },
+  "collections": {
+    "world.occupants.hitboxes": {
+      "locate": {"kind": "content_near_anchor", "anchor": "world.player.pose_xyz", "radius": 64.0, "vertical": 4.0, "min_run": 2},
+      "stride": "0x98",
+      "max_records": 256,
+      "fields": {
+        "min": {"offset": 0, "value_type": {"kind": "vec3_f32_le"}},
+        "max": {"offset": 12, "value_type": {"kind": "vec3_f32_le"}},
+        "velocity": {"offset": 48, "value_type": {"kind": "vec3_f32_le"}}
+      },
+      "extent": {"min_field": "min", "max_field": "max", "max_size": 8.0},
+      "status": "Candidate"
     }
   }
 }

@@ -49,7 +49,7 @@ The preset is `reflex_2d_arena`. It has one UI mount (`/ui/hud/score`) and four 
 ## 5. Neutral slots the skeleton lacks
 
 Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
-1. **Occupant instances:** live children of `/world/active_zone/occupants` (and `/world/arena_2d/hazards`), each pointing at an archetype and carrying pose, size, velocity and health. The memory plane needs a game-neutral **collection binding** (a record array found by stride and record shape, or by a pointer chain). Today a binding reads one value. W101 entity list / Bedrock hitbox array / Dodge hazards from vision.
+1. **Occupant instances:** live children of `/world/active_zone/occupants` (and `/world/arena_2d/hazards`), each pointing at an archetype and carrying pose, size, velocity and health. The memory plane needs a game-neutral **collection binding** (a record array found by stride and record shape, or by a pointer chain). Today a binding reads one value. **Schema built:** `memory_plane::MemoryCollectionSpec` (stride, named fields, box check, located by content near an anchor binding) and `decode_collection_records`. Minecraft declares `world.occupants.hitboxes`. Still open: the host reading it from the pack instead of the platform's hard-coded `BEDROCK_HITBOX_STRIDE` (in `deck_pipe_server.rs`, claimed), and spawning instances under `/world/active_zone/occupants`. W101 entity list / Bedrock hitbox array / Dodge hazards from vision.
 2. **`/knowledge/topology/{regions,links,anchors}`:** W101 worlds, quest anchors and map router / dimensions, portals, waypoints / one arena.
 3. **`/knowledge/abilities`:** spells / items and enchants / none.
 4. **`/knowledge/recipes`:** W101 crafting and garden / `crafting.json`, `farming.json` / none.
@@ -64,7 +64,7 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 
 1. **Persistent world: done.** The host keeps the selected pack's `ShadowEcsWorld` across ticks and fills its Surface mounts from each tick's sensor readings (`RustJobDeckHost::step_skeleton`). Memory-binding mounts and the target tracker do not feed it yet.
 2. **Path-to-tag bridge: done.** `ShadowEcsWorld::project_path_tags` turns every fresh reading and numeric property into a soft-path tag, `<path>#<label>` (for example `/ui/hud/health#obs.vital.health_ratio`, or `/world/active_zone/player#backend.spatial.pose3d.x`). `TagDatabase::sync_skeleton_tags` replaces them each tick in a host-owned table. A reading older than 2 s drops out, and an absent skeleton tag satisfies no Compare and no XIO, so rungs never act on missing data.
-3. **Rungs are never scanned live.** Rungs run only on dry-run or watchdog commands. There is no routine store loaded from the skeleton.
+3. **Rungs are never scanned live.** Rungs run only on dry-run or watchdog commands. The scanner exists now: `skeleton_ladder::SkeletonLadderProgram` reads soft-path tags and returns card requests with fill-ins. Calling it from the tick waits for the `deck_pipe_server.rs` handback.
 4. **A coil cannot call a card.** Coils write f64 tags. `card_stack` `ReadyToActuate` has no consumer. `LeafIntent` has no hold step.
 5. **Game names in core.** `data_service.rs` W101 fields and defaults, `ontology::resolve_world_hub`, `folio.rs` W101 theming, `client_preflight` W101 sections, `primitives.rs` hard-coded VK_W / VK_X. `CREATURE_SIGHT_PROVIDER` names a background model ("superflat"), which is data, so it should be a pack-declared parameter.
 

@@ -388,6 +388,9 @@ pub struct MemoryPlaneProfile {
     pub pointer_width_bytes: u8,
     /// Map of validated [`LogicalKey`]s to read-only pointer-chain specifications.
     pub bindings: BTreeMap<LogicalKey, MemoryBindingSpec>,
+    /// Record arrays (entity lists and the like), decoded by [`decode_collection_records`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub collections: BTreeMap<LogicalKey, MemoryCollectionSpec>,
 }
 
 impl MemoryPlaneProfile {
@@ -445,10 +448,262 @@ impl MemoryPlaneProfile {
             spec.validate()
                 .map_err(|e| format!("binding '{key}': {e}"))?;
         }
+        if self.collections.len() > MAX_MEMORY_BINDINGS {
+            return Err(format!(
+                "collections count {} exceeds {MAX_MEMORY_BINDINGS}",
+                self.collections.len()
+            ));
+        }
+        for (key, spec) in &self.collections {
+            spec.validate(&self.bindings)
+                .map_err(|e| format!("collection '{key}': {e}"))?;
+        }
         Ok(())
     }
 }
 
+/// Most records one collection may decode, bounding a read to `stride * 256` bytes. Live
+/// entity lists in the shipped packs hold tens of entries.
+pub const MAX_COLLECTION_RECORDS: usize = 256;
+
+/// Largest record stride accepted (bytes). Records seen so far are a few hundred bytes
+/// (Bedrock hitbox records: 0x98); 4 KiB rejects a mistyped stride before a huge read.
+pub const MAX_COLLECTION_STRIDE: usize = 4096;
+
+/// Most named fields per record.
+pub const MAX_COLLECTION_FIELDS: usize = 16;
+
+/// How the host finds a collection's first record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CollectionLocate {
+    /// No static path: scan for values within `radius` (and `vertical` on y) of the anchor
+    /// binding's `vec3` reading, then keep the longest run of at least `min_run` records that
+    /// decode at the stride. Survives restarts, since no heap address is remembered.
+    ContentNearAnchor {
+        /// A `vec3_f32_le` binding in the same profile (usually the player pose).
+        anchor: LogicalKey,
+        /// Horizontal search radius, in the anchor's units.
+        radius: f64,
+        /// Vertical half-height of the search box.
+        vertical: f64,
+        /// Fewest consecutive valid records that count as the array.
+        min_run: usize,
+    },
+}
+
+/// One named field inside a record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionFieldSpec {
+    /// Byte offset from the record start.
+    pub offset: OffsetSpec,
+    /// Numeric scalar or `vec3_f32_le`; strings are not allowed in records.
+    pub value_type: MemoryValueType,
+    /// Optional plausibility range; a record with a field outside it ends the run.
+    #[serde(default)]
+    pub bounds: Option<ScalarBounds>,
+}
+
+/// Axis-aligned box check: `max - min` must be positive on every axis and at most `max_size`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionExtentSpec {
+    /// `vec3` field holding the low corner.
+    pub min_field: String,
+    /// `vec3` field holding the high corner.
+    pub max_field: String,
+    /// Largest plausible size on any axis.
+    pub max_size: f64,
+}
+
+/// A read-only record array in a [`MemoryPlaneProfile`]: entity lists and the like.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryCollectionSpec {
+    /// How to find the first record.
+    pub locate: CollectionLocate,
+    /// Bytes between consecutive records.
+    pub stride: OffsetSpec,
+    /// Upper bound on records read.
+    pub max_records: usize,
+    /// Named fields of each record.
+    pub fields: BTreeMap<String, CollectionFieldSpec>,
+    /// Optional bounding-box plausibility check.
+    #[serde(default)]
+    pub extent: Option<CollectionExtentSpec>,
+    /// Qualification trust status.
+    pub status: BindingStatus,
+}
+
+fn collection_field_width(t: &MemoryValueType) -> Option<usize> {
+    match t {
+        MemoryValueType::U8 | MemoryValueType::I8 => Some(1),
+        MemoryValueType::U16Le | MemoryValueType::I16Le => Some(2),
+        MemoryValueType::U32Le | MemoryValueType::I32Le | MemoryValueType::F32Le => Some(4),
+        MemoryValueType::I64Le | MemoryValueType::F64Le => Some(8),
+        MemoryValueType::Vec3F32Le => Some(12),
+        _ => None,
+    }
+}
+
+impl MemoryCollectionSpec {
+    /// Record stride in bytes, validated.
+    pub fn stride_bytes(&self) -> Result<usize, String> {
+        let s = self.stride.to_i64()?;
+        usize::try_from(s)
+            .ok()
+            .filter(|s| (1..=MAX_COLLECTION_STRIDE).contains(s))
+            .ok_or_else(|| format!("stride {s} outside 1..={MAX_COLLECTION_STRIDE}"))
+    }
+
+    /// Checks bounds, that every field fits inside the stride, the extent's fields, and that
+    /// the locate anchor is a `vec3` binding of the same profile.
+    pub fn validate(
+        &self,
+        bindings: &BTreeMap<LogicalKey, MemoryBindingSpec>,
+    ) -> Result<(), String> {
+        let stride = self.stride_bytes()?;
+        if self.max_records == 0 || self.max_records > MAX_COLLECTION_RECORDS {
+            return Err(format!(
+                "max_records {} outside 1..={MAX_COLLECTION_RECORDS}",
+                self.max_records
+            ));
+        }
+        if self.fields.is_empty() || self.fields.len() > MAX_COLLECTION_FIELDS {
+            return Err(format!(
+                "fields count {} outside 1..={MAX_COLLECTION_FIELDS}",
+                self.fields.len()
+            ));
+        }
+        for (name, f) in &self.fields {
+            let width = collection_field_width(&f.value_type)
+                .ok_or_else(|| format!("field '{name}': only numeric or vec3 values"))?;
+            let off = usize::try_from(f.offset.to_i64()?)
+                .map_err(|_| format!("field '{name}': negative offset"))?;
+            if off + width > stride {
+                return Err(format!("field '{name}' ends past the {stride}-byte stride"));
+            }
+            if let Some(b) = &f.bounds {
+                b.validate()?;
+            }
+        }
+        if let Some(e) = &self.extent {
+            for f in [&e.min_field, &e.max_field] {
+                match self.fields.get(f) {
+                    Some(spec) if spec.value_type == MemoryValueType::Vec3F32Le => {}
+                    _ => return Err(format!("extent field '{f}' must be a vec3 field")),
+                }
+            }
+            if !(e.max_size.is_finite() && e.max_size > 0.0) {
+                return Err("extent max_size must be finite and > 0".into());
+            }
+        }
+        match &self.locate {
+            CollectionLocate::ContentNearAnchor {
+                anchor,
+                radius,
+                vertical,
+                min_run,
+            } => {
+                match bindings.get(anchor) {
+                    Some(b) if b.value_type == MemoryValueType::Vec3F32Le => {}
+                    _ => return Err(format!("anchor '{anchor}' must be a vec3 binding")),
+                }
+                if !(radius.is_finite() && *radius > 0.0 && vertical.is_finite() && *vertical > 0.0)
+                {
+                    return Err("radius and vertical must be finite and > 0".into());
+                }
+                if *min_run == 0 || *min_run > self.max_records {
+                    return Err(format!("min_run {min_run} outside 1..=max_records"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Decodes one field of a record at `at`, or `None` if it is out of the buffer, non-finite
+/// or outside its bounds.
+fn decode_collection_field(buf: &[u8], at: usize, f: &CollectionFieldSpec) -> Option<LogicalValue> {
+    let off = at.checked_add(usize::try_from(f.offset.to_i64().ok()?).ok()?)?;
+    let bytes = buf.get(off..off.checked_add(collection_field_width(&f.value_type)?)?)?;
+    let f32_at = |i: usize| -> Option<f64> {
+        let w: [u8; 4] = bytes.get(i..i + 4)?.try_into().ok()?;
+        Some(f64::from(f32::from_le_bytes(w)))
+    };
+    let value = match f.value_type {
+        MemoryValueType::U8 => LogicalValue::Int(i64::from(bytes[0])),
+        MemoryValueType::I8 => LogicalValue::Int(i64::from(bytes[0] as i8)),
+        MemoryValueType::U16Le => {
+            LogicalValue::Int(i64::from(u16::from_le_bytes(bytes.try_into().ok()?)))
+        }
+        MemoryValueType::I16Le => {
+            LogicalValue::Int(i64::from(i16::from_le_bytes(bytes.try_into().ok()?)))
+        }
+        MemoryValueType::U32Le => {
+            LogicalValue::Int(i64::from(u32::from_le_bytes(bytes.try_into().ok()?)))
+        }
+        MemoryValueType::I32Le => {
+            LogicalValue::Int(i64::from(i32::from_le_bytes(bytes.try_into().ok()?)))
+        }
+        MemoryValueType::I64Le => LogicalValue::Int(i64::from_le_bytes(bytes.try_into().ok()?)),
+        MemoryValueType::F32Le => LogicalValue::Float(f32_at(0)?),
+        MemoryValueType::F64Le => LogicalValue::Float(f64::from_le_bytes(bytes.try_into().ok()?)),
+        MemoryValueType::Vec3F32Le => LogicalValue::Vec3([f32_at(0)?, f32_at(4)?, f32_at(8)?]),
+        _ => return None,
+    };
+    let in_bounds =
+        |v: f64| v.is_finite() && f.bounds.is_none_or(|b| (b.min..=b.max).contains(&v));
+    let ok = match &value {
+        LogicalValue::Int(i) => in_bounds(*i as f64),
+        LogicalValue::Float(v) => in_bounds(*v),
+        LogicalValue::Vec3(c) => c.iter().all(|v| in_bounds(*v)),
+        _ => false,
+    };
+    ok.then_some(value)
+}
+
+/// Decodes consecutive records from `buf` (first record at offset 0), stopping at the first
+/// record that fails a field or the extent check: that is the end of the live entries. Pure:
+/// the host reads `buf`, so this never touches process memory.
+pub fn decode_collection_records(
+    spec: &MemoryCollectionSpec,
+    buf: &[u8],
+) -> Vec<BTreeMap<String, LogicalValue>> {
+    let Ok(stride) = spec.stride_bytes() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while out.len() < spec.max_records && at + stride <= buf.len() {
+        let mut rec = BTreeMap::new();
+        for (name, f) in &spec.fields {
+            match decode_collection_field(buf, at, f) {
+                Some(v) => {
+                    rec.insert(name.clone(), v);
+                }
+                None => return out,
+            }
+        }
+        if let Some(e) = &spec.extent {
+            let (Some(LogicalValue::Vec3(lo)), Some(LogicalValue::Vec3(hi))) =
+                (rec.get(&e.min_field), rec.get(&e.max_field))
+            else {
+                return out;
+            };
+            if !(0..3).all(|i| {
+                let size = hi[i] - lo[i];
+                size > 0.0 && size <= e.max_size
+            }) {
+                return out;
+            }
+        }
+        out.push(rec);
+        at += stride;
+    }
+    out
+}
 /// Loaded module base address and mapped byte span supplied by the host probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleRegion {

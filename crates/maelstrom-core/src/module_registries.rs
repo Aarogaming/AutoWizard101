@@ -70,6 +70,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::rubric_frame::REGISTRY,
     &crate::scan_machine::REGISTRY,
     &crate::skeleton_autofill::REGISTRY,
+    &crate::skeleton_ladder::REGISTRY,
     &crate::tag_db::REGISTRY,
     &crate::ternary_hdc::REGISTRY,
     &crate::trajectory_streamer::REGISTRY,
