@@ -1079,6 +1079,8 @@ pub struct RustJobDeckHost {
     connected_hwnd: Option<u64>,
     preflight_owner: Option<(u64, u32)>,
     selected_workspace: Option<String>,
+    /// Marionette `mem-scan` state: the scanned process id and the addresses still matching.
+    mem_scan: Option<(u32, Vec<u64>)>,
     /// In-memory cache of `(slug, AdapterManifest, Option<hud-calib.json raw>)` for the selected
     /// workspace so 60 Hz `run_bounded_tick` calls avoid reparsing `manifest.json` and
     /// `hud-calib.json` from disk every frame. Invalidated on workspace selection/pin/promote.
@@ -1269,6 +1271,7 @@ impl RustJobDeckHost {
             connected_hwnd: None,
             preflight_owner: None,
             selected_workspace: None,
+            mem_scan: None,
             cached_pack: None,
             audio_loopback_pid: None,
             audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
@@ -4013,6 +4016,96 @@ impl RustJobDeckHost {
         }
     }
 
+    /// `mem-scan` (see the command arm). The position comes from `read-position` (two fresh
+    /// frames, two independent readers, must agree), so every surviving address is confirmed
+    /// by the screen, not inferred.
+    #[cfg(windows)]
+    fn handle_mem_scan(&mut self, parsed: &serde_json::Value) -> String {
+        use crate::memory_scan as ms;
+        let fail = |e: String| serde_json::json!({ "ok": false, "error": e }).to_string();
+        let Some(hwnd) = parsed.get("hwnd").and_then(|v| v.as_u64()) else {
+            return fail("hwnd required".into());
+        };
+        let op = parsed.get("op").and_then(|v| v.as_str()).unwrap_or("first");
+        let pid = ms::pid_for_hwnd(hwnd);
+        if pid == 0 {
+            return fail(format!("window {hwnd} has no process"));
+        }
+        let Some(exe) = crate::bedrock_codex::process_image_for_hwnd(hwnd) else {
+            return fail("no process image".into());
+        };
+        let entries = ms::install_entries(&exe);
+        let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+        let verdict = maelstrom_core::engine_profiler::detect_anticheat_and_clamp_detent(&refs, 2);
+        if verdict.max_allowed_detent < 2 {
+            return serde_json::json!({
+                "ok": false,
+                "error": "anti-cheat detected: memory reads refused",
+                "anticheat": format!("{:?}", verdict.classification),
+            })
+            .to_string();
+        }
+        let scanner = match ms::ProcessScanner::open(pid) {
+            Ok(s) => s,
+            Err(e) => return fail(e),
+        };
+        let show = |cands: &[u64]| -> Vec<serde_json::Value> {
+            cands
+                .iter()
+                .take(24)
+                .map(|&a| serde_json::json!({ "addr": format!("0x{a:X}"), "xyz": scanner.read_triple(a) }))
+                .collect()
+        };
+        if op == "show" {
+            let cands = self
+                .mem_scan
+                .as_ref()
+                .map(|(_, c)| c.clone())
+                .unwrap_or_default();
+            return serde_json::json!({ "ok": true, "count": cands.len(), "candidates": show(&cands) })
+                .to_string();
+        }
+        let read: serde_json::Value =
+            serde_json::from_str(&self.handle_read_position(parsed)).unwrap_or_default();
+        let Some(xyz) = read
+            .get("xyz")
+            .and_then(|v| serde_json::from_value::<[i32; 3]>(v.clone()).ok())
+        else {
+            return serde_json::json!({ "ok": false, "error": "screen position not read (both frames must agree)", "read": read })
+                .to_string();
+        };
+        let bounds = ms::TripleBounds::around_block(xyz);
+        let (cands, extra) = match (op, self.mem_scan.take()) {
+            ("next", Some((p, prev))) if p == pid => {
+                let before = prev.len();
+                (
+                    scanner.next_scan(&prev, &bounds),
+                    serde_json::json!({ "before": before }),
+                )
+            }
+            ("next", _) => return fail("no earlier scan of this process; run op first".into()),
+            _ => {
+                let (hits, bytes, regions) = scanner.first_scan(&bounds);
+                (
+                    hits,
+                    serde_json::json!({ "bytes_scanned": bytes, "regions": regions }),
+                )
+            }
+        };
+        let count = cands.len();
+        let listed = show(&cands);
+        self.mem_scan = Some((pid, cands));
+        serde_json::json!({
+            "ok": true,
+            "op": op,
+            "screen_xyz": xyz,
+            "count": count,
+            "detail": extra,
+            "candidates": listed,
+        })
+        .to_string()
+    }
+
     pub fn handle_command(&mut self, request_json: &str, now_ms: u64) -> String {
         let parsed: serde_json::Value = match serde_json::from_str(request_json) {
             Ok(v) => v,
@@ -4173,6 +4266,8 @@ impl RustJobDeckHost {
                     "mpck-invoke-wasm",
                     "shadow-ecs-tick",
                     "run-card",
+                    "compile-codex",
+                    "mem-scan",
                     "run-curriculum",
                     "override-actuate",
                     "host-reload",
@@ -9044,6 +9139,22 @@ impl RustJobDeckHost {
                 ) {
                     Ok(v) => v.to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            // Marionette memory search (owner grant 2026-12-09): find where the client keeps
+            // the position the screen shows. `op`: "first" scans all writable memory for the
+            // on-screen position, "next" keeps only addresses still matching after a move,
+            // "show" lists candidates with their current values. Read-only; refused when
+            // Stage-0 anti-cheat detection does not allow Detent 2.
+            "mem-scan" => {
+                #[cfg(windows)]
+                {
+                    self.handle_mem_scan(&parsed)
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "mem-scan needs Windows" })
+                        .to_string()
                 }
             }
             "run-card" => self.handle_run_card_trial(&parsed, now_ms),

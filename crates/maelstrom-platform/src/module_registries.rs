@@ -100,6 +100,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::trial_burst::REGISTRY,
     &crate::entity_sight::REGISTRY,
     &crate::bedrock_codex::REGISTRY,
+    &crate::memory_scan::REGISTRY,
     &crate::measured_step::REGISTRY,
     &crate::wgc_capture::REGISTRY,
     &crate::win_edge_guards::REGISTRY,
