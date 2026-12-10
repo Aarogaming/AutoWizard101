@@ -241,6 +241,9 @@ pub fn segment_lines(crop: &[u8], cw: u32, ch: u32) -> Vec<Vec<GlyphBits>> {
     lines
 }
 
+/// Widest blank gap, in line heights, still inside one HUD text line ([`segment_band`]).
+const MAX_TEXT_GAP_LINES: f64 = 1.5;
+
 /// Glyphs of the row band `top..bottom`.
 fn segment_band(crop: &[u8], cw: u32, top: usize, bottom: usize) -> Vec<GlyphBits> {
     let ink = |x: usize, y: usize| crop[(y * cw as usize + x) * 4] < 128;
@@ -250,10 +253,17 @@ fn segment_band(crop: &[u8], cw: u32, top: usize, bottom: usize) -> Vec<GlyphBit
         .collect();
     let mut glyphs = Vec::new();
     let mut x = 0usize;
+    let mut last_end: Option<usize> = None;
     while x < col_ink.len() {
         if !col_ink[x] {
             x += 1;
             continue;
+        }
+        // The line ends at the first blank gap wider than MAX_TEXT_GAP_LINES line heights. The
+        // widest gap inside HUD text is a comma plus a space (under one line height); at night a
+        // star on the same row further right read as an extra glyph and voided the read.
+        if last_end.is_some_and(|end| (x - end) as f64 > MAX_TEXT_GAP_LINES * line_h as f64) {
+            break;
         }
         let x0 = x;
         while x < col_ink.len() && col_ink[x] {
@@ -279,6 +289,7 @@ fn segment_band(crop: &[u8], cw: u32, top: usize, bottom: usize) -> Vec<GlyphBit
             }
         }
         glyphs.push(bits);
+        last_end = Some(x);
     }
     glyphs
 }
@@ -805,6 +816,26 @@ mod tests {
         f
     }
 
+    /// A star far right of the text on the same row is not a glyph of the line (night
+    /// superflat frame: an extra trailing glyph voided the read).
+    #[test]
+    fn a_blob_past_a_wide_gap_is_not_part_of_the_text_line() {
+        let (cw, ch) = (100u32, 10u32);
+        let mut crop = vec![255u8; (cw * ch * 4) as usize];
+        let mut ink = |x0: u32, x1: u32| {
+            for y in 0..ch {
+                for x in x0..x1 {
+                    crop[((y * cw + x) * 4) as usize] = 0;
+                }
+            }
+        };
+        ink(2, 5); // glyph
+        ink(9, 12); // next glyph, a normal gap away
+        ink(60, 62); // "star", 48 px (4.8 line heights) further on
+        let lines = segment_lines(&crop, cw, ch);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].len(), 2, "the far blob must not join the line");
+    }
     /// The cross-check rule on the live cases: agreement confirms, any contradiction vetoes,
     /// and with no WinRT reading only a pixel-exact font read stands.
     #[test]

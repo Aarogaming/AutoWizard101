@@ -30,7 +30,7 @@
           "trial_id": "move_forward_pulse",
           "action_id": "MoveForward",
           "hold_ms": 350,
-          "settle_ms": 250,
+          "settle_ms": 600,
           "require_drop_ahead_safe": true,
           "grader": "position_moved"
         },
@@ -38,7 +38,7 @@
           "trial_id": "move_backward_pulse",
           "action_id": "MoveBackward",
           "hold_ms": 350,
-          "settle_ms": 250,
+          "settle_ms": 600,
           "grader": "position_moved"
         }
       ]
@@ -51,14 +51,14 @@
           "trial_id": "strafe_left_pulse",
           "action_id": "MoveLeft",
           "hold_ms": 350,
-          "settle_ms": 250,
+          "settle_ms": 600,
           "grader": "position_moved"
         },
         {
           "trial_id": "strafe_right_pulse",
           "action_id": "MoveRight",
           "hold_ms": 350,
-          "settle_ms": 250,
+          "settle_ms": 600,
           "grader": "position_moved"
         }
       ]
