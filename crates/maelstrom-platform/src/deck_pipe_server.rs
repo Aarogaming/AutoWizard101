@@ -2880,6 +2880,38 @@ impl RustJobDeckHost {
             }
         }
 
+        // Precondition for a position-graded trial: the coordinates must be readable on the
+        // before frame, checked before anything is sent. Without it a trial run while a screen
+        // covered the HUD (the creative inventory reopened between runs on 2026-12-09) sent the
+        // key, failed and reset a Verified binding's streak for a reason that was not the
+        // binding's. Refused here: nothing sent, nothing counted.
+        let position_font = if grader == VisualTrialGraderKind::PositionMoved {
+            // A dry run with an inline manifest has no slug; its game_id names the pack.
+            let pack = if slug.is_empty() {
+                manifest.game_id.as_str()
+            } else {
+                slug
+            };
+            match self.live_position_font(pack) {
+                Ok(f) => Some(f),
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        } else {
+            None
+        };
+        let before_xyz = position_font.as_ref().and_then(|font| {
+            crate::position_hud::read_position_checked(&before_bgra, width, height, font)
+        });
+        if position_font.is_some() && before_xyz.is_none() {
+            return serde_json::json!({
+                "ok": false,
+                "sent": false,
+                "counted_for_calibration": false,
+                "error": "precondition: position unreadable on the before frame (a screen over the HUD?)",
+            })
+            .to_string();
+        }
+
         // 2. Dispatch bounded action through the host's lease-guarded actuator.
         let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
             self.lease_generation.max(1),
@@ -3101,19 +3133,12 @@ impl RustJobDeckHost {
         }
         // 5. Grade visual effect + verify clean actuator release + record tally/promotion/stall.
         let cleanup_verified = self.live_actuator.is_clean() && !self.recovery_notice_exists();
-        let verdict = if grader == VisualTrialGraderKind::PositionMoved {
-            // The game's coordinates off the trial's own two frames, each read by two
-            // independent readers (tiled OCR and the pack font); a missing font refuses.
-            let font = match self.live_position_font(slug) {
-                Ok(f) => f,
-                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
-            };
-            let read = |bgra: &[u8]| {
-                crate::position_hud::read_position_checked(bgra, width, height, &font)
-            };
+        let verdict = if let Some(font) = position_font.as_ref() {
+            // The game's coordinates off the trial's own two frames, cross-checked per frame
+            // (`PositionReads::checked`); the before read was the precondition above.
             crate::calibration_runner::grade_position_moved(
-                read(&before_bgra),
-                read(&after_bgra),
+                before_xyz,
+                crate::position_hud::read_position_checked(&after_bgra, width, height, font),
                 hold_ms + settle_ms,
             )
         } else {
@@ -18323,6 +18348,39 @@ mod tests {
                     .unwrap();
             assert_eq!(saved["counted_for_calibration"], false);
         }
+        // 4b. A position-graded trial whose before frame shows no coordinates (a screen over
+        // the HUD) is refused before anything is sent and is never counted.
+        let no_hud: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "run-card",
+                    "mode": "Calibrate",
+                    "dry_run": true,
+                    "manifest_json": candidate_manifest,
+                    "trial_id": "no_hud",
+                    "action_id": "SprintForward",
+                    "hold_ms": 50,
+                    "grader": "position_moved",
+                    "width": w,
+                    "height": h,
+                    "before_bgra": before,
+                    "after_bgra": after_fwd,
+                })
+                .to_string(),
+                175,
+            ),
+        )
+        .expect("no_hud");
+        assert_eq!(no_hud["ok"], false, "{no_hud}");
+        assert_eq!(no_hud["sent"], false, "{no_hud}");
+        assert_eq!(no_hud["counted_for_calibration"], false, "{no_hud}");
+        assert!(
+            no_hud["error"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("precondition:"),
+            "{no_hud}"
+        );
         // 5. Release lease and verify host-reload stages verified shadow runner cleanly.
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 200);
         let reload_ok: serde_json::Value = serde_json::from_str(
