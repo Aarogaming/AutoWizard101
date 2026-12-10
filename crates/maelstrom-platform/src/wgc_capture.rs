@@ -394,6 +394,14 @@ impl WgcWindowCapturer {
         &self,
         timeout_ms: u64,
     ) -> Result<(Option<WgcFrame>, u64), String> {
+        self.drain_pool()?;
+        self.grab_frame_with_timeout(timeout_ms)
+    }
+
+    /// Discards every frame waiting in the pool, so the next frame taken was presented after
+    /// this call. A trial burst drains at the press: without it the first two burst frames
+    /// were countdown leftovers about a second older than the rest (P-48, 2026-12-09).
+    pub fn drain_pool(&self) -> Result<(), String> {
         // The pool holds WGC_FRAME_POOL_BUFFERS frames at most; the bound only guards a pool
         // that refills faster than it is drained.
         for _ in 0..=WGC_FRAME_POOL_BUFFERS * 2 {
@@ -406,7 +414,7 @@ impl WgcWindowCapturer {
                 Err(e) => return Err(format!("TryGetNextFrame: {e}")),
             }
         }
-        self.grab_frame_with_timeout(timeout_ms)
+        Ok(())
     }
 }
 

@@ -1036,7 +1036,9 @@ impl FailSafeInputActuator {
                     )));
                 }
             }
-            self.sleep_step_ms(25);
+            // 10 ms: the clock this loop polls also feeds run-card's frame burst
+            // (`crate::trial_burst`), which needs at least one poll per 60 Hz frame.
+            self.sleep_step_ms(10);
         }
     }
 

@@ -279,7 +279,7 @@ fn refine_band(crop: &[u8], cw: u32, mut top: usize, mut bottom: usize) -> Optio
             while y < bottom && row_on(y) {
                 y += 1;
             }
-            if best.map_or(true, |(bt, bb)| y - t > bb - bt) {
+            if best.is_none_or(|(bt, bb)| y - t > bb - bt) {
                 best = Some((t, y));
             }
         }
@@ -591,10 +591,23 @@ pub fn row_ink_crop(
     height: u32,
     row: [u32; 4],
 ) -> Option<(Vec<u8>, u32, u32)> {
+    row_ink_crop_within(bgra, width, height, row, width / 4)
+}
+
+/// [`row_ink_crop`] with the crop's right edge capped at `x_limit` instead of a quarter of the
+/// frame width: a stored HUD band ([`crate::trial_burst::HudBand`]) is already only the left
+/// quarter of the frame, so its own width is the limit.
+pub fn row_ink_crop_within(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    row: [u32; 4],
+    x_limit: u32,
+) -> Option<(Vec<u8>, u32, u32)> {
     let [l, t, r, b] = row;
     let h = b.saturating_sub(t).max(4);
     let (x0, y0) = (l.saturating_sub(h / 2), t.saturating_sub(h));
-    let (x1, y1) = ((r + 8 * h).min(width / 4), (b + h).min(height));
+    let (x1, y1) = ((r + 8 * h).min(x_limit.min(width)), (b + h).min(height));
     let (cw, ch) = (x1.checked_sub(x0)?, y1.checked_sub(y0)?);
     if cw < 8 || ch < 8 || bgra.len() != (width as usize) * (height as usize) * 4 {
         return None;
@@ -633,6 +646,9 @@ pub struct PositionReads {
     pub font: Option<[i32; 3]>,
     /// Worst glyph distance of the font read (0 = every glyph matched pixel-exactly).
     pub font_worst_distance: Option<f64>,
+    /// The coordinate row's bounds (frame pixels), for reading later frames of the same HUD
+    /// ([`crate::trial_burst`]) without another OCR pass.
+    pub row_bounds: Option<[u32; 4]>,
 }
 
 /// Worst glyph distance at which the font stands on its own. Real live HUD glyphs re-match
@@ -690,6 +706,7 @@ pub fn read_position_both(
     let Some((crop, cw, ch)) = row_ink_crop(bgra, width, height, bounds) else {
         return PositionReads {
             tiled: parse_position_text(&text),
+            row_bounds: Some(bounds),
             ..PositionReads::default()
         };
     };
@@ -704,6 +721,7 @@ pub fn read_position_both(
         clean_ocr,
         font: scored.map(|(p, _)| p),
         font_worst_distance: scored.map(|(_, d)| d),
+        row_bounds: Some(bounds),
     }
 }
 
@@ -738,10 +756,11 @@ mod tests {
         }
     }
 
-    /// The live font the host checks tiled OCR against: learned by `--learn-row-font` from five
+    /// The live font the host reads the HUD with: learned by `--learn-row-font` from eight
     /// 2560x1380 Bedrock frames whose coordinate lines Claude read from the images on 2026-12-09
-    /// (291, 92, 14 / 225, 108, -54 / 287, 94, 2 / 292, 92, 15 / 225, 112, -46). It has no 3 yet, so
-    /// a coordinate with one reads as unknown until a frame teaches it.
+    /// (291, 92, 14 / 225, 108, -54 / 287, 94, 2 / 292, 92, 15 / 225, 112, -46, then superflat
+    /// 0, -60, 3 / 0, -59, 2 / 2, -60, 1). The 3 came last: walking to z=3 was the first frame
+    /// to show one, and until then it read as unknown (8 at distance 12), never as a digit.
     #[test]
     fn the_committed_live_font_parses_and_knows_its_digits() {
         let path = concat!(
@@ -750,10 +769,9 @@ mod tests {
         );
         let font: PositionFont =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        for c in "01245678,-:Position".chars() {
+        for c in "0123456789,-:Position".chars() {
             assert!(font.glyphs.contains_key(&c), "missing {c:?}");
         }
-        assert!(!font.glyphs.contains_key(&'3'));
         assert_eq!(font.max_glyph_distance, Some(LIVE_FONT_MAX_GLYPH_DISTANCE));
     }
 
@@ -893,6 +911,7 @@ mod tests {
             clean_ocr,
             font,
             font_worst_distance: worst,
+            row_bounds: None,
         };
         // P-35 respawn: both WinRT readings said 18, the font 108; the HUD showed 108.
         let wrong = Some([225, 18, -54]);

@@ -19,7 +19,11 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         ],
         publishes: &[],
     }],
-    calls: &[],
+    calls: &[
+        "platform.vision.position-hud",
+        "platform.vision.position-plausibility",
+        "platform.vision.trial-burst",
+    ],
 };
 
 use std::io::{Read, Write};
@@ -2759,7 +2763,10 @@ impl RustJobDeckHost {
             .get("hold_ms")
             .and_then(|v| v.as_u64())
             .unwrap_or(0)
-            .min(2_000);
+            // 4 s: a measured walk long enough to show base speed (the burst holds 4 s at
+            // 60 fps). The drop-ahead check runs before the press only, so long holds belong in
+            // flat test worlds; 2 s was the earlier pulse bound.
+            .min(4_000);
         let settle_ms = parsed
             .get("settle_ms")
             .and_then(|v| v.as_u64())
@@ -2899,8 +2906,28 @@ impl RustJobDeckHost {
         } else {
             None
         };
-        let before_xyz = position_font.as_ref().and_then(|font| {
-            crate::position_hud::read_position_checked(&before_bgra, width, height, font)
+        let before_reads = position_font
+            .as_ref()
+            .map(|font| crate::position_hud::read_position_both(&before_bgra, width, height, font));
+        let before_xyz = before_reads.as_ref().and_then(|r| r.checked());
+        let burst_row = before_reads.as_ref().and_then(|r| r.row_bounds);
+
+        // Frame burst (live only, on by default): every frame presented during the hold and
+        // the settle, offered by the polling loops below (`crate::trial_burst`). Grading a
+        // trial on two stills sampled the game at under 1 fps and missed most of a jump.
+        let burst_on = !dry_run
+            && parsed
+                .get("burst")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+        let burst_band =
+            burst_row.and_then(|row| crate::trial_burst::HudBand::around_row(row, width, height));
+        let recorder = burst_on.then(|| {
+            crate::trial_burst::BurstRecorder::new(
+                crate::trial_burst::BURST_MAX_FRAMES,
+                crate::trial_burst::BURST_THUMB_MAX_W,
+                burst_band,
+            )
         });
         if position_font.is_some() && before_xyz.is_none() {
             return serde_json::json!({
@@ -2910,6 +2937,31 @@ impl RustJobDeckHost {
                 "error": "precondition: position unreadable on the before frame (a screen over the HUD?)",
             })
             .to_string();
+        }
+
+        // Offers the newest WGC frame to the burst recorder; called from the hold and settle
+        // loops' clocks (every <= 10 ms). Copies only (thumbnail and HUD band); the HUD is read
+        // after the trial. Does nothing without a recorder or an open capturer.
+        let burst_poll = || {
+            #[cfg(windows)]
+            if let (Some(rec), Some(cap)) = (recorder.as_ref(), self.wgc_capturer.as_ref()) {
+                if rec.wants_more() {
+                    if let Ok(Some(fr)) = cap.try_grab_shared_frame() {
+                        rec.offer(
+                            &fr.bgra,
+                            fr.width,
+                            fr.height,
+                            fr.frame_seq,
+                            fr.frame_timestamp_ms,
+                        );
+                    }
+                }
+            }
+        };
+        // The burst starts at the press: frames buffered during the countdown are dropped.
+        #[cfg(windows)]
+        if let (Some(_), Some(cap)) = (recorder.as_ref(), self.wgc_capturer.as_ref()) {
+            let _ = cap.drain_pool();
         }
 
         // 2. Dispatch bounded action through the host's lease-guarded actuator.
@@ -2978,7 +3030,10 @@ impl RustJobDeckHost {
                         &lease_tok,
                         now_ms,
                         hold_ms,
-                        || clock(),
+                        || {
+                            burst_poll();
+                            clock()
+                        },
                         || self.stopped || self.paused || self.ll_latched(),
                     )
             } else {
@@ -2999,6 +3054,18 @@ impl RustJobDeckHost {
         } else if let Some(rel) = parsed.get("relative_look") {
             let dx = rel.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let dy = rel.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            // A zero look moves nothing, so a trial of it measures nothing; counted, it failed
+            // TurnCamera three times when used as a pause between live jumps (2026-12-09).
+            // Pauses belong in `countdown_ms`.
+            if dx == 0 && dy == 0 {
+                return serde_json::json!({
+                    "ok": false,
+                    "sent": false,
+                    "counted_for_calibration": false,
+                    "error": "relative_look with dx=0 and dy=0 measures nothing; use countdown_ms to wait",
+                })
+                .to_string();
+            }
             let max_step = rel
                 .get("max_step_px")
                 .and_then(|v| v.as_i64())
@@ -3067,7 +3134,10 @@ impl RustJobDeckHost {
                     hwnd,
                     0,
                     settle_ms,
-                    || clock(),
+                    || {
+                        burst_poll();
+                        clock()
+                    },
                     || self.stopped || self.paused || self.ll_latched(),
                 ) {
                     self.emergency_release_live_inputs();
@@ -3075,6 +3145,16 @@ impl RustJobDeckHost {
                         .to_string();
                 }
             }
+        }
+
+        let mut burst_frames = recorder.map(crate::trial_burst::BurstRecorder::into_frames);
+        if let (Some(frames), Some(band), Some(row), Some(font)) = (
+            burst_frames.as_mut(),
+            burst_band,
+            burst_row,
+            position_font.as_ref(),
+        ) {
+            crate::trial_burst::read_band_positions(frames, band, row, font);
         }
 
         // 4. Capture `After` frame (inline BGRA in dry-run/test, or fresh WGC frame live).
@@ -3133,13 +3213,26 @@ impl RustJobDeckHost {
         }
         // 5. Grade visual effect + verify clean actuator release + record tally/promotion/stall.
         let cleanup_verified = self.live_actuator.is_clean() && !self.recovery_notice_exists();
+        let burst_summary = burst_frames.as_deref().map(crate::trial_burst::summarize);
         let verdict = if let Some(font) = position_font.as_ref() {
-            // The game's coordinates off the trial's own two frames, cross-checked per frame
-            // (`PositionReads::checked`); the before read was the precondition above.
+            // The game's coordinates, cross-checked per frame (`PositionReads::checked`); the
+            // before read was the precondition above. A rise is graded at its peak over the
+            // burst (a jump is back down by the after frame); a move at the after frame, or
+            // the burst's last read when the after frame is unreadable.
+            let after_read =
+                crate::position_hud::read_position_checked(&after_bgra, width, height, font);
+            let burst_positions = burst_summary.as_ref().map(|s| s.positions.as_slice());
+            let graded_after = match grader {
+                VisualTrialGraderKind::PositionRose => burst_positions
+                    .and_then(|p| p.iter().map(|(_, xyz)| *xyz).max_by_key(|xyz| xyz[1]))
+                    .filter(|peak| after_read.is_none_or(|a| peak[1] > a[1]))
+                    .or(after_read),
+                _ => after_read.or_else(|| burst_positions.and_then(|p| p.last().map(|x| x.1))),
+            };
             crate::calibration_runner::grade_position(
                 grader,
                 before_xyz,
-                crate::position_hud::read_position_checked(&after_bgra, width, height, font),
+                graded_after,
                 hold_ms + settle_ms,
             )
         } else {
@@ -3235,6 +3328,7 @@ impl RustJobDeckHost {
                     "receipt": receipt,
                     "cleanup_verified": cleanup_verified,
                     "counted_for_calibration": true,
+                    "burst": burst_summary,
                 });
                 if let Some(dir) = evidence_dir.as_ref() {
                     let _ = std::fs::write(dir.join("trial.json"), out.to_string());
@@ -18382,6 +18476,29 @@ mod tests {
                 .starts_with("precondition:"),
             "{no_hud}"
         );
+        // 4c. A zero-distance look is refused, not counted against TurnCamera.
+        let zero_look: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "run-card",
+                    "mode": "Calibrate",
+                    "dry_run": true,
+                    "manifest_json": candidate_manifest,
+                    "trial_id": "zero_look",
+                    "relative_look": { "dx": 0, "dy": 0 },
+                    "grader": "phase_shift_nonzero",
+                    "width": w,
+                    "height": h,
+                    "before_bgra": before,
+                    "after_bgra": before,
+                })
+                .to_string(),
+                178,
+            ),
+        )
+        .expect("zero_look");
+        assert_eq!(zero_look["ok"], false, "{zero_look}");
+        assert_eq!(zero_look["counted_for_calibration"], false, "{zero_look}");
         // 5. Release lease and verify host-reload stages verified shadow runner cleanly.
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 200);
         let reload_ok: serde_json::Value = serde_json::from_str(
