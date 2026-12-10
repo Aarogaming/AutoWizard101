@@ -1084,6 +1084,8 @@ pub struct RustJobDeckHost {
     /// Marionette `mem-scan entities`: the process id and the located first hitbox record,
     /// reused while it still holds a valid record.
     entity_array: Option<(u32, u64)>,
+    /// Marionette `mem-scan values`: the process id and each candidate's address and last value.
+    mem_values: Option<(u32, Vec<(u64, f32)>)>,
     /// In-memory cache of `(slug, AdapterManifest, Option<hud-calib.json raw>)` for the selected
     /// workspace so 60 Hz `run_bounded_tick` calls avoid reparsing `manifest.json` and
     /// `hud-calib.json` from disk every frame. Invalidated on workspace selection/pin/promote.
@@ -1276,6 +1278,7 @@ impl RustJobDeckHost {
             selected_workspace: None,
             mem_scan: None,
             entity_array: None,
+            mem_values: None,
             cached_pack: None,
             audio_loopback_pid: None,
             audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
@@ -4448,6 +4451,56 @@ impl RustJobDeckHost {
                 "entities": list,
             })
             .to_string();
+        }
+        if op == "values" {
+            // Single-value differential search (health and other scalar stats). `pass`:
+            // "first" scans for f32 values in [`lo`, `hi`] (or exactly `value`); then
+            // "decreased" / "increased" / "changed" / "unchanged" / "within" (needs `lo`, `hi`)
+            // keep the candidates whose value moved that way since the previous pass.
+            let pass = parsed
+                .get("pass")
+                .and_then(|v| v.as_str())
+                .unwrap_or("first");
+            let num = |k: &str| parsed.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+            let (lo, hi) = match (num("lo"), num("hi"), num("value")) {
+                (Some(l), Some(h), _) => (l, h),
+                (_, _, Some(v)) => (v, v),
+                _ => (f32::NAN, f32::NAN),
+            };
+            let cands = if pass == "first" {
+                if lo.is_nan() {
+                    return fail("first pass needs value or lo and hi".into());
+                }
+                scanner.first_value_scan(lo, hi)
+            } else {
+                let Some((p, prev)) = self.mem_values.take() else {
+                    return fail("no earlier values pass; run pass first".into());
+                };
+                if p != pid {
+                    return fail("values belong to another process".into());
+                }
+                let change = match pass {
+                    "decreased" => ms::ValueChange::Decreased,
+                    "increased" => ms::ValueChange::Increased,
+                    "changed" => ms::ValueChange::Changed,
+                    "unchanged" => ms::ValueChange::Unchanged,
+                    "within" if !lo.is_nan() => ms::ValueChange::Within(lo, hi),
+                    other => {
+                        self.mem_values = Some((p, prev));
+                        return fail(format!("unknown pass {other:?}"));
+                    }
+                };
+                ms::refine_values(&prev, change, |a| scanner.read_f32(a))
+            };
+            let listed: Vec<serde_json::Value> = cands
+                .iter()
+                .take(32)
+                .map(|&(a, v)| serde_json::json!([format!("0x{a:X}"), v]))
+                .collect();
+            let count = cands.len();
+            self.mem_values = Some((pid, cands));
+            return serde_json::json!({ "ok": true, "op": "values", "pass": pass, "count": count, "candidates": listed })
+                .to_string();
         }
         if op == "show" {
             let cands = self

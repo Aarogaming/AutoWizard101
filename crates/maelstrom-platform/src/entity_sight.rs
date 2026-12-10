@@ -126,6 +126,9 @@ pub fn entity_blobs_bgra(
             || fy > 0.90
             || (fx < 0.25 && fy < 0.20)
             || (fx > 0.66 && fy > 0.74)
+            // A held item (bell, egg, tool) reaches up to ~0.6 of the height at the right
+            // (live 2026-12-10: 1856..2560 x 824..1380 at 2560x1380); never a target.
+            || (fx > 0.70 && fy > 0.58)
             || ((x as f64 - chx).abs() < w as f64 * 0.008
                 && (y as f64 - chy).abs() < w as f64 * 0.008)
     };
@@ -248,6 +251,13 @@ mod tests {
         paint(&mut f, 100, 180, 600, 300, [160, 160, 160, 255]);
         let blobs = entity_blobs_bgra(&f, w, h, BackgroundModel::Superflat);
         assert!(blobs.iter().all(|b| b.w < 400), "{blobs:?}");
+        // A held item in the lower right (live: 0.725..1.0 x 0.6..1.0 of the frame) is the
+        // player's own hand, never a target.
+        let mut g = f.clone();
+        paint(&mut g, 100, 180, 600, 300, [70, 180, 100, 255]);
+        paint(&mut g, 470, 210, 640, 300, [40, 140, 230, 255]); // golden bell, in hand
+        let blobs = entity_blobs_bgra(&g, w, h, BackgroundModel::Superflat);
+        assert!(blobs.iter().all(|b| b.cx < 0.7 * w as f64), "{blobs:?}");
     }
 
     /// A point right of the crosshair needs a right turn of atan(offset/f) degrees; the

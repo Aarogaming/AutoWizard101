@@ -365,6 +365,57 @@ pub fn locate_hitbox_array(
     best
 }
 
+/// Appends `(address, value)` for every 4-byte-aligned `f32` in `buf` (mapped at `base`)
+/// within `[lo, hi]`. Stops at `cap` entries. The single-value search behind health and
+/// other scalar stats: a first pass by value, then differential passes ([`refine_values`]).
+/// hot_path
+pub fn match_f32(buf: &[u8], base: u64, lo: f32, hi: f32, cap: usize, out: &mut Vec<(u64, f32)>) {
+    let mut at = (4 - (base % 4) as usize) % 4;
+    while at + 4 <= buf.len() && out.len() < cap {
+        if let Some(v) = f32_at(buf, at) {
+            if v >= lo && v <= hi {
+                out.push((base + at as u64, v));
+            }
+        }
+        at += 4;
+    }
+}
+
+/// How a differential pass compares each candidate's value now with its previous value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ValueChange {
+    Decreased,
+    Increased,
+    Changed,
+    Unchanged,
+    /// Now within `[lo, hi]`, whatever it was before.
+    Within(f32, f32),
+}
+
+/// Keeps candidates whose current value (from `read`) satisfies `change` against the stored
+/// one, storing the current value for the next pass. Unreadable addresses are dropped.
+pub fn refine_values(
+    candidates: &[(u64, f32)],
+    change: ValueChange,
+    mut read: impl FnMut(u64) -> Option<f32>,
+) -> Vec<(u64, f32)> {
+    candidates
+        .iter()
+        .filter_map(|&(a, before)| {
+            let now = read(a)?;
+            let keep = now.is_finite()
+                && match change {
+                    ValueChange::Decreased => now < before,
+                    ValueChange::Increased => now > before,
+                    ValueChange::Changed => now != before,
+                    ValueChange::Unchanged => now == before,
+                    ValueChange::Within(lo, hi) => now >= lo && now <= hi,
+                };
+            keep.then_some((a, now))
+        })
+        .collect()
+}
+
 /// A read-only scanning handle on one process.
 #[cfg(windows)]
 pub struct ProcessScanner {
@@ -582,6 +633,34 @@ impl ProcessScanner {
         Some(addr)
     }
 
+    /// A first single-value pass over all writable memory: every `f32` within `[lo, hi]`.
+    pub fn first_value_scan(&self, lo: f32, hi: f32) -> Vec<(u64, f32)> {
+        let mut hits = Vec::new();
+        let mut scanned = 0u64;
+        let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
+        'outer: for (base, size) in self.writable_regions() {
+            let mut off = 0u64;
+            while off < size {
+                if scanned >= SCAN_BUDGET_BYTES || hits.len() >= MAX_HITS {
+                    break 'outer;
+                }
+                let n = (size - off).min(SCAN_CHUNK_BYTES as u64) as usize;
+                if self.read_into(base + off, &mut buf[..n]) {
+                    match_f32(&buf[..n], base + off, lo, hi, MAX_HITS, &mut hits);
+                }
+                scanned += n as u64;
+                off += n as u64;
+            }
+        }
+        hits
+    }
+
+    /// The current `f32` at `addr`.
+    pub fn read_f32(&self, addr: u64) -> Option<f32> {
+        let mut b = [0u8; 4];
+        self.read_into(addr, &mut b).then(|| f32::from_le_bytes(b))
+    }
+
     /// The current triple at `addr`.
     pub fn read_triple(&self, addr: u64) -> Option<[f32; 3]> {
         let mut b = [0u8; 12];
@@ -784,6 +863,34 @@ mod tests {
         assert_eq!(
             locate_hitbox_array(&hits, s, 2, read),
             Some((base + 2 * s as u64, 5))
+        );
+    }
+
+    /// A pig's health (10.0) is found among other values; after a hit only the slot that went
+    /// down survives, and a second pass on an unchanged value keeps it.
+    #[test]
+    fn a_hit_narrows_full_health_to_the_hit_mob() {
+        let mut mem = vec![0u8; 64];
+        for at in [0usize, 8, 20, 40] {
+            mem[at..at + 4].copy_from_slice(&10.0f32.to_le_bytes());
+        }
+        mem[48..52].copy_from_slice(&4.0f32.to_le_bytes());
+        let mut c = Vec::new();
+        match_f32(&mem, 0x100, 10.0, 10.0, 100, &mut c);
+        assert_eq!(
+            c.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![0x100, 0x108, 0x114, 0x128]
+        );
+        mem[20..24].copy_from_slice(&9.0f32.to_le_bytes());
+        let read = |m: &Vec<u8>, a: u64| {
+            let i = (a - 0x100) as usize;
+            Some(f32::from_le_bytes(m[i..i + 4].try_into().ok()?))
+        };
+        let hit = refine_values(&c, ValueChange::Decreased, |a| read(&mem, a));
+        assert_eq!(hit, vec![(0x114, 9.0)]);
+        assert_eq!(
+            refine_values(&hit, ValueChange::Unchanged, |a| read(&mem, a)),
+            hit
         );
     }
 }
