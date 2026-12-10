@@ -116,6 +116,11 @@ pub enum VisualTrialGraderKind {
     /// live W pulse moved 225 -> 226 while `RadialZoomForward` saw zoom 1.0000 on a scene of flat
     /// snow and distant hills (P-48, 2026-12-09). Direction is not checked.
     PositionMoved,
+    /// The game's Y coordinate rose by at least one block between the trial's before and after
+    /// frames, graded like [`Self::PositionMoved`] by [`grade_position`]. Added when a live Jump
+    /// went -60 -> -59 on superflat while `PhaseShiftNonzero` saw 1.2 px: sky and a horizon at
+    /// infinity barely move when the camera rises one block (P-48, 2026-12-09).
+    PositionRose,
 }
 
 impl VisualTrialGraderKind {
@@ -131,8 +136,14 @@ impl VisualTrialGraderKind {
             "drop_ahead_safe" => Ok(Self::DropAheadSafe),
             "any_frame_change" => Ok(Self::AnyFrameChange),
             "position_moved" => Ok(Self::PositionMoved),
+            "position_rose" => Ok(Self::PositionRose),
             other => Err(format!("unsupported visual grader '{other}'")),
         }
+    }
+
+    /// Graded from the HUD coordinates by the host (run-card), not from frames alone.
+    pub fn is_position_graded(self) -> bool {
+        matches!(self, Self::PositionMoved | Self::PositionRose)
     }
 }
 
@@ -149,19 +160,35 @@ pub struct VisualGradeVerdict {
     pub primary_metric: f64,
 }
 
-/// Grades a `PositionMoved` trial from the coordinates read off its before and after frames
-/// (`None` when the two readers did not agree). Passes when both reads exist, the horizontal
-/// position changed by at least one block, and the change is physically possible in
-/// `elapsed_ms` (`position_plausibility`): a read that "moved" too fast is a misread, not a
-/// pass. Fails closed on any missing read.
+/// [`grade_position`] for a `PositionMoved` trial.
 pub fn grade_position_moved(
+    before: Option<[i32; 3]>,
+    after: Option<[i32; 3]>,
+    elapsed_ms: u64,
+) -> VisualGradeVerdict {
+    grade_position(
+        VisualTrialGraderKind::PositionMoved,
+        before,
+        after,
+        elapsed_ms,
+    )
+}
+
+/// Grades a position trial from the coordinates read off its before and after frames (`None`
+/// when the readers did not agree). Passes when both reads exist, the change is physically
+/// possible in `elapsed_ms` (`position_plausibility`: a read that "moved" too fast is a
+/// misread, not a pass), and for `PositionMoved` the horizontal position changed by at least
+/// one block, for `PositionRose` Y rose by at least one. Fails closed on any missing read and
+/// on any other grader.
+pub fn grade_position(
+    kind: VisualTrialGraderKind,
     before: Option<[i32; 3]>,
     after: Option<[i32; 3]>,
     elapsed_ms: u64,
 ) -> VisualGradeVerdict {
     let verdict = |passed: bool, detail: String, metric: f64| VisualGradeVerdict {
         passed,
-        grader: VisualTrialGraderKind::PositionMoved,
+        grader: kind,
         detail,
         primary_metric: metric,
     };
@@ -179,7 +206,14 @@ pub fn grade_position_moved(
         discontinuity: false,
     };
     let pair = &check_reads(&[read(0, a), read(elapsed_ms.max(1), b)])[0];
-    let moved = (b[0] - a[0]).abs() + (b[2] - a[2]).abs() >= 1;
+    let (moved, metric) = match kind {
+        VisualTrialGraderKind::PositionMoved => (
+            (b[0] - a[0]).abs() + (b[2] - a[2]).abs() >= 1,
+            pair.horizontal_blocks,
+        ),
+        VisualTrialGraderKind::PositionRose => (b[1] - a[1] >= 1, f64::from(b[1] - a[1])),
+        _ => (false, 0.0),
+    };
     let detail = format!(
         "{a:?} -> {b:?} horizontal={:.2} dy={} in {elapsed_ms} ms{}",
         pair.horizontal_blocks,
@@ -190,11 +224,7 @@ pub fn grade_position_moved(
             format!(" suspect: {}", pair.suspect.join("; "))
         }
     );
-    verdict(
-        moved && pair.suspect.is_empty(),
-        detail,
-        pair.horizontal_blocks,
-    )
+    verdict(moved && pair.suspect.is_empty(), detail, metric)
 }
 
 /// Grades `(before_bgra, after_bgra)` at `(width, height)` using the requested engine grader.
@@ -207,8 +237,8 @@ pub fn grade_visual_trial(
 ) -> Result<VisualGradeVerdict, String> {
     match grader {
         // Needs the host's position reader, not frames alone: run-card grades it itself.
-        VisualTrialGraderKind::PositionMoved => {
-            Err("position_moved is graded by the host's position reader (run-card)".into())
+        VisualTrialGraderKind::PositionMoved | VisualTrialGraderKind::PositionRose => {
+            Err("position graders are graded by the host's position reader (run-card)".into())
         }
         VisualTrialGraderKind::PhaseShiftNonzero => {
             let est = estimate_center_shift_bgra(before_bgra, after_bgra, width, height, 24)
@@ -1159,6 +1189,25 @@ mod tests {
 
     /// The live P-48 W pulse (225 -> 226 in about 450 ms) passes; no motion, a missing read,
     /// and the respawn misread's impossible climb all fail.
+
+    /// The live superflat jump: Y -60 -> -59 passes; standing still, walking flat, a fall or a
+    /// missing read do not.
+    #[test]
+    fn position_rose_needs_y_to_rise_a_block() {
+        let rose = |a, b| grade_position(VisualTrialGraderKind::PositionRose, a, b, 350);
+        assert!(rose(Some([0, -60, 2]), Some([0, -59, 2])).passed);
+        assert!(!rose(Some([0, -60, 2]), Some([0, -60, 2])).passed);
+        assert!(!rose(Some([0, -60, 2]), Some([1, -60, 2])).passed);
+        assert!(!rose(Some([0, -59, 2]), Some([0, -60, 2])).passed);
+        assert!(!rose(None, Some([0, -59, 2])).passed);
+        // A 30-block "rise" in 350 ms is a misread.
+        assert!(!rose(Some([0, -60, 2]), Some([0, -30, 2])).passed);
+        assert_eq!(
+            VisualTrialGraderKind::parse_str("position_rose"),
+            Ok(VisualTrialGraderKind::PositionRose)
+        );
+        assert!(VisualTrialGraderKind::PositionRose.is_position_graded());
+    }
     #[test]
     fn position_moved_needs_two_reads_real_motion_and_a_possible_speed() {
         let pass = grade_position_moved(Some([225, 112, -46]), Some([226, 112, -46]), 450);

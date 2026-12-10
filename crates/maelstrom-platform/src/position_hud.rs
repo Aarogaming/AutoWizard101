@@ -584,31 +584,28 @@ pub struct PositionReads {
     pub font_worst_distance: Option<f64>,
 }
 
-/// Worst glyph distance at which the font may stand alone when WinRT reads nothing. Real
-/// live HUD glyphs re-match their templates at 0; the unlearned `6` that misread as `8`
-/// scored 19 (see [`LIVE_FONT_MAX_GLYPH_DISTANCE`]).
+/// Worst glyph distance at which the font stands on its own. Real live HUD glyphs re-match
+/// their templates at 0; the unlearned `6` that misread as `8` scored 19 (see
+/// [`LIVE_FONT_MAX_GLYPH_DISTANCE`]).
 pub const FONT_ALONE_MAX_DISTANCE: f64 = 2.0;
 
 impl PositionReads {
-    /// The position, or `None`. The font is always required: it is pixel-exact and fails
-    /// closed on glyphs it has not learned. Then:
-    /// - a WinRT reading that agrees with it confirms it;
-    /// - a WinRT reading that contradicts it vetoes it (the P-35 respawn: both WinRT readings
-    ///   said `225, 18, -54`, the font `225, 108, -54`, and the HUD showed 108);
-    /// - when WinRT reads nothing, the font stands alone only if every glyph matched within
-    ///   [`FONT_ALONE_MAX_DISTANCE`]. WinRT reads Bedrock's slashed `0` as `a` and the minus as
-    ///   `--` (superflat `0, -60, 0` came back as `a, --60, 2` and `--681`), so requiring it
-    ///   would leave small coordinates unreadable.
+    /// The position, or `None`. The font is always required: it fails closed on glyphs it has
+    /// not learned. Then:
+    /// - every glyph within [`FONT_ALONE_MAX_DISTANCE`]: the font stands on its own;
+    /// - a looser font read (up to the font's own limit) counts only if a WinRT reading agrees.
+    ///
+    /// WinRT never overrides an exact font read. In every live disagreement so far WinRT was
+    /// wrong: the P-35 respawn (WinRT `225, 18, -54`, font and HUD `225, 108, -54`), superflat
+    /// (`a, --60, 2` and `--681` for `0, -60, 0`) and mid-jump (`8, -59, 2` for `0, -59, 2`,
+    /// 2026-12-09). The one font error, the unlearned `6`, was caught by its distance, not by
+    /// WinRT. Motion plausibility (`position_plausibility`) still vetoes impossible reads.
     pub fn checked(&self) -> Option<[i32; 3]> {
         let f = self.font?;
-        let winrt = [self.tiled, self.clean_ocr];
-        if winrt.contains(&Some(f)) {
+        if self.font_worst_distance? <= FONT_ALONE_MAX_DISTANCE {
             return Some(f);
         }
-        if winrt.iter().any(Option::is_some) {
-            return None;
-        }
-        (self.font_worst_distance? <= FONT_ALONE_MAX_DISTANCE).then_some(f)
+        [self.tiled, self.clean_ocr].contains(&Some(f)).then_some(f)
     }
 }
 
@@ -836,27 +833,31 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].len(), 2, "the far blob must not join the line");
     }
-    /// The cross-check rule on the live cases: agreement confirms, any contradiction vetoes,
-    /// and with no WinRT reading only a pixel-exact font read stands.
+    /// The cross-check rule on the live cases: exact font glyphs stand even against WinRT
+    /// (which was wrong every time they disagreed); a looser font read needs WinRT to agree.
     #[test]
-    fn the_font_is_required_contradicted_reads_are_vetoed_and_exact_glyphs_may_stand_alone() {
+    fn exact_font_reads_stand_and_looser_ones_need_winrt_agreement() {
         let reads = |tiled, clean_ocr, font, worst| PositionReads {
             tiled,
             clean_ocr,
             font,
             font_worst_distance: worst,
         };
-        let p = Some([287, 94, 2]);
-        assert_eq!(reads(p, None, p, Some(0.0)).checked(), p);
-        assert_eq!(reads(Some([1, 2, 3]), p, p, Some(0.0)).checked(), p);
         // P-35 respawn: both WinRT readings said 18, the font 108; the HUD showed 108.
         let wrong = Some([225, 18, -54]);
         let font = Some([225, 108, -54]);
-        assert_eq!(reads(wrong, wrong, font, Some(0.0)).checked(), None);
-        // Superflat: WinRT read nothing; exact glyphs stand, a near-miss does not.
-        let flat = Some([0, -60, 0]);
-        assert_eq!(reads(None, None, flat, Some(0.0)).checked(), flat);
-        assert_eq!(reads(None, None, flat, Some(6.0)).checked(), None);
+        assert_eq!(reads(wrong, wrong, font, Some(0.0)).checked(), font);
+        // Mid-jump superflat: WinRT read the slashed 0 as 8.
+        let jump = Some([0, -59, 2]);
+        assert_eq!(
+            reads(None, Some([8, -59, 2]), jump, Some(0.0)).checked(),
+            jump
+        );
+        // A looser font read: confirmed by WinRT agreement, else unknown.
+        let p = Some([287, 94, 2]);
+        assert_eq!(reads(p, None, p, Some(6.0)).checked(), p);
+        assert_eq!(reads(None, None, p, Some(6.0)).checked(), None);
+        assert_eq!(reads(wrong, None, p, Some(6.0)).checked(), None);
         // WinRT alone never counts.
         assert_eq!(reads(p, p, None, None).checked(), None);
     }

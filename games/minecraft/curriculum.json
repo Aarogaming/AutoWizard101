@@ -85,7 +85,7 @@
     },
     {
       "stage_id": "stage5_pitch_and_jump",
-      "description": "Vertical look down and back up, then a jump caught mid-air",
+      "description": "Vertical look down and back up, then a jump graded by the HUD Y rising a block (camera rise is near-invisible against sky and a far horizon)",
       "trials": [
         {
           "trial_id": "pitch_down_60",
@@ -103,8 +103,8 @@
           "trial_id": "jump_pulse",
           "action_id": "Jump",
           "hold_ms": 80,
-          "settle_ms": 120,
-          "grader": "phase_shift_nonzero"
+          "settle_ms": 270,
+          "grader": "position_rose"
         }
       ]
     }
