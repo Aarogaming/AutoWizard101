@@ -158,6 +158,11 @@ pub struct VisualGradeVerdict {
     pub detail: String,
     /// Optional measured scalar metric (e.g., `dx_px` or `zoom_factor`).
     pub primary_metric: f64,
+    /// The grader could not measure the effect (e.g. a periodic or textureless view gave no
+    /// confident image match, or the coordinates were unreadable afterwards). An inconclusive
+    /// trial is reported but never counted: it neither builds nor breaks a streak.
+    #[serde(default)]
+    pub inconclusive: bool,
 }
 
 /// [`grade_position`] for a `PositionMoved` trial.
@@ -191,13 +196,18 @@ pub fn grade_position(
         grader: kind,
         detail,
         primary_metric: metric,
+        inconclusive: false,
     };
     let (Some(a), Some(b)) = (before, after) else {
-        return verdict(
-            false,
-            format!("position unread or readers disagree: before={before:?} after={after:?}"),
-            0.0,
-        );
+        // Unread coordinates measure nothing (a screen or rain over the HUD): inconclusive.
+        return VisualGradeVerdict {
+            inconclusive: true,
+            ..verdict(
+                false,
+                format!("position unread or readers disagree: before={before:?} after={after:?}"),
+                0.0,
+            )
+        };
     };
     use crate::position_plausibility::{check_reads, TimedRead};
     let read = |t_ms, xyz| TimedRead {
@@ -252,6 +262,10 @@ pub fn grade_visual_trial(
                     "shift=({:.2},{:.2})px mag={:.2}px conf={:.2}",
                     est.dx_px, est.dy_px, mag, est.confidence
                 ),
+                // Below the confidence floor nothing was measured: on superflat the ground repeats
+                // every block, and six real 300-count turns (heading +120 degrees by walking)
+                // matched at conf 0.00-0.01 and were counted as failed turns (2026-12-09).
+                inconclusive: est.confidence < 0.20,
                 primary_metric: mag,
             })
         }
@@ -265,6 +279,7 @@ pub fn grade_visual_trial(
                 grader,
                 detail: format!("return_residual={mag:.2}px mad={:.2}", est.best_mad),
                 primary_metric: mag,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::RadialZoomForward => {
@@ -279,6 +294,7 @@ pub fn grade_visual_trial(
                     est.zoom_factor, est.zoom_gain, est.direction
                 ),
                 primary_metric: est.zoom_factor,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::RadialZoomBackward => {
@@ -293,6 +309,7 @@ pub fn grade_visual_trial(
                     est.zoom_factor, est.zoom_gain, est.direction
                 ),
                 primary_metric: est.zoom_factor,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::ParallaxFpsStrafe => {
@@ -310,6 +327,7 @@ pub fn grade_visual_trial(
                     est.upper_dx_px, est.lower_dx_px, est.vertical_shear_px, est.mode
                 ),
                 primary_metric: est.vertical_shear_px,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::ParallaxYawOrTankTurn => {
@@ -327,6 +345,7 @@ pub fn grade_visual_trial(
                     est.upper_dx_px, est.lower_dx_px, est.mode
                 ),
                 primary_metric: est.lower_dx_px,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::DropAheadSafe => {
@@ -343,6 +362,7 @@ pub fn grade_visual_trial(
                     rep.void_dark_fraction
                 ),
                 primary_metric: rep.foreground_edge_density,
+                inconclusive: false,
             })
         }
         VisualTrialGraderKind::AnyFrameChange => {
@@ -368,6 +388,7 @@ pub fn grade_visual_trial(
                 grader,
                 detail: format!("rgb_mad={mad:.3}"),
                 primary_metric: mad,
+                inconclusive: false,
             })
         }
     }
@@ -1577,6 +1598,11 @@ mod tests {
             !grade(K::PhaseShiftNonzero, &a, &a).passed,
             "a still frame is no look"
         );
+        // A still textured frame is a confident "no turn", so a dead look binding still fails;
+        assert!(!grade(K::PhaseShiftNonzero, &a, &a).inconclusive);
+        // and a flat grey frame (nothing to match) is refused, so it is not counted either.
+        let flat = vec![128u8; a.len()];
+        assert!(grade_visual_trial(K::PhaseShiftNonzero, &flat, &flat, w, h).is_err());
         assert!(grade(K::PhaseShiftReturnOrigin, &a, &a).passed);
         let moved = grade(K::PhaseShiftNonzero, &a, &b);
         assert!(moved.passed, "{}", moved.detail);

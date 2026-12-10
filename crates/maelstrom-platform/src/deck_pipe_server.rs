@@ -3000,24 +3000,10 @@ impl RustJobDeckHost {
                 .entry(action_id.to_string())
                 .or_insert_with(|| b.clone());
             // Optional camera turn while the key is held (walking while turning, strafing
-            // around a point): one guarded delta every `every_ms` (`HoldLook`).
-            let hold_look =
-                parsed
-                    .get("look_during_hold")
-                    .map(|l| crate::safe_input_actuator::HoldLook {
-                        dx: l.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-                        dy: l.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-                        every_ms: l
-                            .get("every_ms")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(50)
-                            .clamp(10, 1_000),
-                        max_step_px: l
-                            .get("max_step_px")
-                            .and_then(|v| v.as_i64())
-                            .unwrap_or(200)
-                            .clamp(1, 400) as i32,
-                    });
+            // around a point): eased with `total_dx`/`total_dy`, else a constant rate.
+            let hold_look = parsed
+                .get("look_during_hold")
+                .map(|l| look_schedule_from_json(l, hold_ms));
             let dispatch_res: Result<(u64, u32), crate::PlatformError> = if dry_run {
                 let mock =
                     std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
@@ -3040,7 +3026,7 @@ impl RustJobDeckHost {
                         &lease_tok,
                         now_ms,
                         hold_ms,
-                        look,
+                        &look,
                         tick,
                         || false,
                     ),
@@ -3075,7 +3061,7 @@ impl RustJobDeckHost {
                             &lease_tok,
                             now_ms,
                             hold_ms,
-                            look,
+                            &look,
                             tick,
                             abort,
                         ),
@@ -3138,14 +3124,41 @@ impl RustJobDeckHost {
                 foreground_verified: true,
                 max_step_px: max_step,
             };
+            // `duration_ms` turns smoothly (eased in and out, `look_schedule_from_json`); without
+            // it the whole delta goes out at once, which snaps the view.
+            let eased = rel.get("duration_ms").and_then(|v| v.as_u64()).map(|d| {
+                let mut spec = rel.clone();
+                spec["total_dx"] = dx.into();
+                spec["total_dy"] = dy.into();
+                look_schedule_from_json(&spec, d)
+            });
             if !dry_run {
-                if let Err(err) = self
-                    .live_actuator
-                    .dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
-                {
+                let res = match (eased.as_ref(), self.host_clock_ms.as_ref()) {
+                    (Some(look), Some(clock)) => self
+                        .live_actuator
+                        .dispatch_look_schedule(
+                            hwnd,
+                            look,
+                            &lease_tok,
+                            now_ms,
+                            || {
+                                burst_poll();
+                                clock()
+                            },
+                            || self.stopped || self.paused || self.ll_latched(),
+                        )
+                        .map(|(_, n)| looks_sent = n),
+                    _ => self
+                        .live_actuator
+                        .dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
+                        .map(|_| looks_sent = 1),
+                };
+                if let Err(err) = res {
                     return serde_json::json!({ "ok": false, "error": format!("{err:?}") })
                         .to_string();
                 }
+            } else if let Some(look) = eased.as_ref() {
+                looks_sent = look.steps.len() as u32;
             }
             (String::from("TurnCamera"), BindingStatus::Candidate)
         } else if let Some(label) = parsed
@@ -3316,6 +3329,25 @@ impl RustJobDeckHost {
                 "cleanup_verified": cleanup_verified,
                 "counted_for_calibration": false,
                 "receipt": null,
+                "looks_sent": looks_sent,
+            });
+            if let Some(dir) = evidence_dir.as_ref() {
+                let _ = std::fs::write(dir.join("trial.json"), out.to_string());
+            }
+            return out.to_string();
+        }
+        // The input was sent but the grader could not measure its effect (periodic or blank
+        // view, unread coordinates): reported with its evidence, never counted either way.
+        if verdict.inconclusive {
+            let out = serde_json::json!({
+                "ok": true,
+                "dry_run": false,
+                "inconclusive": true,
+                "verdict": verdict,
+                "cleanup_verified": cleanup_verified,
+                "counted_for_calibration": false,
+                "receipt": null,
+                "burst": burst_summary,
                 "looks_sent": looks_sent,
             });
             if let Some(dir) = evidence_dir.as_ref() {
@@ -18913,5 +18945,51 @@ mod tests {
         .expect("sq_resp");
         assert_eq!(sq_resp["disposition"], "AutoApprovedMicroDetour");
         let _ = host.handle_command(r#"{"command":"lease-release"}"#, 313);
+    }
+}
+
+/// Builds the run-card camera move from JSON. With `total_dx`/`total_dy`: an eased turn of
+/// exactly that many counts over `duration_ms` (default `default_duration_ms`), ramping in
+/// and out over `ramp_ms` (default a quarter of the duration) in 8 ms steps, about two per
+/// 60 Hz frame. Otherwise `(dx, dy)` every `every_ms` (10-1000, default 50) for the
+/// duration. `max_step_px` (1-400, default 200) bounds each delta.
+fn look_schedule_from_json(
+    l: &serde_json::Value,
+    default_duration_ms: u64,
+) -> crate::safe_input_actuator::LookSchedule {
+    use crate::safe_input_actuator::LookSchedule;
+    let int = |k: &str| l.get(k).and_then(|v| v.as_i64());
+    let max_step = int("max_step_px").unwrap_or(200).clamp(1, 400) as i32;
+    let duration = l
+        .get("duration_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(default_duration_ms)
+        .min(4_000);
+    if int("total_dx").is_some() || int("total_dy").is_some() {
+        let ramp = l
+            .get("ramp_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(duration / 4);
+        LookSchedule::eased(
+            int("total_dx").unwrap_or(0).clamp(-20_000, 20_000) as i32,
+            int("total_dy").unwrap_or(0).clamp(-20_000, 20_000) as i32,
+            duration,
+            ramp,
+            8,
+            max_step,
+        )
+    } else {
+        let every = l
+            .get("every_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(50)
+            .clamp(10, 1_000);
+        LookSchedule::constant(
+            int("dx").unwrap_or(0) as i32,
+            int("dy").unwrap_or(0) as i32,
+            every,
+            duration,
+            max_step,
+        )
     }
 }

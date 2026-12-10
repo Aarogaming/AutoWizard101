@@ -1235,10 +1235,8 @@ impl FailSafeInputActuator {
         .map(|(held, _)| held)
     }
 
-    /// [`Self::hold_then_release`] that also turns the camera while the key is down: every
-    /// `look.every_ms` it sends one `(look.dx, look.dy)` delta through
-    /// [`Self::dispatch_guarded_relative_look`] (step bound, lease, foreground), so walking and
-    /// turning happen together under the one input owner. A failed look releases everything.
+    /// [`Self::hold_then_release`] that also turns the camera while the key is down, by
+    /// [`Self::run_look_schedule`]: walking and turning together under the one input owner.
     /// Returns `(time held, look steps sent)`.
     #[allow(clippy::too_many_arguments)]
     fn hold_then_release_looking(
@@ -1248,7 +1246,35 @@ impl FailSafeInputActuator {
         lease: &InputLeaseToken,
         now_ms: u64,
         hold_ms: u64,
-        look: Option<HoldLook>,
+        look: Option<&LookSchedule>,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(u64, u32), PlatformError> {
+        let (held, looks) =
+            self.run_look_schedule(hwnd, lease, now_ms, hold_ms, look, clock_ms, should_abort)?;
+        // The release itself is sent under the hold's start time so an expiring lease never
+        // blocks letting go; if it still fails, everything held is released.
+        if let Err(err) = self.dispatch_with_lease(hwnd, up_ev, lease, now_ms) {
+            let _ = self.release_all_held(hwnd);
+            return Err(err);
+        }
+        Ok((held, looks))
+    }
+
+    /// Runs for `duration_ms`, polling every `<= 8 ms`, sending each due step of `look` (if
+    /// any) through [`Self::dispatch_guarded_relative_look`]. Steps that fall due together
+    /// (a slow poll) go out as one summed delta, so no counts are lost or bunched later.
+    /// Ends early, releasing everything held, on abort (takeover, hard stop, host stop),
+    /// foreground loss, lease expiry (checked at `now_ms` plus elapsed time) or a refused
+    /// look. Returns `(time elapsed, look deltas sent)`.
+    #[allow(clippy::too_many_arguments)]
+    fn run_look_schedule(
+        &self,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        duration_ms: u64,
+        look: Option<&LookSchedule>,
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<(u64, u32), PlatformError> {
@@ -1258,7 +1284,7 @@ impl FailSafeInputActuator {
             foreground_verified: true,
             max_step_px: l.max_step_px,
         });
-        let (mut next_look_ms, mut looks) = (0u64, 0u32);
+        let (mut next, mut sent) = (0usize, 0u32);
         loop {
             let held = clock_ms().saturating_sub(start);
             if should_abort()
@@ -1272,15 +1298,18 @@ impl FailSafeInputActuator {
                         .into(),
                 ));
             }
-            if held >= hold_ms {
-                break;
-            }
             if let (Some(l), Some(g)) = (look, guard.as_ref()) {
-                if held >= next_look_ms {
+                let (mut dx, mut dy) = (0i32, 0i32);
+                while let Some(step) = l.steps.get(next).filter(|s| s.at_ms <= held) {
+                    dx += step.dx;
+                    dy += step.dy;
+                    next += 1;
+                }
+                if dx != 0 || dy != 0 {
                     if let Err(err) = self.dispatch_guarded_relative_look(
                         hwnd,
-                        l.dx,
-                        l.dy,
+                        dx,
+                        dy,
                         g,
                         lease,
                         now_ms.saturating_add(held),
@@ -1288,19 +1317,37 @@ impl FailSafeInputActuator {
                         let _ = self.release_all_held(hwnd);
                         return Err(err);
                     }
-                    looks += 1;
-                    next_look_ms = held + l.every_ms.max(1);
+                    sent += 1;
                 }
             }
-            self.sleep_step_ms(hold_ms.saturating_sub(held).min(10));
+            if held >= duration_ms {
+                break;
+            }
+            self.sleep_step_ms(duration_ms.saturating_sub(held).min(8));
         }
-        // The release itself is sent under the hold's start time so an expiring lease never
-        // blocks letting go; if it still fails, everything held is released.
-        if let Err(err) = self.dispatch_with_lease(hwnd, up_ev, lease, now_ms) {
-            let _ = self.release_all_held(hwnd);
-            return Err(err);
-        }
-        Ok((clock_ms().saturating_sub(start).max(hold_ms), looks))
+        Ok((clock_ms().saturating_sub(start).max(duration_ms), sent))
+    }
+
+    /// Turns the camera along `look` with no key held (a smooth `TurnCamera`): same guards
+    /// and release as a hold. Returns `(time taken, look deltas sent)`.
+    pub fn dispatch_look_schedule(
+        &self,
+        hwnd: u64,
+        look: &LookSchedule,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+        clock_ms: impl Fn() -> u64,
+        should_abort: impl Fn() -> bool,
+    ) -> Result<(u64, u32), PlatformError> {
+        self.run_look_schedule(
+            hwnd,
+            lease,
+            now_ms,
+            look.end_ms(),
+            Some(look),
+            clock_ms,
+            should_abort,
+        )
     }
 
     /// Dispatches a manifest binding gated by [`maelstrom_core::onboard_packet::OnboardPermissionMode::may_dispatch`]
@@ -1367,7 +1414,7 @@ impl FailSafeInputActuator {
         lease: &InputLeaseToken,
         now_ms: u64,
         hold_ms: u64,
-        look: HoldLook,
+        look: &LookSchedule,
         clock_ms: impl Fn() -> u64,
         should_abort: impl Fn() -> bool,
     ) -> Result<(u64, u32), PlatformError> {
@@ -1702,15 +1749,97 @@ impl Drop for FailSafeInputActuator {
     }
 }
 
-/// A camera turn applied while a key is held ([`FailSafeInputActuator::dispatch_manifest_action_for_mode_with_hold_and_look`]):
-/// one `(dx, dy)` mouse delta every `every_ms`, each clamped to `max_step_px` by
-/// [`CursorLockGuard`]. Lets a trial measure walking while turning, or strafing around a point.
+/// One planned mouse delta of a [`LookSchedule`], due `at_ms` after the schedule starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HoldLook {
+pub struct LookStep {
+    pub at_ms: u64,
     pub dx: i32,
     pub dy: i32,
-    pub every_ms: u64,
+}
+
+/// A planned camera move: mouse deltas on a timeline, each clamped to `max_step_px` by
+/// [`CursorLockGuard`]. Run alone ([`FailSafeInputActuator::dispatch_look_schedule`]) or while
+/// a key is held (walking or strafing while turning). [`Self::eased`] is the human-like one:
+/// one big delta snaps the view, and a constant rate starts and stops abruptly (owner,
+/// 2026-12-09: "a bit less snappy").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookSchedule {
+    pub steps: Vec<LookStep>,
     pub max_step_px: i32,
+}
+
+impl LookSchedule {
+    /// `(dx, dy)` every `every_ms` for `duration_ms`, starting at 0: a constant turn rate.
+    pub fn constant(dx: i32, dy: i32, every_ms: u64, duration_ms: u64, max_step_px: i32) -> Self {
+        let every = every_ms.max(1);
+        let steps = (0..duration_ms.div_ceil(every))
+            .map(|i| LookStep {
+                at_ms: i * every,
+                dx,
+                dy,
+            })
+            .collect();
+        Self { steps, max_step_px }
+    }
+
+    /// Turns exactly `(total_dx, total_dy)` over `duration_ms`, one delta per `step_ms`, with
+    /// the turn rate rising from zero over `ramp_ms`, cruising, and falling back to zero over
+    /// the last `ramp_ms` (raised-cosine ramps: the rate and its slope are continuous, so the
+    /// view eases in and out). `ramp_ms` is capped at half the duration, where the whole move
+    /// is one smooth bell. Rounding is carried forward, so the steps sum to the totals.
+    pub fn eased(
+        total_dx: i32,
+        total_dy: i32,
+        duration_ms: u64,
+        ramp_ms: u64,
+        step_ms: u64,
+        max_step_px: i32,
+    ) -> Self {
+        let step = step_ms.max(1);
+        let n = duration_ms.div_ceil(step).max(1);
+        let dur = (n * step) as f64;
+        let ramp = (ramp_ms as f64).clamp(0.0, dur / 2.0);
+        let rate = |t: f64| {
+            let edge = t.min(dur - t);
+            if ramp <= 0.0 || edge >= ramp {
+                1.0
+            } else {
+                (std::f64::consts::FRAC_PI_2 * edge / ramp).sin().powi(2)
+            }
+        };
+        let weights: Vec<f64> = (0..n)
+            .map(|i| rate((i as f64 + 0.5) * step as f64))
+            .collect();
+        let total: f64 = weights.iter().sum();
+        let (mut cum, mut prev_x, mut prev_y) = (0.0f64, 0i32, 0i32);
+        let mut steps = Vec::with_capacity(n as usize);
+        for (i, w) in weights.iter().enumerate() {
+            cum += w / total;
+            let x = (f64::from(total_dx) * cum).round() as i32;
+            let y = (f64::from(total_dy) * cum).round() as i32;
+            if x != prev_x || y != prev_y {
+                steps.push(LookStep {
+                    at_ms: i as u64 * step,
+                    dx: x - prev_x,
+                    dy: y - prev_y,
+                });
+            }
+            (prev_x, prev_y) = (x, y);
+        }
+        Self { steps, max_step_px }
+    }
+
+    /// When the last step is due.
+    pub fn end_ms(&self) -> u64 {
+        self.steps.last().map_or(0, |s| s.at_ms)
+    }
+
+    /// The summed deltas.
+    pub fn total(&self) -> (i32, i32) {
+        self.steps
+            .iter()
+            .fold((0, 0), |(x, y), s| (x + s.dx, y + s.dy))
+    }
 }
 
 /// Deterministic cursor-lock guard (`PROP-LOOK-01`) preventing camera spin on absolute-cursor
@@ -2485,12 +2614,7 @@ mod tests {
             "MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"}}}"#,
         )
         .expect("manifest");
-        let look = HoldLook {
-            dx: 5,
-            dy: 0,
-            every_ms: 100,
-            max_step_px: 50,
-        };
+        let look = LookSchedule::constant(5, 0, 100, 500, 50);
         let t = AtomicU64::new(0);
         let (held, looks) = actuator
             .dispatch_manifest_action_for_mode_with_hold_and_look(
@@ -2501,7 +2625,7 @@ mod tests {
                 &lease,
                 100,
                 500,
-                look,
+                &look,
                 || t.fetch_add(10, Ordering::Relaxed),
                 || false,
             )
@@ -2536,7 +2660,7 @@ mod tests {
                 &lease,
                 100,
                 200,
-                HoldLook { dx: 500, ..look },
+                &LookSchedule::constant(500, 0, 100, 200, 50),
                 || t2.fetch_add(10, Ordering::Relaxed),
                 || false,
             )
@@ -2556,7 +2680,7 @@ mod tests {
             &lease,
             100,
             1_000,
-            look,
+            &look,
             || t3.fetch_add(10, Ordering::Relaxed),
             || t3.load(Ordering::Relaxed) > 250,
         );
@@ -2568,6 +2692,64 @@ mod tests {
             actuator.is_clean(),
             "an aborted look-hold must release the key"
         );
+    }
+
+    /// An eased turn sums exactly to its totals, starts and ends slow, peaks in the middle,
+    /// and a smooth TurnCamera sends it as small steps, not one jump.
+    #[test]
+    fn an_eased_look_ramps_in_and_out_and_sums_to_its_total() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let s = LookSchedule::eased(300, -40, 600, 200, 8, 100);
+        assert_eq!(s.total(), (300, -40));
+        let first = s.steps.first().unwrap().dx.abs();
+        let last = s.steps.last().unwrap().dx.abs();
+        let peak = s.steps.iter().map(|x| x.dx.abs()).max().unwrap();
+        assert!(
+            first <= 2 && last <= 2,
+            "ramps start/end slow: {first} {last}"
+        );
+        assert!(
+            (5..=8).contains(&peak),
+            "cruise near 300/(600-200) per 8 ms: {peak}"
+        );
+        // Odd and negative totals, zero ramp, and a ramp past half the duration all still sum.
+        for (dx, dur, ramp) in [(-7, 100, 0), (1, 1000, 5000), (2789, 1500, 400)] {
+            assert_eq!(
+                LookSchedule::eased(dx, 0, dur, ramp, 8, 400).total(),
+                (dx, 0)
+            );
+        }
+
+        let cfg = SafeActuatorConfig {
+            min_sleep_clamp_ms: 0,
+            ..Default::default()
+        };
+        let (actuator, mock) = FailSafeInputActuator::new_mock(cfg);
+        let hwnd = 0x777a;
+        mock.set_foreground(Some(hwnd));
+        let lease = InputLeaseToken::acquire(1, "test-eased", 0, 10_000);
+        let t = AtomicU64::new(0);
+        let (_, sent) = actuator
+            .dispatch_look_schedule(
+                hwnd,
+                &s,
+                &lease,
+                100,
+                || t.fetch_add(8, Ordering::Relaxed),
+                || false,
+            )
+            .expect("eased look");
+        let moves: Vec<i32> = mock
+            .recorded_events()
+            .iter()
+            .filter_map(|e| match e {
+                MockRawEvent::RelativeMouseMove { dx, .. } => Some(*dx),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(moves.len() as u32, sent);
+        assert_eq!(moves.iter().sum::<i32>(), 300);
+        assert!(moves.len() > 40, "many small steps: {}", moves.len());
     }
     #[test]
     fn long_hover_click_uses_the_qualified_timing_and_checks_before_the_button_goes_down() {
