@@ -169,6 +169,11 @@ pub struct VisualGradeVerdict {
     /// trial is reported but never counted: it neither builds nor breaks a streak.
     #[serde(default)]
     pub inconclusive: bool,
+    /// Things that moved in view while the camera was still or came back (animals, mobs,
+    /// villagers, other players): reported so the trial acknowledges them; graders that do
+    /// not separate them leave this empty.
+    #[serde(default)]
+    pub observed_movers: Vec<SceneMover>,
 }
 
 /// [`grade_position`] for a `PositionMoved` trial.
@@ -203,6 +208,7 @@ pub fn grade_position(
         detail,
         primary_metric: metric,
         inconclusive: false,
+        observed_movers: Vec::new(),
     };
     let (Some(a), Some(b)) = (before, after) else {
         // Unread coordinates measure nothing (a screen or rain over the HUD): inconclusive.
@@ -272,6 +278,7 @@ pub fn grade_visual_trial(
                 // every block, and six real 300-count turns (heading +120 degrees by walking)
                 // matched at conf 0.00-0.01 and were counted as failed turns (2026-12-09).
                 inconclusive: est.confidence < 0.20,
+                observed_movers: Vec::new(),
                 primary_metric: mag,
             })
         }
@@ -291,19 +298,37 @@ pub fn grade_visual_trial(
                 primary_metric: moved.unwrap_or(0.0),
                 // A view of only sky or only ground has no horizon to measure.
                 inconclusive: moved.is_none(),
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::PhaseShiftReturnOrigin => {
-            let est = estimate_center_shift_bgra(before_bgra, after_bgra, width, height, 24)
-                .map_err(str::to_string)?;
-            let mag = (est.dx_px * est.dx_px + est.dy_px * est.dy_px).sqrt();
-            let passed = mag <= 3.5 && est.best_mad <= 14.0;
+            // The camera is back when the background matches tile for tile; whatever changed
+            // on top of it (an animal, mob, villager, another player) is reported as a mover,
+            // not taken for the camera. One global phase match let a horse walking through the
+            // centre fail an exact return (112 px, 2026-12-09).
+            let scene = scene_diff_bgra(before_bgra, after_bgra, width, height)
+                .ok_or_else(|| "frame size mismatch".to_string())?;
+            let returned = scene.camera_returned();
+            let detail = format!(
+                "background {}/{} tiles matched; {} mover(s){}",
+                scene.matched_tiles,
+                scene.textured_tiles,
+                scene.movers.len(),
+                scene
+                    .movers
+                    .iter()
+                    .map(|m| format!(" [{}x{} at {},{} mad {:.0}]", m.w, m.h, m.x, m.y, m.mad))
+                    .collect::<String>()
+            );
             Ok(VisualGradeVerdict {
-                passed,
+                passed: returned,
                 grader,
-                detail: format!("return_residual={mag:.2}px mad={:.2}", est.best_mad),
-                primary_metric: mag,
-                inconclusive: false,
+                detail,
+                primary_metric: f64::from(scene.matched_tiles)
+                    / f64::from(scene.textured_tiles.max(1)),
+                // Too little detail (sky only) to tell either way.
+                inconclusive: scene.textured_tiles < 12,
+                observed_movers: scene.movers,
             })
         }
         VisualTrialGraderKind::RadialZoomForward => {
@@ -319,6 +344,7 @@ pub fn grade_visual_trial(
                 ),
                 primary_metric: est.zoom_factor,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::RadialZoomBackward => {
@@ -334,6 +360,7 @@ pub fn grade_visual_trial(
                 ),
                 primary_metric: est.zoom_factor,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::ParallaxFpsStrafe => {
@@ -352,6 +379,7 @@ pub fn grade_visual_trial(
                 ),
                 primary_metric: est.vertical_shear_px,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::ParallaxYawOrTankTurn => {
@@ -370,6 +398,7 @@ pub fn grade_visual_trial(
                 ),
                 primary_metric: est.lower_dx_px,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::DropAheadSafe => {
@@ -387,6 +416,7 @@ pub fn grade_visual_trial(
                 ),
                 primary_metric: rep.foreground_edge_density,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
         VisualTrialGraderKind::AnyFrameChange => {
@@ -413,6 +443,7 @@ pub fn grade_visual_trial(
                 detail: format!("rgb_mad={mad:.3}"),
                 primary_metric: mad,
                 inconclusive: false,
+                observed_movers: Vec::new(),
             })
         }
     }
@@ -1726,4 +1757,254 @@ pub fn horizon_row_bgra(bgra: &[u8], width: u32, height: u32) -> Option<u32> {
     }
     best.filter(|&(_, c)| c >= 15.0)
         .map(|(i, _)| (y0 + i) as u32)
+}
+
+/// Tiles across the quarter-scale grey image [`scene_diff_bgra`] compares: 26 makes a tile 24 px
+/// there (96 px on a 2560-wide client), about the size of a sheep a few blocks away.
+const SCENE_TILES_ACROSS: usize = 26;
+/// Mean absolute grey difference above which a tile changed between two frames.
+pub const SCENE_TILE_CHANGED_MAD: f64 = 6.0;
+/// Grey standard deviation from which a tile holds enough detail to show a camera shift.
+const SCENE_TILE_TEXTURED_STD: f64 = 4.0;
+/// Share of detailed background tiles that must match for the camera to count as back where
+/// it started.
+pub const SCENE_RETURN_MATCH_SHARE: f64 = 0.75;
+
+/// A region of the view that changed while the camera stood (or came back) still: an
+/// animal, mob, villager, other player or anything else that moved. Pixels are client pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneMover {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    /// Changed tiles in the region.
+    pub tiles: u32,
+    /// Mean grey difference over those tiles.
+    pub mad: f64,
+}
+
+/// Background-versus-movers comparison of two frames taken from the same camera pose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneDiff {
+    /// Detailed tiles outside the HUD (the ones that can show a camera shift).
+    pub textured_tiles: u32,
+    /// Detailed tiles that did not change.
+    pub matched_tiles: u32,
+    /// Changed regions, largest first; empty when the whole scene moved (camera not back).
+    pub movers: Vec<SceneMover>,
+}
+
+impl SceneDiff {
+    /// The background matched: enough detail, and most of it unchanged.
+    pub fn camera_returned(&self) -> bool {
+        self.textured_tiles >= 12
+            && f64::from(self.matched_tiles)
+                >= SCENE_RETURN_MATCH_SHARE * f64::from(self.textured_tiles)
+    }
+}
+
+/// Compares `before` and `after` tile by tile on a quarter-scale grey image, skipping the
+/// HUD (title bar, coordinate text top left, hotbar, hand bottom right). Unchanged detailed
+/// tiles are the background; changed tiles are grouped (4-connected) into [`SceneMover`]s,
+/// so something moving through the view is reported, not mistaken for the camera.
+/// `None` on a size mismatch.
+pub fn scene_diff_bgra(before: &[u8], after: &[u8], width: u32, height: u32) -> Option<SceneDiff> {
+    let (w, h) = (width as usize, height as usize);
+    if w < 64 || h < 64 || before.len() < w * h * 4 || after.len() < w * h * 4 {
+        return None;
+    }
+    let (gw, gh) = (w / 4, h / 4);
+    let grey = |img: &[u8]| -> Vec<f32> {
+        let mut g = vec![0f32; gw * gh];
+        for (gy, row) in g.chunks_exact_mut(gw).enumerate() {
+            for (gx, v) in row.iter_mut().enumerate() {
+                let i = ((gy * 4 + 2) * w + gx * 4 + 2) * 4;
+                *v = 0.114 * f32::from(img[i])
+                    + 0.587 * f32::from(img[i + 1])
+                    + 0.299 * f32::from(img[i + 2]);
+            }
+        }
+        g
+    };
+    let (a, b) = (grey(before), grey(after));
+    let tile = (gw / SCENE_TILES_ACROSS).clamp(4, 64);
+    let (tw, th) = (gw / tile, gh / tile);
+    let hud = |tx: usize, ty: usize| {
+        let (fx, fy) = ((tx as f64 + 0.5) / tw as f64, (ty as f64 + 0.5) / th as f64);
+        fy < 0.05 || fy > 0.90 || (fx < 0.25 && fy < 0.20) || (fx > 0.65 && fy > 0.75)
+    };
+    let mut changed = vec![None::<f64>; tw * th];
+    let (mut textured, mut matched) = (0u32, 0u32);
+    for ty in 0..th {
+        for tx in 0..tw {
+            if hud(tx, ty) {
+                continue;
+            }
+            let (mut sum, mut sq, mut diff) = (0f64, 0f64, 0f64);
+            for y in ty * tile..(ty + 1) * tile {
+                for x in tx * tile..(tx + 1) * tile {
+                    let (p, q) = (f64::from(a[y * gw + x]), f64::from(b[y * gw + x]));
+                    sum += p;
+                    sq += p * p;
+                    diff += (p - q).abs();
+                }
+            }
+            let n = (tile * tile) as f64;
+            let std = (sq / n - (sum / n).powi(2)).max(0.0).sqrt();
+            let mad = diff / n;
+            let is_changed = mad > SCENE_TILE_CHANGED_MAD;
+            if std >= SCENE_TILE_TEXTURED_STD {
+                textured += 1;
+                if !is_changed {
+                    matched += 1;
+                }
+            }
+            if is_changed {
+                changed[ty * tw + tx] = Some(mad);
+            }
+        }
+    }
+    let mut diff = SceneDiff {
+        textured_tiles: textured,
+        matched_tiles: matched,
+        movers: Vec::new(),
+    };
+    if !diff.camera_returned() {
+        return Some(diff);
+    }
+    // Group changed tiles into regions (4-connected flood fill).
+    let mut seen = vec![false; tw * th];
+    for start in 0..tw * th {
+        if seen[start] || changed[start].is_none() {
+            continue;
+        }
+        let (mut stack, mut tiles, mut mad_sum) = (vec![start], 0u32, 0f64);
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            let (tx, ty) = (i % tw, i / tw);
+            tiles += 1;
+            mad_sum += changed[i].unwrap_or(0.0);
+            (x0, y0, x1, y1) = (x0.min(tx), y0.min(ty), x1.max(tx), y1.max(ty));
+            let mut push = |j: usize| {
+                if !seen[j] && changed[j].is_some() {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            };
+            if tx > 0 {
+                push(i - 1);
+            }
+            if tx + 1 < tw {
+                push(i + 1);
+            }
+            if ty > 0 {
+                push(i - tw);
+            }
+            if ty + 1 < th {
+                push(i + tw);
+            }
+        }
+        let px = (tile * 4) as u32;
+        diff.movers.push(SceneMover {
+            x: x0 as u32 * px,
+            y: y0 as u32 * px,
+            w: (x1 - x0 + 1) as u32 * px,
+            h: (y1 - y0 + 1) as u32 * px,
+            tiles,
+            mad: mad_sum / f64::from(tiles),
+        });
+    }
+    diff.movers.sort_by(|p, q| q.tiles.cmp(&p.tiles));
+    Some(diff)
+}
+
+#[cfg(test)]
+mod scene_diff_tests {
+    use super::*;
+
+    fn textured(w: u32, h: u32, shift: u32) -> Vec<u8> {
+        let mut f = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let v =
+                    (((x + shift).wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) >> 9) as u8;
+                let i = ((y * w + x) * 4) as usize;
+                f[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        f
+    }
+
+    /// An animal-sized patch changing on a still background: the camera counts as back and
+    /// the patch is reported where it is. A shifted camera matches nothing and reports no
+    /// movers (the whole view moved).
+    #[test]
+    fn a_mover_on_a_still_background_is_reported_and_a_moved_camera_is_not_back() {
+        let (w, h) = (1280u32, 720u32);
+        let before = textured(w, h, 0);
+        let mut after = before.clone();
+        for y in 300..420u32 {
+            for x in 600..760u32 {
+                let i = ((y * w + x) * 4) as usize;
+                after[i..i + 3].copy_from_slice(&[200, 120, 60]);
+            }
+        }
+        let d = scene_diff_bgra(&before, &after, w, h).unwrap();
+        assert!(d.camera_returned(), "{d:?}");
+        assert_eq!(d.movers.len(), 1, "{d:?}");
+        let m = &d.movers[0];
+        assert!(
+            m.x <= 600 && m.x + m.w >= 760 && m.y <= 300 && m.y + m.h >= 420,
+            "{m:?}"
+        );
+        let v = grade_visual_trial(
+            VisualTrialGraderKind::PhaseShiftReturnOrigin,
+            &before,
+            &after,
+            w,
+            h,
+        )
+        .unwrap();
+        assert!(v.passed && v.observed_movers.len() == 1, "{}", v.detail);
+        let shifted = scene_diff_bgra(&before, &textured(w, h, 9), w, h).unwrap();
+        assert!(
+            !shifted.camera_returned() && shifted.movers.is_empty(),
+            "{shifted:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod scene_diff_diagnostic {
+    /// Runs [`super::scene_diff_bgra`] on saved frame pairs:
+    /// `MAELSTROM_SCENE_PAIRS="before.bgra=after.bgra|..."`, `MAELSTROM_SCENE_WH=2560x1380`.
+    #[test]
+    #[ignore = "diagnostic over saved live frames"]
+    fn scene_diff_diagnostic() {
+        let Ok(pairs) = std::env::var("MAELSTROM_SCENE_PAIRS") else {
+            return;
+        };
+        let wh = std::env::var("MAELSTROM_SCENE_WH").unwrap_or_else(|_| "2560x1380".into());
+        let (w, h) = wh.split_once('x').unwrap();
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        for pair in pairs.split('|') {
+            let (a, b) = pair.split_once('=').unwrap();
+            let d = super::scene_diff_bgra(
+                &std::fs::read(a).unwrap(),
+                &std::fs::read(b).unwrap(),
+                w,
+                h,
+            )
+            .unwrap();
+            println!(
+                "{a}\n  textured {} matched {} returned {} movers {:?}",
+                d.textured_tiles,
+                d.matched_tiles,
+                d.camera_returned(),
+                d.movers
+            );
+        }
+    }
 }
