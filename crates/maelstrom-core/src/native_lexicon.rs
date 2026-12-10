@@ -220,7 +220,10 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("knowledge.prop.attack_damage", NativeNamespace::Knowledge),
     ("knowledge.prop.harm_modes", NativeNamespace::Knowledge),
     ("knowledge.rel.targets", NativeNamespace::Knowledge),
-    ("knowledge.rel.targets_when_provoked", NativeNamespace::Knowledge),
+    (
+        "knowledge.rel.targets_when_provoked",
+        NativeNamespace::Knowledge,
+    ),
     ("knowledge.rel.avoids", NativeNamespace::Knowledge),
     ("knowledge.rel.tempted_by", NativeNamespace::Knowledge),
 ];
@@ -2867,6 +2870,92 @@ impl CapabilityProvider<InspectLexiconPack> for NativeLexiconInspector {
     }
 }
 
+/// Separator between a skeleton path and the label it carries in a soft-path tag name.
+pub const SKELETON_TAG_SEP: char = '#';
+
+/// Soft-path tag name for `label` on the node at `path`: `/ui/hud/health#obs.vital.health_ratio`.
+/// Rungs name tags this way, so the same rung reads any pack that mounts that label there.
+pub fn skeleton_tag_name(path: &str, label: &str) -> String {
+    format!("{path}{SKELETON_TAG_SEP}{label}")
+}
+
+/// True for names made by [`skeleton_tag_name`] (a skeleton path, the separator, a label).
+pub fn is_skeleton_tag_name(name: &str) -> bool {
+    name.starts_with('/') && name.contains(SKELETON_TAG_SEP)
+}
+
+/// Appends the numeric tags one value gives under `base`: a bool is 1 or 0, an int or float
+/// itself, a vector `.x/.y/.z`, a rectangle `.x/.y/.w/.h`. Text and bytes give none, since
+/// rungs compare numbers; they stay readable on the node itself.
+fn push_value_tags(base: &str, value: &LogicalValue, out: &mut Vec<(String, f64)>) {
+    match value {
+        LogicalValue::Bool(b) => out.push((base.to_string(), if *b { 1.0 } else { 0.0 })),
+        LogicalValue::Int(i) => out.push((base.to_string(), *i as f64)),
+        LogicalValue::Float(f) if f.is_finite() => out.push((base.to_string(), *f)),
+        LogicalValue::Vec3([x, y, z]) => {
+            for (axis, v) in [("x", x), ("y", y), ("z", z)] {
+                if v.is_finite() {
+                    out.push((format!("{base}.{axis}"), *v));
+                }
+            }
+        }
+        LogicalValue::Rect { x, y, w, h } => {
+            for (part, v) in [("x", x), ("y", y), ("w", w), ("h", h)] {
+                out.push((format!("{base}.{part}"), f64::from(*v)));
+            }
+        }
+        _ => {}
+    }
+}
+
+impl ShadowEcsWorld {
+    /// Projects the world into soft-path tags for the ladder: every node's fresh Surface and
+    /// Process reading (named by its mount's `obs_label` / `backend_label`) and every numeric
+    /// property. A reading older than `max_age_ns` at `now_ns` is left out, so a source that
+    /// stopped reporting reads as absent (fail closed) rather than as its last value.
+    pub fn project_path_tags(&self, now_ns: u64, max_age_ns: u64) -> Vec<(String, f64)> {
+        let mut out = Vec::new();
+        let fresh = |ts: u64| now_ns.saturating_sub(ts) <= max_age_ns;
+        for node in self.entities.values() {
+            if let Some(r) = node
+                .surface_reading
+                .as_ref()
+                .filter(|r| fresh(r.timestamp_ns))
+            {
+                let label = node
+                    .surface_mount
+                    .as_ref()
+                    .and_then(|m| m.obs_label)
+                    .map_or(r.source_key.as_str(), |l| l.as_str());
+                push_value_tags(&skeleton_tag_name(&node.path, label), &r.value, &mut out);
+            }
+            if let Some(r) = node
+                .process_reading
+                .as_ref()
+                .filter(|r| fresh(r.timestamp_ns))
+            {
+                let label = node
+                    .process_mounts
+                    .iter()
+                    .find(|m| {
+                        m.observation_key == r.source_key
+                            || m.mount_id == r.source_key.as_str()
+                            || m.backend_label.as_str() == r.source_key.as_str()
+                    })
+                    .map_or(r.source_key.as_str(), |m| m.backend_label.as_str());
+                push_value_tags(&skeleton_tag_name(&node.path, label), &r.value, &mut out);
+            }
+            for (label, value) in &node.properties {
+                push_value_tags(
+                    &skeleton_tag_name(&node.path, label.as_str()),
+                    value,
+                    &mut out,
+                );
+            }
+        }
+        out
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -65,10 +65,14 @@ pub const TAG_CMD_HEAL_POTION: &str = "cmd.heal_potion";
 /// Executive command coil requesting evasive retreat from nearby hazards.
 pub const TAG_CMD_EVASIVE_RETREAT: &str = "cmd.evasive_retreat";
 
-/// Measured vitals that may be unobserved. An absent vital tag satisfies no comparison, in
-/// either direction, where any other absent tag reads as `0.0`.
+/// Measured tags that may be unobserved: the vitals, and every skeleton (soft-path) tag, since
+/// each is a reading of the game. An absent one satisfies no comparison and no XIO, in either
+/// direction (a missing health reading is unknown, never 0), where any other absent tag reads
+/// as `0.0`.
 pub fn is_vital_tag(tag: &str) -> bool {
-    tag == TAG_SYS_HEALTH_PCT || tag == TAG_SYS_MANA_PCT
+    tag == TAG_SYS_HEALTH_PCT
+        || tag == TAG_SYS_MANA_PCT
+        || crate::native_lexicon::is_skeleton_tag_name(tag)
 }
 
 /// Classification of tags within the deterministic PLC tag database.
@@ -151,6 +155,30 @@ impl TagDatabase {
         db.register_tag(TAG_CMD_EVASIVE_RETREAT, 0.0, TagKind::Command);
 
         db
+    }
+
+    /// Replaces this database's skeleton tags (soft-path names, see
+    /// [`crate::native_lexicon::skeleton_tag_name`]) with `tags`, as `Input` tags. A skeleton
+    /// tag missing from `tags` is removed, so a reading that went stale or a node that left
+    /// the world reads as absent to rungs instead of holding its last value. Other tags
+    /// (`sys.*`, `nav.*`, commands, timers) are untouched.
+    pub fn sync_skeleton_tags(&mut self, tags: impl IntoIterator<Item = (String, f64)>) {
+        let stale: Vec<String> = self
+            .tags
+            .keys()
+            .filter(|n| crate::native_lexicon::is_skeleton_tag_name(n))
+            .cloned()
+            .collect();
+        for name in stale {
+            self.tags.remove(&name);
+            self.kinds.remove(&name);
+        }
+        for (name, value) in tags {
+            if crate::native_lexicon::is_skeleton_tag_name(&name) && value.is_finite() {
+                self.kinds.insert(name.clone(), TagKind::Input);
+                self.tags.insert(name, value);
+            }
+        }
     }
 
     /// Registers a new tag with an initial value and classification.

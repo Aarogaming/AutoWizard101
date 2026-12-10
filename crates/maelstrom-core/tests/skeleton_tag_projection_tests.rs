@@ -1,0 +1,135 @@
+//! The skeleton-to-tag bridge over the shipped packs: a reading mounted by any pack becomes
+//! a soft-path tag (`<path>#<label>`) that one game-neutral rung can read, and a reading that
+//! stops arriving disappears instead of holding its last value.
+
+use std::collections::BTreeMap;
+
+use maelstrom_core::ladder_logic::{CompareOp, LadderContact};
+use maelstrom_core::logical_contract::{AttachmentPlane, LogicalKey, LogicalValue, Observation};
+use maelstrom_core::native_lexicon::{skeleton_tag_name, GameLexiconPack, ShadowEcsWorld};
+use maelstrom_core::tag_db::TagDatabase;
+
+const SEC: u64 = 1_000_000_000;
+
+fn world(slug: &str) -> ShadowEcsWorld {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../games")
+        .join(slug)
+        .join("lexicon.json");
+    let raw = std::fs::read_to_string(&path).expect("lexicon");
+    ShadowEcsWorld::from_pack(&GameLexiconPack::from_json(&raw).expect("pack")).expect("world")
+}
+
+fn obs(key: &str, value: LogicalValue, ts: u64, plane: AttachmentPlane) -> Observation {
+    Observation {
+        key: LogicalKey::new(key).expect("key"),
+        value,
+        timestamp_ns: ts,
+        plane,
+        source: "test".into(),
+        epoch_generation: 1,
+    }
+}
+
+fn tags(w: &ShadowEcsWorld, now: u64) -> BTreeMap<String, f64> {
+    w.project_path_tags(now, 2 * SEC).into_iter().collect()
+}
+
+#[test]
+fn one_health_rung_reads_every_pack_that_mounts_health() {
+    let health = skeleton_tag_name("/ui/hud/health", "obs.vital.health_ratio");
+    let low = LadderContact::Compare {
+        tag: health.clone(),
+        op: CompareOp::Less,
+        threshold: 0.3,
+    };
+    for slug in ["w101", "minecraft"] {
+        let mut w = world(slug);
+        let n = w
+            .ingest_observation(&obs(
+                "vital.health_ratio",
+                LogicalValue::Float(0.2),
+                SEC,
+                AttachmentPlane::Surface,
+            ))
+            .unwrap();
+        assert_eq!(n, 1, "{slug}: exactly the health node takes the reading");
+        let t = tags(&w, SEC);
+        assert_eq!(t.get(&health), Some(&0.2), "{slug}: {t:?}");
+        assert!(low.evaluate(&t), "{slug}");
+    }
+}
+
+#[test]
+fn memory_pose_lands_on_the_player_only() {
+    let mut w = world("minecraft");
+    let n = w
+        .ingest_observation(&obs(
+            "world.player.pose_xyz",
+            LogicalValue::Vec3([10.5, 65.62, -3.0]),
+            SEC,
+            AttachmentPlane::Process,
+        ))
+        .unwrap();
+    assert_eq!(n, 1, "the save spawn point must not take the live pose");
+    let t = tags(&w, SEC);
+    let base = skeleton_tag_name("/world/active_zone/player", "backend.spatial.pose3d");
+    assert_eq!(t.get(&format!("{base}.x")), Some(&10.5));
+    assert_eq!(t.get(&format!("{base}.y")), Some(&65.62));
+    assert_eq!(t.get(&format!("{base}.z")), Some(&-3.0));
+    let spawn = skeleton_tag_name("/world/active_zone", "backend.spatial.pose3d");
+    assert!(!t.contains_key(&format!("{spawn}.x")), "{t:?}");
+}
+
+#[test]
+fn a_stale_reading_leaves_the_tags_and_satisfies_no_rung() {
+    let health = skeleton_tag_name("/ui/hud/health", "obs.vital.health_ratio");
+    let mut w = world("w101");
+    w.ingest_observation(&obs(
+        "vital.health_ratio",
+        LogicalValue::Float(0.2),
+        SEC,
+        AttachmentPlane::Surface,
+    ))
+    .unwrap();
+    let mut db = TagDatabase::new();
+    db.sync_skeleton_tags(w.project_path_tags(SEC, 2 * SEC));
+    assert_eq!(db.get_tag(&health), 0.2);
+
+    // Ten seconds later with no new reading: the tag is gone, and neither a "low" nor a
+    // "not low" contact may fire on a health nobody measured.
+    db.sync_skeleton_tags(w.project_path_tags(11 * SEC, 2 * SEC));
+    assert!(!db.raw_tags().contains_key(&health), "{:?}", db.raw_tags());
+    for op in [CompareOp::Less, CompareOp::GreaterEqual] {
+        let c = LadderContact::Compare {
+            tag: health.clone(),
+            op,
+            threshold: 0.3,
+        };
+        assert!(
+            !c.evaluate(db.raw_tags()),
+            "{op:?} fired on an absent reading"
+        );
+    }
+    assert!(!LadderContact::Xio { tag: health }.evaluate(db.raw_tags()));
+    // Non-skeleton tags are untouched by the sync.
+    assert!(db.raw_tags().contains_key("sys.is_focused"));
+}
+
+#[test]
+fn dodge_score_text_gives_no_numeric_tag() {
+    let mut w = world("dodge");
+    let n = w
+        .ingest_observation(&obs(
+            "dodge.score_text",
+            LogicalValue::Text("12".into()),
+            SEC,
+            AttachmentPlane::Surface,
+        ))
+        .unwrap();
+    assert_eq!(n, 1);
+    // Text stays on the node; rungs compare numbers, so no tag is invented from it.
+    assert!(tags(&w, SEC)
+        .keys()
+        .all(|k| !k.starts_with("/ui/hud/score#")));
+}

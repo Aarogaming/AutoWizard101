@@ -147,7 +147,7 @@
           "kind": "memory_binding",
           "binding_key": "world.player.pose_xyz"
         },
-        "observation_key": "backend.spatial.pose3d",
+        "observation_key": "world.player.pose_xyz",
         "backend_label": "backend.spatial.pose3d",
         "agreement_tolerance": 2.0,
         "status": "Candidate",

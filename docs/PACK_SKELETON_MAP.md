@@ -62,8 +62,8 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 
 ## 6. Runtime gaps between the skeleton and the loop
 
-1. **No persistent world.** `ShadowEcsWorld` is built per request (`shadow-ecs-tick`). The host keeps none, so mounts are never filled continuously.
-2. **No path-to-tag bridge.** Nothing projects skeleton paths into `TagDatabase`, and the host never builds a `TagDatabase`. The tick's tracker output reaches only internal bits.
+1. **Persistent world: done.** The host keeps the selected pack's `ShadowEcsWorld` across ticks and fills its Surface mounts from each tick's sensor readings (`RustJobDeckHost::step_skeleton`). Memory-binding mounts and the target tracker do not feed it yet.
+2. **Path-to-tag bridge: done.** `ShadowEcsWorld::project_path_tags` turns every fresh reading and numeric property into a soft-path tag, `<path>#<label>` (for example `/ui/hud/health#obs.vital.health_ratio`, or `/world/active_zone/player#backend.spatial.pose3d.x`). `TagDatabase::sync_skeleton_tags` replaces them each tick in a host-owned table. A reading older than 2 s drops out, and an absent skeleton tag satisfies no Compare and no XIO, so rungs never act on missing data.
 3. **Rungs are never scanned live.** Rungs run only on dry-run or watchdog commands. There is no routine store loaded from the skeleton.
 4. **A coil cannot call a card.** Coils write f64 tags. `card_stack` `ReadyToActuate` has no consumer. `LeafIntent` has no hold step.
 5. **Game names in core.** `data_service.rs` W101 fields and defaults, `ontology::resolve_world_hub`, `folio.rs` W101 theming, `client_preflight` W101 sections, `primitives.rs` hard-coded VK_W / VK_X. `CREATURE_SIGHT_PROVIDER` names a background model ("superflat"), which is data, so it should be a pack-declared parameter.

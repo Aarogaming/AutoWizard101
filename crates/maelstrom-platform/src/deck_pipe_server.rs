@@ -1089,6 +1089,12 @@ struct SessionHold {
 /// against the superflat background (`entity_sight`).
 pub const CREATURE_SIGHT_PROVIDER: &str = "entity_sight.superflat";
 
+/// A skeleton reading older than this leaves the tag table. Foveated sensors re-read a calm
+/// region only every few hundred ms and reuse the cached value in between, so 2 s keeps a
+/// steady reading present while a sensor that stopped (pack switch, window gone) drops out
+/// within a couple of seconds.
+pub const SKELETON_READING_MAX_AGE_MS: u64 = 2_000;
+
 /// Longest session one `lease-acquire` may ask for (30 min); the owner renews by asking again.
 const MAX_SESSION_HOLD_MS: u64 = 30 * 60 * 1000;
 
@@ -1154,6 +1160,16 @@ pub struct RustJobDeckHost {
     target_tracker: maelstrom_reflex::ByteTrackAssociator,
     /// (pack slug, declares the creature-sight provider): cached per selected pack.
     creature_sight_pack: Option<(String, bool)>,
+    /// The selected pack's skeleton world, kept across ticks so mounts hold their latest
+    /// reading: (pack slug, world, or `None` when that pack's lexicon failed to load, so a bad
+    /// pack is not re-read every tick).
+    skeleton_world: Option<(
+        String,
+        Option<maelstrom_core::native_lexicon::ShadowEcsWorld>,
+    )>,
+    /// Host-owned tag table the ladder reads. Each tick replaces its skeleton (soft-path) tags
+    /// with the world's fresh readings; see `step_skeleton`.
+    skeleton_tags: maelstrom_core::tag_db::TagDatabase,
     card_stack: maelstrom_core::card_stack::StackResolver,
     ternary_som: Box<maelstrom_core::ternary_hdc::OnlineTernarySom>,
     cms_sketch: Box<maelstrom_core::ternary_hdc::CountMinSketch4x256>,
@@ -1341,6 +1357,8 @@ impl RustJobDeckHost {
             aer_tracker: Box::new(maelstrom_core::delta_vision::AerVisionTracker::default()),
             target_tracker: maelstrom_reflex::ByteTrackAssociator::default(),
             creature_sight_pack: None,
+            skeleton_world: None,
+            skeleton_tags: maelstrom_core::tag_db::TagDatabase::new(),
             card_stack: maelstrom_core::card_stack::StackResolver::new(5_000),
             ternary_som: Box::new(maelstrom_core::ternary_hdc::OnlineTernarySom::default()),
             cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
@@ -12014,6 +12032,83 @@ impl RustJobDeckHost {
         .to_string()
     }
 
+    /// Fills the selected pack's skeleton world from this tick's sensor readings and projects
+    /// it into `skeleton_tags` (the pack's lexicon decides which node each reading lands on;
+    /// nothing here names a game). A reading older than [`SKELETON_READING_MAX_AGE_MS`] drops
+    /// out of the tags, and with no pack selected every skeleton tag is cleared, so rungs see
+    /// absent data rather than a previous pack's or a frozen value.
+    fn step_skeleton(
+        &mut self,
+        readings: Option<
+            &std::collections::BTreeMap<String, crate::adapter_sensors::SensorFactValue>,
+        >,
+        now_ms: u64,
+    ) -> Option<serde_json::Value> {
+        use crate::adapter_sensors::SensorFactValue;
+        use maelstrom_core::logical_contract::{
+            AttachmentPlane, LogicalKey, LogicalValue, Observation,
+        };
+        use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
+
+        let Some(slug) = self.selected_workspace.clone() else {
+            self.skeleton_world = None;
+            self.skeleton_tags.sync_skeleton_tags(Vec::new());
+            return None;
+        };
+        if self.skeleton_world.as_ref().map(|(s, _)| s) != Some(&slug) {
+            let world = self
+                .mcp
+                .games_dir()
+                .and_then(|dir| std::fs::read_to_string(dir.join(&slug).join("lexicon.json")).ok())
+                .and_then(|raw| GameLexiconPack::from_json(&raw).ok())
+                .and_then(|pack| ShadowEcsWorld::from_pack(&pack).ok());
+            self.skeleton_world = Some((slug.clone(), world));
+        }
+        let Some((_, Some(world))) = self.skeleton_world.as_mut() else {
+            self.skeleton_tags.sync_skeleton_tags(Vec::new());
+            return Some(serde_json::json!({ "workspace": slug, "error": "lexicon-unavailable" }));
+        };
+        let now_ns = now_ms.saturating_mul(1_000_000);
+        let mut mounted = 0usize;
+        for (sensor, fact) in readings.into_iter().flatten() {
+            let value = match fact {
+                SensorFactValue::Ratio(r) => LogicalValue::Float(*r),
+                SensorFactValue::Text(t) => LogicalValue::Text(t.clone()),
+                SensorFactValue::Matched { matched, .. } => LogicalValue::Bool(*matched),
+                SensorFactValue::Unknown(_) => continue,
+            };
+            let Ok(key) = LogicalKey::new(sensor) else {
+                continue;
+            };
+            let obs = Observation {
+                key,
+                value,
+                timestamp_ns: now_ns,
+                plane: AttachmentPlane::Surface,
+                source: "maelstrom.sensors".into(),
+                epoch_generation: 1,
+            };
+            // A reading the world refuses (invalid value, clock went backwards) is skipped; the
+            // node keeps its previous reading, which then ages out of the tags.
+            mounted += world.ingest_observation(&obs).unwrap_or(0);
+        }
+        let tags = world.project_path_tags(now_ns, SKELETON_READING_MAX_AGE_MS * 1_000_000);
+        self.skeleton_tags.sync_skeleton_tags(tags);
+        let projected: std::collections::BTreeMap<&String, &f64> = self
+            .skeleton_tags
+            .raw_tags()
+            .iter()
+            .filter(|(n, _)| maelstrom_core::native_lexicon::is_skeleton_tag_name(n))
+            .collect();
+        Some(serde_json::json!({ "workspace": slug, "mounted": mounted, "tags": projected }))
+    }
+
+    /// The host's tag table: skeleton tags from the selected pack plus the `sys.*` / `nav.*` /
+    /// `cmd.*` tags. Rungs scanned by the host read this.
+    pub fn skeleton_tags(&self) -> &maelstrom_core::tag_db::TagDatabase {
+        &self.skeleton_tags
+    }
+
     #[inline(never)]
     /// Creature detections for the loop's target tracker, from the perception source the
     /// selected pack declares in `provides_data` (an `adapter_hook` whose `provider_id` is
@@ -12280,6 +12375,7 @@ impl RustJobDeckHost {
                 None
             };
         let readings = tick_sensor_report.as_ref().map(|r| &r.readings);
+        let skeleton = self.step_skeleton(readings, now_ms);
         let baseline_us = match (baseline_start_us, self.read_host_clock_us()) {
             (Some(s), Some(e)) => e.saturating_sub(s).min(u32::MAX as u64) as u32,
             _ => 0,
@@ -12356,6 +12452,7 @@ impl RustJobDeckHost {
                     "budget_throttled": r.budget_throttled,
                     "hysteresis_gates": r.hysteresis_gates,
                 })),
+                "skeleton": skeleton,
                 "closed_loop": closed_loop,
                 "timings_measured": timings_measured,
                 "anytime_budget": tick_budget,
@@ -18852,6 +18949,66 @@ mod tests {
     /// the Minecraft pack (which declares the superflat creature source) a pink creature on a
     /// sky-over-grass frame becomes a confirmed primary target where it is drawn; with no pack
     /// selected the same frame tracks nothing.
+    #[test]
+    fn the_tick_keeps_the_pack_skeleton_and_projects_it_into_tags() {
+        use crate::adapter_sensors::SensorFactValue;
+        let games = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let data = tempfile::tempdir().expect("data");
+        let mut host =
+            RustJobDeckHost::open(data.path(), Some(games), None, 100).expect("open host");
+        let health = maelstrom_core::native_lexicon::skeleton_tag_name(
+            "/ui/hud/health",
+            "obs.vital.health_ratio",
+        );
+
+        // No pack: no skeleton, no skeleton tags.
+        assert!(host.step_skeleton(None, 1_000).is_none());
+
+        for slug in ["minecraft", "w101"] {
+            let sel: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &format!(r#"{{"command":"adapter-select","slug":"{slug}"}}"#),
+                101,
+            ))
+            .expect("select");
+            assert_eq!(sel["ok"], true, "{sel}");
+            let mut readings = std::collections::BTreeMap::new();
+            readings.insert(
+                "vital.health_ratio".to_string(),
+                SensorFactValue::Ratio(0.4),
+            );
+            readings.insert("unmounted.sensor".to_string(), SensorFactValue::Ratio(0.9));
+            let out = host
+                .step_skeleton(Some(&readings), 1_000)
+                .expect("skeleton");
+            assert_eq!(out["workspace"], slug, "{out}");
+            assert_eq!(
+                out["mounted"], 1,
+                "{slug}: only the mounted sensor lands: {out}"
+            );
+            assert_eq!(host.skeleton_tags().get_tag(&health), 0.4, "{slug}");
+
+            // The world persists: a tick without that reading still has it while fresh...
+            host.step_skeleton(Some(&std::collections::BTreeMap::new()), 2_500);
+            assert_eq!(host.skeleton_tags().get_tag(&health), 0.4, "{slug}");
+            // ...and it leaves the tags once older than the limit.
+            host.step_skeleton(None, 1_000 + SKELETON_READING_MAX_AGE_MS + 1);
+            assert!(
+                !host.skeleton_tags().raw_tags().contains_key(&health),
+                "{slug}: stale health must leave the tags"
+            );
+            // Non-skeleton tags stay.
+            assert!(host
+                .skeleton_tags()
+                .raw_tags()
+                .contains_key("sys.is_focused"));
+        }
+    }
+
     #[test]
     fn the_tick_tracks_creatures_the_pack_declares() {
         let games = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
