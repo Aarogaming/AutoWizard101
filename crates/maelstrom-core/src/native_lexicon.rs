@@ -539,7 +539,16 @@ pub struct GameLexiconPack {
     /// Mapping from frozen [`CapabilityVerb`]s to concrete `manifest.json` capability names.
     #[serde(default)]
     pub verb_bindings: BTreeMap<CapabilityVerb, Vec<String>>,
+    /// Pack artifacts deliberately left without a skeleton mount, keyed
+    /// `<sensor|control|memory|collection>:<id>`, each with the reason. The coverage audit
+    /// (`crate::skeleton_coverage`) fails a pack whose artifact is neither mounted nor listed
+    /// here, so a gap is always a recorded decision.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deferred_mounts: BTreeMap<String, String>,
 }
+
+/// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
+pub const DEFERRED_MOUNT_KINDS: &[&str] = &["sensor", "control", "memory", "collection"];
 
 fn validate_skeleton_path(path: &str) -> Result<u8, String> {
     if !path.starts_with('/') || path.len() < 2 {
@@ -914,6 +923,19 @@ impl GameLexiconPack {
                         "verb_bindings for {verb:?} contains a blank capability reference"
                     ));
                 }
+            }
+        }
+        for (key, reason) in &self.deferred_mounts {
+            let known = key.split_once(':').is_some_and(|(kind, id)| {
+                DEFERRED_MOUNT_KINDS.contains(&kind) && !id.trim().is_empty()
+            });
+            if !known {
+                return Err(format!(
+                    "deferred_mounts key '{key}' must be <sensor|control|memory|collection>:<id>"
+                ));
+            }
+            if reason.trim().is_empty() {
+                return Err(format!("deferred_mounts '{key}' needs a reason"));
             }
         }
         Ok(())

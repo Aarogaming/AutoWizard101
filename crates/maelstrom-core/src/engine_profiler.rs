@@ -236,6 +236,7 @@ impl EngineFamilyProfiler {
             },
             archetypes: BTreeMap::new(),
             verb_bindings: BTreeMap::new(),
+            deferred_mounts: BTreeMap::new(),
         };
         starter_lexicon.validate()?;
 

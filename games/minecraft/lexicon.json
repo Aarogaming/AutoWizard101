@@ -134,25 +134,47 @@
         "status": "Candidate",
         "provenance": "ManualSeed",
         "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveBackward",
+        "verb": "Navigate",
+        "act_label": "act.navigate.backward",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveLeft",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_left",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveRight",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_right",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "CloseScreen",
+        "verb": "Communicate",
+        "act_label": "act.communicate.dismiss_modal",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
       }
     ]
   },
   "marionette_process": {
     "mode": "memory_and_ui_tree",
-    "collection_mounts": [
-      {
-        "mount_id": "mc.mem.occupants",
-        "collection_key": "world.occupants.hitboxes",
-        "parent_skeleton_path": "/world/active_zone/occupants",
-        "instance_prefix": "live",
-        "field_labels": {
-          "min": "backend.spatial.aabb_min",
-          "max": "backend.spatial.aabb_max",
-          "velocity": "backend.spatial.velocity3d"
-        },
-        "status": "Candidate"
-      }
-    ],
     "backend_mounts": [
       {
         "mount_id": "mc.mem.player_pose",
@@ -205,6 +227,20 @@
         "agreement_tolerance": null,
         "status": "Verified",
         "provenance": "EmpiricalLiveObservation"
+      }
+    ],
+    "collection_mounts": [
+      {
+        "mount_id": "mc.mem.occupants",
+        "collection_key": "world.occupants.hitboxes",
+        "parent_skeleton_path": "/world/active_zone/occupants",
+        "instance_prefix": "live",
+        "field_labels": {
+          "max": "backend.spatial.aabb_max",
+          "min": "backend.spatial.aabb_min",
+          "velocity": "backend.spatial.velocity3d"
+        },
+        "status": "Candidate"
       }
     ]
   },
@@ -5507,7 +5543,13 @@
       "MoveForward",
       "Jump",
       "Sprint",
-      "Sneak"
+      "Sneak",
+      "MoveBackward",
+      "MoveLeft",
+      "MoveRight"
+    ],
+    "Communicate": [
+      "CloseScreen"
     ],
     "PrepareTool": [
       "OpenInventory"
@@ -5523,5 +5565,8 @@
     "Verify": [
       "hud.prompt_text"
     ]
+  },
+  "deferred_mounts": {
+    "sensor:world.creatures_on_screen": "A list of on-screen creatures from the entity_sight provider, not one reading. It feeds the target tracker today and mounts as occupant instances once a vision collection mount exists (docs/PACK_SKELETON_MAP.md section 5, item 1)."
   }
 }

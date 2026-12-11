@@ -36,6 +36,20 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - `games/minecraft/lexicon.json`: collection mount `mc.mem.occupants` puts the entity array on `/world/active_zone/occupants/live-<n>`.
 - Tests: `skeleton_tag_projection_tests` 6/6; `native_lexicon` lib 8/8; verify-packs PASS; verify-pack-references PASS; platform lib 381 passed (the 1 failure is `tile_goal`, as above).
 
+## Next commit: skeleton coverage and new-adapter population
+- `crates/maelstrom-core/src/skeleton_coverage.rs` (new; registered): `audit` lists declared pack artifacts with no skeleton mount and proposes mounts from donor packs or control names. `apply` adds them as `Candidate`.
+- `crates/maelstrom-core/src/native_lexicon.rs`: `GameLexiconPack.deferred_mounts` (reasoned gaps, validated). `engine_profiler.rs` gains the field in one literal.
+- `crates/xtask/src/runtime_checks.rs`, `main.rs`: `verify-packs` fails on an open gap. `skeleton-coverage [--write]` prints or applies proposals.
+- `games/minecraft/lexicon.json`:
+  - `MoveBackward`, `MoveLeft` and `MoveRight` are mounted, as proposed by the tool;
+  - `CloseScreen` is mapped by hand to `act.communicate.dismiss_modal`;
+  - their verb bindings are added;
+  - `world.creatures_on_screen` is deferred with a reason.
+- Tests:
+  - `skeleton_coverage_tests` 3/3: shipped packs have no open gap; an unseen 3D adapter is filled except an unheard audio cue; stale or blank deferrals are refused;
+  - `skeleton_coverage` lib 1/1;
+  - verify-packs PASS (3 packs).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

@@ -96,6 +96,7 @@ pub mod safety_veto;
 pub mod scan_machine;
 pub mod signal_cv;
 pub mod skeleton_autofill;
+pub mod skeleton_coverage;
 pub mod skeleton_ladder;
 #[path = "../../../MaelstromNavigation/rust/core_spatial_index.rs"]
 pub mod spatial_index;

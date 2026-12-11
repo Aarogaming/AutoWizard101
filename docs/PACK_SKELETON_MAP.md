@@ -22,7 +22,7 @@ Dated 2026-12-10. This covers what each game pack (`games/<id>/`) supplies, whic
 
 | File | Kind | Reader today | Skeleton slot | Status |
 |---|---|---|---|---|
-| `manifest.json` | sensors, bindings, slots | `AdapterManifest` | `provides_data` feeds `/ui/hud/*`; `world.creatures_on_screen` feeds the tick's target tracker (`c6b22895`); `requires_functions` holds act bindings | lands. `Attack` is still Candidate. |
+| `manifest.json` | sensors, bindings, slots | `AdapterManifest` | `provides_data` feeds `/ui/hud/*`; `world.creatures_on_screen` feeds the tick's target tracker (`c6b22895`); `requires_functions` holds act bindings | lands. Every control is mounted (`MoveBackward`, `MoveLeft`, `MoveRight` proposed by `cargo xtask skeleton-coverage`; `CloseScreen` mapped by hand to `act.communicate.dismiss_modal`). `world.creatures_on_screen` is deferred in `deferred_mounts` until a vision collection mount exists. `Attack` is still Candidate. |
 | `lexicon.json` | overlay and 131 codex archetypes | `ShadowEcsWorld::from_pack` | presets `vital_hud`, `spatial_3d_zone`, `modal_slot_inventory`, `continuous_survival_hotbar`; archetypes under `/world/active_zone/occupants` | lands. Mode is now `memory_and_ui_tree`. Spawn point moved to `/world/active_zone`, since it is not the player's pose. |
 | `memory-bindings.json` (new) | pointer chain | `memory_plane` | `world.player.pose_xyz` → `/world/active_zone/player` `backend.spatial.pose3d` | lands as Candidate. Pinned to the build it was found on (`5c4e9500…`); reads eye height (feet + 1.62). |
 | `entities.json` | codex (131 entities) | `bedrock_codex`, `knowledge_db`, host | `knowledge.prop.*` / `knowledge.rel.*` on archetypes | lands |
@@ -76,3 +76,22 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 4. Coil outputs call cards. The card executor turns fill-ins (from tags) into `LeafStep`s, which the existing actuator sends.
 5. Neutral slots from section 5, starting with occupant instances (collection binding), filled by all three packs.
 6. Move W101 decisions (vitals recovery, combat thresholds, sidecars, policies) into rungs, and delete the Rust copies of pack tables.
+
+## 8. Populating a new adapter (automated)
+
+Every pack artifact must reach the skeleton or be deferred with a reason. `cargo xtask verify-packs`, which the gate runs, fails otherwise. The artifacts are:
+- sensors: `provides_data`;
+- controls: `requires_functions` and `control_binding` slots;
+- memory bindings and collections: `memory-bindings.json`.
+
+`crates/maelstrom-core/src/skeleton_coverage.rs` finds the gaps and proposes mounts from what the other packs already mapped:
+- **Donor packs.** A sensor, control, binding or collection with the same id keeps the donor's label, widget and verb. The donor's path is used only if the new skeleton has it. A control's target comes from the pack's own mount with the same verb first.
+- **Control names.** A control whose words contain every word of exactly one frozen `act.*` leaf gets that label. For example, `MoveBackward` gets `act.navigate.backward`.
+- **No guess otherwise.** The gap stays open until someone mounts it or lists it in `lexicon.json` `deferred_mounts` with a reason. A deferral for something mounted or undeclared is refused, so the list cannot go stale.
+
+For a new game:
+1. Write `manifest.json`, and `memory-bindings.json` if it has one. `engine_profiler` gives the presets and mode. `bedrock_codex` and `entity_codex` give the archetypes.
+2. Run `cargo xtask skeleton-coverage --write`. Proposed mounts are added to `lexicon.json` as `Candidate`. Only the order of `collection_mounts` and of sorted maps is normalized.
+3. Review the diff. Mount or defer what is left, then run `cargo xtask verify-packs`.
+
+`crates/maelstrom-core/tests/skeleton_coverage_tests.rs` runs this on an unseen 3D game. Its empty skeleton gets every mount from the shipped packs except an audio cue that no pack hears, which stays open. Each adapter added teaches the next one. Neutral slots that are not artifacts yet (section 5, items 2 to 10) need their schema first.

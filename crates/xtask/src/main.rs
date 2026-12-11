@@ -2,7 +2,11 @@
 //! `xtask`: Pure-Rust repository verification & governance CLI (`PROP-RUST-ECOSYSTEM-01`, Phase O4.1).
 //!
 //! Subcommands:
-//! - `cargo xtask verify-packs`: Validates `games/*/manifest.json`, `build-specs.json`, and `hud-calib.json`.
+//! - `cargo xtask verify-packs`: Validates `games/*/manifest.json`, `build-specs.json`, `hud-calib.json`
+//!   and `lexicon.json`, and fails on a declared pack artifact with no skeleton mount.
+//! - `cargo xtask skeleton-coverage [--write]`: Prints each pack's skeleton coverage as JSON, with
+//!   the mounts proposed for its gaps from the other packs (`maelstrom_core::skeleton_coverage`);
+//!   `--write` adds those mounts to each `lexicon.json` as `Candidate`, for review.
 //! - `cargo xtask minecraft-inspect <SAVE_DIR> [--options <PATH>] [--output <JSON>]`:
 //!   Tooling-only read of Minecraft save artifacts; no runtime crate, game process or save write.
 //! - `cargo xtask verify-board [--root <dir>] [--allow-missing-local] [--strict-claims]`: The
@@ -286,6 +290,12 @@ fn main() {
         "check" => run_all(&root),
         "verify-packs" => verify_packs(&root).map(|n| println!("verify-packs: PASS ({n} packs)")),
         #[cfg(feature = "runtime-checks")]
+        "skeleton-coverage" => runtime_checks::skeleton_coverage(&root, args.iter().any(|a| a == "--write")).and_then(|reports| {
+            serde_json::to_string_pretty(&reports)
+                .map(|text| println!("{text}"))
+                .map_err(|e| e.to_string())
+        }),
+        #[cfg(feature = "runtime-checks")]
         "minecraft-inspect" => minecraft_inspect::run(&args[1..]),
         "verify-board" => options(&root, &args[2..], ["--allow-missing-local", "--strict-claims"])
             .and_then(|(root, [local, strict])| run_board(&root, local, strict).map(drop)),
@@ -349,7 +359,7 @@ fn main() {
             Err(why) => Err(why),
         },
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-claims | verify-capabilities | verify-integration-map | verify-pack-references | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | skeleton-coverage | verify-board | verify-claims | verify-capabilities | verify-integration-map | verify-pack-references | scorecard | verify-glassbox | update-glassbox-baseline | verify-docs | update-doc-baseline | verify-encoding | verify-response | gate)"
         )),
     });
     if let Err(err) = res {

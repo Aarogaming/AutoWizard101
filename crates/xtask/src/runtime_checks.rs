@@ -6,10 +6,12 @@ use std::fs;
 use std::path::Path;
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::memory_plane::MemoryPlaneProfile;
 use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
 use maelstrom_core::replay_scorecard::{
     score_replay_report_json, ReplayGateStatus, ReplayScorecardThresholds,
 };
+use maelstrom_core::skeleton_coverage::{apply, audit, CoverageReport};
 use maelstrom_core::universal_goal::BuildSpec;
 
 pub fn verify_packs(root: &Path) -> Result<usize, String> {
@@ -110,7 +112,67 @@ pub fn verify_packs(root: &Path) -> Result<usize, String> {
     if verified_workspaces == 0 {
         return Err(String::from("no game packs verified under games/"));
     }
+    let open: Vec<String> = skeleton_coverage(root, false)?
+        .iter()
+        .flat_map(|r| {
+            r.open()
+                .map(move |g| format!("{}: {}", r.workspace_id, g.key()))
+        })
+        .collect();
+    if !open.is_empty() {
+        return Err(format!(
+            "pack artifacts with no skeleton mount (mount them or list them in lexicon.json \
+             deferred_mounts; `cargo xtask skeleton-coverage` proposes mounts): {}",
+            open.join(", ")
+        ));
+    }
     Ok(verified_workspaces)
+}
+
+/// Every pack's skeleton coverage, each audited with all the other packs as donors. With
+/// `write`, each pack's proposed mounts are added to its `lexicon.json` (as `Candidate`, for a
+/// reviewer to commit); the reports returned are from before the write.
+pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>, String> {
+    let games_dir = root.join("games");
+    let mut packs = Vec::new();
+    for entry in
+        fs::read_dir(&games_dir).map_err(|e| format!("read {}: {e}", games_dir.display()))?
+    {
+        let ws = entry.map_err(|e| format!("dir entry: {e}"))?.path();
+        let (manifest_path, lexicon_path) = (ws.join("manifest.json"), ws.join("lexicon.json"));
+        if !manifest_path.exists() || !lexicon_path.exists() {
+            continue;
+        }
+        let read =
+            |p: &Path| fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()));
+        let manifest = AdapterManifest::from_json(&read(&manifest_path)?)
+            .map_err(|e| format!("{}: {e:?}", manifest_path.display()))?;
+        let lexicon = GameLexiconPack::from_json(&read(&lexicon_path)?)
+            .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        let profile_path = ws.join("memory-bindings.json");
+        let profile = if profile_path.exists() {
+            Some(
+                MemoryPlaneProfile::from_json(&read(&profile_path)?)
+                    .map_err(|e| format!("{}: {e}", profile_path.display()))?,
+            )
+        } else {
+            None
+        };
+        packs.push((lexicon_path, manifest, lexicon, profile));
+    }
+    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, _, l, _)| l).collect();
+    let mut reports = Vec::new();
+    for (path, manifest, lexicon, profile) in &packs {
+        let report = audit(lexicon, manifest, profile.as_ref(), &donors)?;
+        if write && report.open().any(|g| g.proposal.is_some()) {
+            let mut filled = lexicon.clone();
+            apply(&mut filled, &report)?;
+            let text = serde_json::to_string_pretty(&filled).map_err(|e| e.to_string())?;
+            fs::write(path, text + "\n").map_err(|e| format!("write {}: {e}", path.display()))?;
+        }
+        reports.push(report);
+    }
+    Ok(reports)
 }
 
 pub fn verify_scorecard(root: &Path) -> Result<usize, String> {
