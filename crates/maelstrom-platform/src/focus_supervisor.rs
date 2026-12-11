@@ -5,13 +5,21 @@
 //!    - Actively tracks the target client window (`WizardGraphicalClient.exe`).
 //!    - Enforces focus lock during active automation, preventing uncommanded focus loss from interrupting navigation.
 //! 2. Safety policy on persistent focus loss:
-//!    - Default is `ImmediateSafeStop`: halt and release all keys (owner decision 2026-12-02).
+//!    - Default is `ImmediateSafeStop`: halt and release all keys, with no backwards step (owner
+//!      decision 2026-12-02). The halt is an *implicit* `FocusLost` pause, not the explicit latch:
+//!      `AGENTS.md` NORMAL mode resumes after focus returns, sustained quiet, a visible countdown
+//!      and re-verification. `DispatchSupervisor::observe` latches only once its wait-for-focus
+//!      budget (60 s default) runs out. Latching here made every alt-tab a dead stop, the failure
+//!      the owner reported most often.
 //!    - `HazardEvasiveRetreat` (a bounded backwards key pulse before halting) remains only as an
 //!      explicit opt-in. Its premise, that standing still in open roam invites mob aggro, is
 //!      unmeasured, and no evidence shows W101 moves on a posted key while unfocused.
 //! 3. Graceful User Takeover:
-//!    - If sustained user interaction is detected (e.g. mouse moved away or manual alt-tab for > threshold), the
-//!      supervisor yields ownership immediately without fighting the user, entering a gentle paused state.
+//!    - If sustained user interaction is detected (mouse movement past the threshold), the
+//!      supervisor yields at once without fighting the user: keys are released and dispatch takes
+//!      an implicit `MouseActivity` pause. In NORMAL mode it resumes after 3 s of quiet and the
+//!      countdown; in SAFE mode only an explicit resume continues. The hard-stop hotkey and Escape
+//!      are handled elsewhere and stay latched.
 //! 4. Abort Authorization:
 //!    - Complete hard-stops/aborts are strictly restricted to:
 //!      - Runaway bot watchdog trigger (erratic motion, stuck odometry, consecutive unverified frames).
@@ -307,14 +315,15 @@ pub enum FocusState {
     UserTakeover,
     /// Inverted safety active: executing retreat pulse away from hazards before stopping.
     EvasiveRetreat,
-    /// Safe terminal halt; all held keys released and supervisor explicitly latched.
+    /// Halted with all held keys released. After focus loss this is an implicit pause that
+    /// resumes when focus returns; after an invalid window, budget expiry or watchdog it is latched.
     SafeHalt,
 }
 
 /// Policy for handling safety interruptions and focus loss.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InvertedSafetyPolicy {
-    /// Traditional fail-stop: immediate halt and key release.
+    /// Immediate halt and key release as an implicit `FocusLost` pause (auto-resumes in NORMAL).
     ImmediateSafeStop,
     /// Inverted safety: executes an evasive retreat pulse (e.g. S key) for duration before halting.
     HazardEvasiveRetreat {
@@ -491,9 +500,13 @@ impl FocusSupervisor {
         if user_active {
             if let Some(start) = self.user_active_since_ms {
                 if now_ms - start >= self.config.user_takeover_threshold_ms {
+                    // Count a takeover once per episode; each further active tick refreshes the
+                    // implicit pause so the quiet window starts only after the user stops.
+                    if self.state != FocusState::UserTakeover {
+                        self.user_takeovers_count += 1;
+                    }
                     self.state = FocusState::UserTakeover;
-                    self.user_takeovers_count += 1;
-                    supervisor.explicit_pause(now_ms);
+                    supervisor.implicit_pause(PauseTrigger::MouseActivity, now_ms);
                     return FocusStepOutput {
                         state: self.state,
                         may_actuate: false,
@@ -624,15 +637,17 @@ impl FocusSupervisor {
                     }
                 }
                 InvertedSafetyPolicy::ImmediateSafeStop => {
+                    // The implicit `FocusLost` pause was set at the top of this branch. No explicit
+                    // latch: `DispatchSupervisor::observe` resumes after focus returns (NORMAL) or
+                    // latches itself when the wait-for-focus budget runs out.
                     self.state = FocusState::SafeHalt;
-                    supervisor.explicit_pause(now_ms);
 
                     FocusStepOutput {
                         state: self.state,
                         may_actuate: false,
                         evasive_action: None,
                         should_release_all: true,
-                        reason: "Focus lost beyond grace; entering immediate safe stop".into(),
+                        reason: "Focus lost beyond grace; keys released, waiting for focus".into(),
                     }
                 }
             }
@@ -643,7 +658,7 @@ impl FocusSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maelstrom_core::dispatch_supervisor::OperatingMode;
+    use maelstrom_core::dispatch_supervisor::{DispatchState, OperatingMode};
 
     #[test]
     fn test_active_locked_foreground_execution() {
@@ -770,7 +785,250 @@ mod tests {
         assert!(out2.should_release_all);
         assert!(!out2.may_actuate);
         assert_eq!(focus_sup.user_takeovers_count(), 1);
+        // AGENTS.md NORMAL mode: a takeover is an implicit pause, never the explicit latch.
+        assert!(!supervisor.explicit_latch());
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+
+        // Still moving: the same takeover episode, counted once.
+        let out3 = focus_sup.step(600.0, true, true, &controller, &mut supervisor);
+        assert_eq!(out3.state, FocusState::UserTakeover);
+        assert_eq!(focus_sup.user_takeovers_count(), 1);
+    }
+
+    /// Drives the focus supervisor and the dispatch supervisor the way `platform_runner` and the
+    /// engine do each tick: focus step first, then `observe`.
+    fn tick(
+        focus_sup: &mut FocusSupervisor,
+        supervisor: &mut DispatchSupervisor,
+        controller: &MockFocusController,
+        now_ms: f64,
+        user_active: bool,
+        verified: bool,
+    ) -> FocusStepOutput {
+        let out = focus_sup.step(now_ms, user_active, verified, controller, supervisor);
+        supervisor.observe(now_ms, verified, false);
+        out
+    }
+
+    /// The owner's most repeated complaint: hand control back and Maelstrom never continues.
+    /// After a takeover, 3 s of quiet plus the 3 s countdown resumes dispatch with no operator.
+    #[test]
+    fn takeover_resumes_after_quiet_and_countdown_in_normal_mode() {
+        let controller = MockFocusController::new(0x1001);
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        let mut focus_sup = FocusSupervisor::new(0x1001, FocusSupervisorConfig::default(), 0.0);
+
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            0.0,
+            true,
+            true,
+        );
+        let taken = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            500.0,
+            true,
+            true,
+        );
+        assert_eq!(taken.state, FocusState::UserTakeover);
+        assert!(taken.should_release_all);
+
+        // User lets go at 500 ms. Quiet window (3 s) then countdown (3 s): not before 6.5 s.
+        let waiting = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            3_600.0,
+            false,
+            true,
+        );
+        assert!(!waiting.may_actuate);
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            6_700.0,
+            false,
+            true,
+        );
+        assert_eq!(supervisor.state(), DispatchState::Running);
+        let resumed = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            6_750.0,
+            false,
+            true,
+        );
+        assert_eq!(resumed.state, FocusState::ActiveLocked);
+        assert!(resumed.may_actuate);
+    }
+
+    /// Focus lost past the snap grace releases keys and waits; when focus returns, dispatch
+    /// resumes after quiet and the countdown instead of staying latched.
+    #[test]
+    fn focus_loss_past_grace_waits_then_resumes_when_focus_returns() {
+        let controller = MockFocusController::new(0x1001);
+        controller.set_snap_success(false);
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        let mut focus_sup = FocusSupervisor::new(0x1001, FocusSupervisorConfig::default(), 0.0);
+
+        controller.set_foreground(0x9999);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            100.0,
+            false,
+            true,
+        );
+        let halted = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            2_000.0,
+            false,
+            true,
+        );
+        assert_eq!(halted.state, FocusState::SafeHalt);
+        assert!(halted.should_release_all);
+        assert!(!supervisor.explicit_latch());
+
+        // Still unfocused 10 s later: still waiting, never resumed.
+        let still = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            12_000.0,
+            false,
+            true,
+        );
+        assert!(!still.may_actuate);
+        assert_eq!(supervisor.state(), DispatchState::ImplicitlyPaused);
+
+        // Owner clicks back into the game at 12 s.
+        controller.set_foreground(0x1001);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            12_100.0,
+            false,
+            true,
+        );
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            15_100.0,
+            false,
+            true,
+        );
+        assert_eq!(supervisor.state(), DispatchState::ResumePending);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            18_200.0,
+            false,
+            true,
+        );
+        let back = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            18_250.0,
+            false,
+            true,
+        );
+        assert_eq!(back.state, FocusState::ActiveLocked);
+        assert!(back.may_actuate);
+    }
+
+    /// SAFE mode keeps its rule: no automatic resume after focus loss.
+    #[test]
+    fn safe_mode_does_not_auto_resume_after_focus_returns() {
+        let controller = MockFocusController::new(0x1001);
+        controller.set_snap_success(false);
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Safe);
+        supervisor.start(0.0);
+        let mut focus_sup = FocusSupervisor::new(0x1001, FocusSupervisorConfig::default(), 0.0);
+
+        controller.set_foreground(0x9999);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            100.0,
+            false,
+            true,
+        );
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            2_000.0,
+            false,
+            true,
+        );
+        controller.set_foreground(0x1001);
+        let out = tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            30_000.0,
+            false,
+            true,
+        );
+        assert!(!out.may_actuate);
+        assert!(supervisor.resume(30_000.0, true, false));
+    }
+
+    /// The wait is bounded: unfocused and unverified past the 60 s budget, the dispatch
+    /// supervisor latches itself, so a lost client does not wait forever.
+    #[test]
+    fn unverified_focus_loss_latches_after_the_wait_budget() {
+        let controller = MockFocusController::new(0x1001);
+        controller.set_snap_success(false);
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(0.0);
+        let mut focus_sup = FocusSupervisor::new(0x1001, FocusSupervisorConfig::default(), 0.0);
+
+        controller.set_foreground(0x9999);
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            100.0,
+            false,
+            false,
+        );
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            30_000.0,
+            false,
+            false,
+        );
+        assert!(!supervisor.explicit_latch());
+        tick(
+            &mut focus_sup,
+            &mut supervisor,
+            &controller,
+            61_000.0,
+            false,
+            false,
+        );
         assert!(supervisor.explicit_latch());
+        assert_eq!(supervisor.state(), DispatchState::ExplicitlyPaused);
     }
 
     #[test]
