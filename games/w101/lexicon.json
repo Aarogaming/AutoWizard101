@@ -413,9 +413,17 @@
     "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
     "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
     "file:navigation-destinations.json": "One prompt destination observed on build 12fe6958, which is not reviewed; mounts under /knowledge/topology once that build clears.",
-    "file:pack-tables.json": "Pack tables read by calibration_runner; the W101 decisions in them become rungs (section 7 step 6).",
-    "file:primitives.json": "Key primitives with preconditions and effects: tag-path preconditions on requires_functions (section 5 item 8)."
+    "file:pack-tables.json": "Pack tables read by calibration_runner; the W101 decisions in them become rungs (section 7 step 6)."
   },
+  "condition_mounts": [
+    {
+      "mount_id": "w101.primitives",
+      "source": "primitives.json",
+      "records": "/primitives",
+      "flags": { "interactionPrompt": "/ui/prompts/interact#obs.ui.prompt_text.present" },
+      "status": "Candidate"
+    }
+  ],
   "policy_mounts": [
     { "mount_id": "w101.policy.gardening", "source": "gardening_and_bazaar_catalog.json", "object": "/gardening_policy", "domain": "gardening", "status": "Candidate" },
     { "mount_id": "w101.policy.bazaar", "source": "gardening_and_bazaar_catalog.json", "object": "/bazaar_policy", "domain": "bazaar", "status": "Candidate" },

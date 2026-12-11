@@ -49,6 +49,7 @@ pub mod external_prior;
 pub mod focus_mux;
 pub mod folio;
 pub mod frame_sensors;
+pub mod function_conditions;
 pub mod game_card;
 pub mod gameplay_pause_clock;
 pub mod gamer_cognition;

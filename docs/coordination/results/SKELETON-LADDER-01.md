@@ -83,6 +83,12 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - Slot 10: `policy_tables.rs` (new; registered) and `LadderContact::CompareTags` in `ladder_logic.rs`. The exhaustive matches in `executive_state.rs`, `plc_watchdog_supervisor.rs`, `steward_provider.rs` (grounds both tags) and the two IDE painters gain the new arm. W101 mounts three policies.
 - Tests: `policy_tables_tests` 3/3, `skeleton_coverage_tests` 5/5, ladder, tag-projection, activities and knowledge suites pass. verify-packs PASS (W101 50 of 60 mounted, Minecraft 24 of 39, Dodge 6 of 9; the rest deferred with reasons).
 
+## Next commit: function conditions (neutral slot 8)
+- `crates/maelstrom-core/src/function_conditions.rs` (new; registered): `ConditionMountSpec`, `decode_conditions`, `FunctionConditions::{admissible, cleared}` and `virtual_key` (Win32 `VK_*` names).
+- `native_lexicon.rs` gains `condition_mounts` and the text `.present` tag. Coverage counts condition sources as mounted files, and the xtask decodes every condition mount.
+- W101 mounts `primitives.json`; its deferral is gone.
+- Tests: `function_conditions_tests` 3/3; `skeleton_tag_projection_tests` 6/6, with the Dodge score test updated to the `.present` rule. verify-packs PASS (W101 51 of 60 mounted).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

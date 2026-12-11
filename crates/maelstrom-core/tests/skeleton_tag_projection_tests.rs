@@ -117,7 +117,7 @@ fn a_stale_reading_leaves_the_tags_and_satisfies_no_rung() {
 }
 
 #[test]
-fn dodge_score_text_gives_no_numeric_tag() {
+fn dodge_score_text_gives_only_a_presence_tag() {
     let mut w = world("dodge");
     let n = w
         .ingest_observation(&obs(
@@ -128,10 +128,14 @@ fn dodge_score_text_gives_no_numeric_tag() {
         ))
         .unwrap();
     assert_eq!(n, 1);
-    // Text stays on the node; rungs compare numbers, so no tag is invented from it.
-    assert!(tags(&w, SEC)
-        .keys()
-        .all(|k| !k.starts_with("/ui/hud/score#")));
+    // The words stay on the node: "12" is never parsed into a number. The only tag is
+    // `.present`, so a rung can ask whether the text is showing.
+    let score: Vec<(String, f64)> = tags(&w, SEC)
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("/ui/hud/score#"))
+        .collect();
+    assert_eq!(score.len(), 1, "{score:?}");
+    assert!(score[0].0.ends_with(".present") && (score[0].1 - 1.0).abs() < f64::EPSILON);
 }
 
 /// Minecraft's entity array, end to end on pack data alone: bytes decode by the memory

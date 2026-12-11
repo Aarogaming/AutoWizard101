@@ -63,7 +63,10 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
    - Two presets: `minigame_panel` (`/ui/minigame`: `board`, `prompt_banner`, `reward_area`, `exit`) and `session_select` (`/ui/session_select`: `slots`, `confirm`).
    - W101 mounts its character list and Play button on `session_select`. Pet games, silver chest, fairgrounds, fishing and garden panels are archetypes under `/ui/minigame`, spawned when that panel opens. The snack-feed, quick-sell and bazaar-sell buttons are keep-out, since they spend items.
    - Every calibrated region in `hud-calib.json` is now a coverage artifact (`roi:<section.key>`): it reaches a `ui_mount` or archetype `roi_ref`, or is deferred with a reason. Minecraft armor and XP bars and two W101 regions wait for `res.*` pools (item 9).
-8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`).
+8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`). **Built** (`crate::function_conditions`, lexicon `condition_mounts`):
+   - Each primitive binds to the manifest function with the same key. Its `requires` flags become `Xic`/`Xio` contacts and its `expectChanged` flags become effect tags, through a pack map from game flag to skeleton tag.
+   - A non-empty text reading now also gives `<path>#<label>.present` = 1, so "a prompt is showing" is a tag.
+   - A flag with no mapped tag keeps the press inadmissible. W101 maps only `interactionPrompt`; `loading`, `menu`, `dialogue` and `nativeIdle` wait for readers. Keys the manifest does not declare (C, Home, End) stay knowledge only.
 9. **Neutral tags:** `arena.round` and `arena.action_points` (replacing W101 `combat.round` / `combat.pips`), `sys.stamina_pct`, `res.*` pools, `nav.fast_travel_ready`, `obs.ui.minigame_open`, `target.*`.
 10. **`/policy/<domain>` thresholds** as tags that rungs compare against. **Built** (`crate::policy_tables`, lexicon `policy_mounts`):
     - A policy object's numeric and boolean leaves become `/policy/<domain>#<key>` tags; a `keys` list keeps runtime counters out.

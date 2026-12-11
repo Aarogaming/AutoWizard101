@@ -582,6 +582,10 @@ pub struct GameLexiconPack {
     /// Pack policy objects mounted as `/policy/<domain>#<key>` tags (`crate::policy_tables`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy_mounts: Vec<crate::policy_tables::PolicyMountSpec>,
+    /// Primitive files whose preconditions and effects become tag contacts on
+    /// `requires_functions` (`crate::function_conditions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub condition_mounts: Vec<crate::function_conditions::ConditionMountSpec>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
@@ -988,6 +992,13 @@ impl GameLexiconPack {
             a.validate()?;
             if !activity_ids.insert(a.mount_id.as_str()) {
                 return Err(format!("duplicate activity mount '{}'", a.mount_id));
+            }
+        }
+        let mut condition_ids = BTreeSet::new();
+        for c in &self.condition_mounts {
+            c.validate()?;
+            if !condition_ids.insert(c.mount_id.as_str()) {
+                return Err(format!("duplicate condition mount '{}'", c.mount_id));
             }
         }
         let mut policy_ids = BTreeSet::new();
@@ -3085,8 +3096,9 @@ pub fn is_skeleton_tag_name(name: &str) -> bool {
 }
 
 /// Appends the numeric tags one value gives under `base`: a bool is 1 or 0, an int or float
-/// itself, a vector `.x/.y/.z`, a rectangle `.x/.y/.w/.h`. Text and bytes give none, since
-/// rungs compare numbers; they stay readable on the node itself.
+/// itself, a vector `.x/.y/.z`, a rectangle `.x/.y/.w/.h`. Non-empty text gives only
+/// `.present` = 1, so a rung can ask whether a prompt is showing; the words stay readable on
+/// the node itself. Bytes give none.
 fn push_value_tags(base: &str, value: &LogicalValue, out: &mut Vec<(String, f64)>) {
     match value {
         LogicalValue::Bool(b) => out.push((base.to_string(), if *b { 1.0 } else { 0.0 })),
@@ -3104,6 +3116,7 @@ fn push_value_tags(base: &str, value: &LogicalValue, out: &mut Vec<(String, f64)
                 out.push((format!("{base}.{part}"), f64::from(*v)));
             }
         }
+        LogicalValue::Text(s) if !s.is_empty() => out.push((format!("{base}.present"), 1.0)),
         _ => {}
     }
 }

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use maelstrom_core::activities::ActivityStore;
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::function_conditions::decode_conditions;
 use maelstrom_core::knowledge_tables::KnowledgeStore;
 use maelstrom_core::memory_plane::MemoryPlaneProfile;
 use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
@@ -188,6 +189,15 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
                 .map_err(|e| format!("parse {}: {e}", source.display()))?;
             activities
                 .load(a, &doc)
+                .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
+        // Every condition mount decodes. A primitive whose key no requires_functions entry
+        // binds stays knowledge only: declaring it a function would make it dispatchable.
+        for c in &lexicon.condition_mounts {
+            let source = ws.join(&c.source);
+            let doc: serde_json::Value = serde_json::from_str(&read(&source)?)
+                .map_err(|e| format!("parse {}: {e}", source.display()))?;
+            decode_conditions(c, &doc, &manifest)
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
         }
         // Every policy mount yields thresholds.

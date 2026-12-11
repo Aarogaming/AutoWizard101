@@ -257,6 +257,7 @@ fn is_mounted(pack: &GameLexiconPack, kind: ArtifactKind, id: &str) -> bool {
             pack.knowledge_mounts.iter().any(|m| m.source == id)
                 || pack.activity_mounts.iter().any(|m| m.source == id)
                 || pack.policy_mounts.iter().any(|m| m.source == id)
+                || pack.condition_mounts.iter().any(|m| m.source == id)
         }
         ArtifactKind::Roi => {
             pack.maelstrom_surface
@@ -319,6 +320,14 @@ pub fn audit(
             return Err(format!(
                 "{}: policy mount '{}' reads '{}', which the pack does not have",
                 pack.workspace_id, p.mount_id, p.source
+            ));
+        }
+    }
+    for c in &pack.condition_mounts {
+        if !listing.files.contains(&c.source) {
+            return Err(format!(
+                "{}: condition mount '{}' reads '{}', which the pack does not have",
+                pack.workspace_id, c.mount_id, c.source
             ));
         }
     }
