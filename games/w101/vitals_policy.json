@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.policy.v1",
+  "vitals_policy": {
+    "note": "Recovery floors as vital ratios; W101's secondary pool is mana. Values carried over from VitalsRecoveryConfig defaults, unqualified.",
+    "min_safe_health_ratio": 0.25,
+    "min_safe_secondary_ratio": 0.10,
+    "recovery_cooldown_ms": 1200
+  }
+}

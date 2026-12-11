@@ -93,7 +93,10 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 3. A rung store loaded from the skeleton and scanned every tick (`scan_cycle_3_phase`).
 4. Coil outputs call cards. The card executor turns fill-ins (from tags) into `LeafStep`s, which the existing actuator sends.
 5. Neutral slots from section 5, starting with occupant instances (collection binding), filled by all three packs.
-6. Move W101 decisions (vitals recovery, combat thresholds, sidecars, policies) into rungs, and delete the Rust copies of pack tables.
+6. Move W101 decisions (vitals recovery, combat thresholds, sidecars, policies) into rungs, and delete the Rust copies of pack tables. **Started:**
+   - `crate::rung_library` holds game-neutral programs (`crates/maelstrom-core/programs/*.json`), written against skeleton tags and `/policy/<domain>` thresholds. `verify-packs` reports which programs each pack can feed.
+   - First move: vitals recovery. `vitals_recovery` compares health and secondary readings against `/policy/vitals#min_safe_*_ratio`. W101's floors and cooldown now live in `games/w101/vitals_policy.json`, and `VitalsRecoveryConfig` reads that file instead of repeating the numbers (zero floors, so no automatic press, if it ever fails to parse).
+   - Next: combat thresholds, sidecars, and the gardening, bazaar and silver-chest orchestrators, whose policy defaults still copy the pack. Those need a counter coil (silver-chest attempts) and amount readers (energy, gold), not ratios.
 
 ## 8. Populating a new adapter (automated)
 

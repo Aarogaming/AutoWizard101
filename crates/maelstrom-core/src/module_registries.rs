@@ -107,6 +107,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::privacy_gate::REGISTRY,
     &crate::repro_bundle::REGISTRY,
     &crate::routine_graph::REGISTRY,
+    &crate::rung_library::REGISTRY,
     &crate::safety_veto::REGISTRY,
     &crate::signal_cv::REGISTRY,
     &crate::state_hash::REGISTRY,

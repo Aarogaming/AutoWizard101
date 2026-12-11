@@ -100,6 +100,12 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - Packs: every pack mounts `build-specs.json`; Minecraft and Dodge mount `intents.json` as activities; W101 mounts its lore keys under `/knowledge/bosses/lore_keys`.
 - Tests: `activities_tests` 4/4, `knowledge_tables_tests` 4/4, `skeleton_coverage_tests` 6/6, `pack_e2e_integration` 1/1. verify-packs PASS (W101 54 of 59 mounted, Minecraft 28 of 38, Dodge 8 of 9).
 
+## Next commit: rung library, first W101 decision moved (vitals recovery)
+- `crates/maelstrom-core/src/rung_library.rs` (new; registered) with `programs/vitals_recovery.json`. `policy_tables.rs` gains `policy_tags_from_json` for an adapter that embeds its own pack file.
+- `crates/maelstrom-w101/src/vitals_recovery_manager.rs`: the 0.25 / 0.10 / 1200 ms defaults are gone. `Default` reads `games/w101/vitals_policy.json`, which W101 also mounts as `/policy/vitals` and lists in `pack-tables.json`.
+- Tests: `rung_library_tests` 2/2 (the program fires below the pack floor, not at it, and never on a missing reading), `policy_tables_tests` 3/3, W101 `vitals_recovery` 5/5 and `combat_farming` 7/7, platform `mpck` 5/5. verify-packs PASS, with W101 running `vitals_recovery`.
+- Not run live: no host scans rungs yet (the `deck_pipe_server.rs` handback).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

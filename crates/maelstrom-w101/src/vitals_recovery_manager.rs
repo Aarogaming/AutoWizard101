@@ -34,12 +34,17 @@ use maelstrom_core::InputEvent;
 use crate::quest_interpreter::W101QuestFact;
 use crate::quest_route_synthesizer::{QuestRoute, QuestRouteSynthesizer};
 
+/// W101's vitals policy: the pack file itself (`games/w101/vitals_policy.json`), which is also
+/// mounted as `/policy/vitals` tags for the neutral `vitals_recovery` rung program. It is the one
+/// source of the recovery floors and cooldown; nothing here repeats its numbers.
+pub const PACK_VITALS_POLICY: &str = include_str!("../../../games/w101/vitals_policy.json");
+
 /// Configuration settings for automated vitals recovery and potion replenishment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VitalsRecoveryConfig {
-    /// Health ratio threshold below which recovery activates (default: 0.25).
+    /// Health ratio threshold below which recovery activates (pack `min_safe_health_ratio`).
     pub min_safe_health_ratio: f64,
-    /// Mana ratio threshold below which recovery activates (default: 0.10).
+    /// Mana ratio threshold below which recovery activates (pack `min_safe_secondary_ratio`).
     pub min_safe_mana_ratio: f64,
     /// Maximum number of filled potion bottles the character can hold (default: 2).
     pub max_potions: u32,
@@ -47,23 +52,53 @@ pub struct VitalsRecoveryConfig {
     pub potion_key_code: u32,
     /// Normalized coordinates of the health globe potion bottle click target.
     pub potion_click_normalized: (f64, f64),
-    /// Minimum time in milliseconds between successive potion consumption attempts (default: 1200.0).
+    /// Minimum time in milliseconds between successive potion consumption attempts (pack
+    /// `recovery_cooldown_ms`).
     pub potion_cooldown_ms: f64,
     /// Distance threshold from Potion Vendor to consider arrival complete (default: 45.0).
     pub vendor_arrival_tolerance: f64,
 }
 
-impl Default for VitalsRecoveryConfig {
-    fn default() -> Self {
+impl VitalsRecoveryConfig {
+    /// Non-policy settings with zero floors: a config that never starts recovery on its own.
+    fn without_policy() -> Self {
         Self {
-            min_safe_health_ratio: 0.25,
-            min_safe_mana_ratio: 0.10,
+            min_safe_health_ratio: 0.0,
+            min_safe_mana_ratio: 0.0,
             max_potions: 2,
             potion_key_code: 0x48, // 'H' key
             potion_click_normalized: (0.245, 0.945),
-            potion_cooldown_ms: 1200.0,
+            potion_cooldown_ms: 0.0,
             vendor_arrival_tolerance: 45.0,
         }
+    }
+
+    /// The config with floors and cooldown read from a vitals policy file
+    /// (`/vitals_policy`). Errors if the file lacks any of the three keys.
+    pub fn from_pack_policy(raw: &str) -> Result<Self, alloc::string::String> {
+        let tags =
+            maelstrom_core::policy_tables::policy_tags_from_json(raw, "/vitals_policy", "vitals")?;
+        let get = |key: &str| {
+            let name = maelstrom_core::native_lexicon::skeleton_tag_name("/policy/vitals", key);
+            tags.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| *v)
+                .ok_or_else(|| alloc::format!("vitals policy has no '{key}'"))
+        };
+        Ok(Self {
+            min_safe_health_ratio: get("min_safe_health_ratio")?,
+            min_safe_mana_ratio: get("min_safe_secondary_ratio")?,
+            potion_cooldown_ms: get("recovery_cooldown_ms")?,
+            ..Self::without_policy()
+        })
+    }
+}
+
+impl Default for VitalsRecoveryConfig {
+    /// The W101 pack's policy. If the embedded file ever fails to parse, the floors are zero
+    /// and recovery never starts by itself: no potion is pressed on a guessed threshold.
+    fn default() -> Self {
+        Self::from_pack_policy(PACK_VITALS_POLICY).unwrap_or_else(|_| Self::without_policy())
     }
 }
 
@@ -505,5 +540,26 @@ mod tests {
 
         assert_eq!(mgr.available_potions(), 2); // Refilled to max!
         assert_eq!(mgr.refills_completed(), 1);
+    }
+}
+
+#[cfg(test)]
+mod pack_policy_tests {
+    use super::*;
+
+    #[test]
+    fn default_floors_come_from_the_pack_file() {
+        let c = VitalsRecoveryConfig::default();
+        let pack = VitalsRecoveryConfig::from_pack_policy(PACK_VITALS_POLICY).expect("pack");
+        assert_eq!(c, pack);
+        assert!(c.min_safe_health_ratio > 0.0 && c.min_safe_mana_ratio > 0.0);
+        assert!(c.potion_cooldown_ms > 0.0);
+        // A policy missing a key is refused, and the fallback never starts recovery.
+        assert!(VitalsRecoveryConfig::from_pack_policy(
+            r#"{ "vitals_policy": { "min_safe_health_ratio": 0.3 } }"#
+        )
+        .is_err());
+        let off = VitalsRecoveryConfig::without_policy();
+        assert_eq!(off.min_safe_health_ratio, 0.0);
     }
 }

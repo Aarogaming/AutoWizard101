@@ -1,0 +1,33 @@
+{
+  "program_id": "vitals_recovery",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "health under the pack's safe floor asks for recovery",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "Less", "other": "/policy/vitals#min_safe_health_ratio" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.recover_health" } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "the secondary pool (mana, focus) under its safe floor asks for recovery",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/secondary#obs.vital.secondary_ratio", "op": "Less", "other": "/policy/vitals#min_safe_secondary_ratio" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.recover_secondary" } } ]
+    }
+  ],
+  "card_coils": [
+    {
+      "coil_tag": "card.recover_health",
+      "card_id": "recover_vitals",
+      "fill_ins": { "health_ratio": { "kind": "tag", "tag": "/ui/hud/health#obs.vital.health_ratio" } }
+    },
+    {
+      "coil_tag": "card.recover_secondary",
+      "card_id": "recover_vitals",
+      "fill_ins": { "secondary_ratio": { "kind": "tag", "tag": "/ui/hud/secondary#obs.vital.secondary_ratio" } }
+    }
+  ]
+}

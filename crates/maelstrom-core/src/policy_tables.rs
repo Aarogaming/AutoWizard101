@@ -163,3 +163,22 @@ pub fn policy_tags(spec: &PolicyMountSpec, doc: &Value) -> Result<Vec<(String, f
         .map(|(k, v)| (skeleton_tag_name(&path, &k), v))
         .collect())
 }
+
+/// [`policy_tags`] over one policy object in a raw pack file, for an adapter that embeds its
+/// own pack file so the pack stays the single source of a threshold.
+pub fn policy_tags_from_json(
+    raw: &str,
+    object: &str,
+    domain: &str,
+) -> Result<Vec<(String, f64)>, String> {
+    let doc: Value = serde_json::from_str(raw).map_err(|e| format!("policy file: {e}"))?;
+    let spec = PolicyMountSpec {
+        mount_id: format!("embedded.{domain}"),
+        source: String::from("policy.json"),
+        object: String::from(object),
+        domain: String::from(domain),
+        keys: Vec::new(),
+        status: BindingStatus::Candidate,
+    };
+    policy_tags(&spec, &doc)
+}

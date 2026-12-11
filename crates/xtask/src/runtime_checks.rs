@@ -15,6 +15,7 @@ use maelstrom_core::policy_tables::policy_tags;
 use maelstrom_core::replay_scorecard::{
     score_replay_report_json, ReplayGateStatus, ReplayScorecardThresholds,
 };
+use maelstrom_core::rung_library;
 use maelstrom_core::skeleton_coverage::{apply, audit, CoverageReport, PackListing};
 use maelstrom_core::universal_goal::BuildSpec;
 
@@ -200,13 +201,35 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
             decode_conditions(c, &doc, &manifest)
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
         }
+        let mut policy = std::collections::BTreeSet::new();
         // Every policy mount yields thresholds.
         for p in &lexicon.policy_mounts {
             let source = ws.join(&p.source);
             let doc: serde_json::Value = serde_json::from_str(&read(&source)?)
                 .map_err(|e| format!("parse {}: {e}", source.display()))?;
-            policy_tags(p, &doc).map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+            let tags =
+                policy_tags(p, &doc).map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+            policy.extend(tags.into_iter().map(|(name, _)| name));
         }
+        // Every library program loads; report which ones this pack can feed.
+        let world = ShadowEcsWorld::from_pack(&lexicon)
+            .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        let mut runs = Vec::new();
+        for (id, _) in rung_library::LIBRARY {
+            let program = rung_library::program(id)?;
+            let unmet = rung_library::unmet_inputs(
+                &program,
+                |path| world.entity_by_path(path).is_some(),
+                &policy,
+            );
+            if unmet.is_empty() {
+                runs.push(*id);
+            }
+        }
+        eprintln!(
+            "rung-library: {} runs {runs:?}",
+            ws.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+        );
         let unbound = activities.unbound_steps(&manifest);
         if !unbound.is_empty() {
             return Err(format!(

@@ -95,6 +95,7 @@ pub mod recording_env;
 pub mod replay_scorecard;
 pub mod repro_bundle;
 pub mod routine_graph;
+pub mod rung_library;
 pub mod rubric_frame;
 pub mod safety_veto;
 pub mod scan_machine;
