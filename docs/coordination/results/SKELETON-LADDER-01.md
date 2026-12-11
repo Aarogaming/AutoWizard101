@@ -66,6 +66,18 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
   - `skeleton_coverage_tests` 4/4: a dropped mount reopens its file;
   - verify-packs PASS (W101 30 artifacts: 20 mounted, 10 deferred; Minecraft 32: 18 and 14; Dodge 9: 6 and 3).
 
+## Next commit: activities (neutral slot 6)
+- `crates/maelstrom-core/src/activities.rs` (new; registered): `ActivityMountSpec` has two neutral shapes (`kernel_specs`, `phase_recipes`). `decode_activities`, `ActivityStore`, `ActivityRecord::limit_params` and `unbound_steps` work on them.
+- `native_lexicon.rs` gains `activity_mounts`. `skeleton_coverage.rs` counts activity sources as mounted files. `knowledge_tables.rs` shares its file-name and id helpers. The xtask decodes activity mounts and refuses unbound steps.
+- Packs:
+  - W101 mounts `activity_catalog.json` (17);
+  - Minecraft mounts `farming.json` (2);
+  - `place-and-reacquire.json` stays deferred on its missing `TurnCamera` binding.
+- Tests:
+  - `activities_tests` 3/3;
+  - `skeleton_coverage_tests` 4/4 and `knowledge_tables_tests` 3/3;
+  - verify-packs PASS (W101 21 of 30 mounted, Minecraft 19 of 32, Dodge 6 of 9; the rest deferred with reasons).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

@@ -238,6 +238,7 @@ impl EngineFamilyProfiler {
             verb_bindings: BTreeMap::new(),
             deferred_mounts: BTreeMap::new(),
             knowledge_mounts: Vec::new(),
+            activity_mounts: Vec::new(),
         };
         starter_lexicon.validate()?;
 

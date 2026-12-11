@@ -570,6 +570,9 @@ pub struct GameLexiconPack {
     /// (`crate::knowledge_tables`). Checked here by shape; the files by the pack check.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledge_mounts: Vec<crate::knowledge_tables::KnowledgeMountSpec>,
+    /// Pack activity files mounted under `/activities/<id>` (`crate::activities`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity_mounts: Vec<crate::activities::ActivityMountSpec>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
@@ -968,6 +971,13 @@ impl GameLexiconPack {
             k.validate()?;
             if !knowledge_ids.insert(k.mount_id.as_str()) {
                 return Err(format!("duplicate knowledge mount '{}'", k.mount_id));
+            }
+        }
+        let mut activity_ids = BTreeSet::new();
+        for a in &self.activity_mounts {
+            a.validate()?;
+            if !activity_ids.insert(a.mount_id.as_str()) {
+                return Err(format!("duplicate activity mount '{}'", a.mount_id));
             }
         }
         Ok(())

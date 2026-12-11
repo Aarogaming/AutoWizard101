@@ -85,12 +85,7 @@ impl KnowledgeMountSpec {
         if id.trim().is_empty() {
             return Err("knowledge mount needs a mount_id".into());
         }
-        let safe_file = self.source.ends_with(".json")
-            && self
-                .source
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-        if !safe_file || self.source.starts_with('.') {
+        if !is_pack_file_name(&self.source) {
             return Err(format!(
                 "knowledge mount '{id}' source '{}' must be a pack file name",
                 self.source
@@ -192,8 +187,17 @@ fn field_value(record: &Value, expr: &str) -> Option<LogicalValue> {
     to_value(lookup(record, expr)?)
 }
 
+/// Whether `name` is a plain `.json` file name inside a pack directory (no path, no leading dot).
+pub(crate) fn is_pack_file_name(name: &str) -> bool {
+    name.ends_with(".json")
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
 /// A record id as one skeleton path segment: characters other than `[A-Za-z0-9_:-]` become `_`.
-fn id_segment(raw: &str) -> String {
+pub(crate) fn id_segment(raw: &str) -> String {
     raw.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-') {

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use maelstrom_core::activities::ActivityStore;
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::knowledge_tables::KnowledgeStore;
 use maelstrom_core::memory_plane::MemoryPlaneProfile;
@@ -177,6 +178,23 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
             store
                 .load(k, &doc)
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
+        // Every activity mount decodes, and no step asks for a capability the manifest lacks.
+        let mut activities = ActivityStore::default();
+        for a in &lexicon.activity_mounts {
+            let source = ws.join(&a.source);
+            let doc: serde_json::Value = serde_json::from_str(&read(&source)?)
+                .map_err(|e| format!("parse {}: {e}", source.display()))?;
+            activities
+                .load(a, &doc)
+                .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
+        let unbound = activities.unbound_steps(&manifest);
+        if !unbound.is_empty() {
+            return Err(format!(
+                "{}: activity steps name capabilities the manifest does not declare: {unbound:?}",
+                lexicon_path.display()
+            ));
         }
         packs.push((lexicon_path, manifest, lexicon, profile, files));
     }

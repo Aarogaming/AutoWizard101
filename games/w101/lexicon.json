@@ -318,7 +318,6 @@
     "Verify": ["hud.prompt_text", "quest.objective"]
   },
   "deferred_mounts": {
-    "file:activity_catalog.json": "Activity fill-ins (enter, select, exit, cooldown, max failures): the /activities slot, docs/PACK_SKELETON_MAP.md section 5 item 6.",
     "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
@@ -329,6 +328,9 @@
     "file:pet_and_chest_catalog.json": "Minigame arrow keys and a retry policy: the /ui/minigame and /policy slots (section 5 items 7 and 10).",
     "file:primitives.json": "Key primitives with preconditions and effects: tag-path preconditions on requires_functions (section 5 item 8)."
   },
+  "activity_mounts": [
+    { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" }
+  ],
   "knowledge_mounts": [
     { "mount_id": "w101.topology.regions", "source": "world_topology.json", "records": "/zones", "id_fields": ["zone_id"], "path": "/knowledge/topology/regions", "status": "Candidate",
       "fields": { "display_name": "knowledge.prop.display_name", "world": "knowledge.rel.part_of", "aliases": "knowledge.prop.aliases", "is_safe_hub": "knowledge.prop.is_safe_hub" } },

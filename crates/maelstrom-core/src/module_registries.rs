@@ -77,6 +77,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::trajectory_streamer::REGISTRY,
     &crate::ui_transaction::REGISTRY,
     &crate::virtual_patch::REGISTRY,
+    &crate::activities::REGISTRY,
     &crate::adapter_manifest::REGISTRY,
     &crate::anytime_budget::REGISTRY,
     &crate::belief_state::REGISTRY,

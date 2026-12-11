@@ -54,7 +54,11 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 3. **`/knowledge/abilities`:** spells / items and enchants / none. **Built for W101:** fishing (31) and gardening (14) spells, with cost and school. The combat spell list itself is not a pack file yet.
 4. **`/knowledge/recipes`:** W101 crafting and garden / `crafting.json`, `farming.json` / none. **Built:** W101 crafting recipes (produces, consumes, station, cooldown) and Minecraft crafting (23, category only: the save does not record ingredients). Minecraft blocks (26) sit at `/knowledge/blocks`. `farming.json` holds procedure phases, so it is deferred to `/activities`.
 5. **`/knowledge/affinity_matrix`** and **`/knowledge/modifiers`:** schools and pet talents / damage types and enchants. **Built for W101:** 13 school affinities (attacker, defender, multiplier), 62 spell rules and 8 pet talents. Boss cheats are not mounted: their triggers are nested enums with no neutral label yet.
-6. **`/activities/<id>`:** card fill-ins (enter, select, exit, cooldown, max failures). Absorbs `cards/*.json` and `place-and-reacquire.json`.
+6. **`/activities/<id>`:** card fill-ins (enter, select, exit, cooldown, max failures). Absorbs `cards/*.json` and `place-and-reacquire.json`. **Built** (`crate::activities`, lexicon `activity_mounts`):
+   - W101's 17 kernel activities (`activity_catalog.json`, the shape of `maelstrom_vm::ActivitySpec`) and Minecraft's 2 farming procedures decode into one `ActivityRecord`, with kernel, wrapper fill-ins, steps, limits and text conditions.
+   - Limits become card fill-ins (`limit.cooldown_ms`, ...), and unset limits stay absent.
+   - The pack check refuses any step that names a capability the manifest does not declare. So `place-and-reacquire.json` stays deferred until a `TurnCamera` binding exists.
+   - Still open: W101 `cards/*.json` are routine settings (destination, travel mode), not activities, and the map router waits for `/knowledge/topology` routing. The host runs none of this yet: the card executor waits for the `deck_pipe_server.rs` handback.
 7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**.
 8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`).
 9. **Neutral tags:** `arena.round` and `arena.action_points` (replacing W101 `combat.round` / `combat.pips`), `sys.stamina_pct`, `res.*` pools, `nav.fast_travel_ready`, `obs.ui.minigame_open`, `target.*`.

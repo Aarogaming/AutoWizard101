@@ -213,7 +213,10 @@ fn is_mounted(pack: &GameLexiconPack, kind: ArtifactKind, id: &str) -> bool {
             .collection_mounts
             .iter()
             .any(|m| m.collection_key.as_str() == id),
-        ArtifactKind::File => pack.knowledge_mounts.iter().any(|m| m.source == id),
+        ArtifactKind::File => {
+            pack.knowledge_mounts.iter().any(|m| m.source == id)
+                || pack.activity_mounts.iter().any(|m| m.source == id)
+        }
     }
 }
 
@@ -243,6 +246,14 @@ pub fn audit(
             return Err(format!(
                 "{}: knowledge mount '{}' reads '{}', which the pack does not have",
                 pack.workspace_id, k.mount_id, k.source
+            ));
+        }
+    }
+    for a in &pack.activity_mounts {
+        if !pack_files.contains(&a.source) {
+            return Err(format!(
+                "{}: activity mount '{}' reads '{}', which the pack does not have",
+                pack.workspace_id, a.mount_id, a.source
             ));
         }
     }
