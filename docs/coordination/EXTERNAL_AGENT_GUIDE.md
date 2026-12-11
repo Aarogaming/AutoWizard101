@@ -62,6 +62,7 @@ the first fixture task below is now implemented and must not be duplicated.
 | [W101-NAV-LANDMARKS-01](tasks/W101-NAV-LANDMARKS-01.md) | `W101-NAVIGATION` | Landmark evidence evaluation without movement |
 | [W101-SNACK-DATA-01](tasks/W101-SNACK-DATA-01.md) | `W101-SNACKS` | Provenance-preserving claim view using the existing ledger validator |
 | [ROUTINE-EDITOR-DESIGN-01](tasks/ROUTINE-EDITOR-DESIGN-01.md) | `CORE-DELIVERY` | Documented editor interactions against the actual routine contract |
+| [W101-UITREE-FACTS-RUST-01](tasks/W101-UITREE-FACTS-RUST-01.md) | `W101-COMBAT` | Codex: Rust provider for the W101 energy, gold, pip and round-result sensors (port of the Python UI-tree readers) |
 
 Use the [task template](tasks/TEMPLATE.md) for another small assignment. The
 coordinator chooses priorities and records dependencies; making a new brief does
