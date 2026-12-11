@@ -122,6 +122,30 @@ impl FunctionConditions {
     pub fn cleared(&self, tags: &BTreeMap<String, f64>) -> bool {
         self.admissible() && self.preconditions.iter().all(|c| c.evaluate(tags))
     }
+
+    /// The press's expected effects as predictions for [`crate::prediction_ledger`]: each
+    /// effect tag `Changes` within `horizon_ms`, with `probability`. Scored against the base
+    /// rate of the tag changing anyway, they show whether the press, not chance, moved it
+    /// (`PROP-PREDICTION-LEDGER-01`).
+    #[must_use]
+    pub fn effect_predictions(
+        &self,
+        horizon_ms: u64,
+        probability: f64,
+    ) -> Vec<crate::prediction_ledger::PredictionRequest> {
+        let predictor = format!("effects.{}", self.primitive_id);
+        self.effects
+            .iter()
+            .map(|tag| crate::prediction_ledger::PredictionRequest {
+                predictor: predictor.clone(),
+                tag: tag.clone(),
+                event: crate::prediction_ledger::TagEvent::Changes,
+                horizon_ms,
+                probability,
+                basis: alloc::vec![format!("press:{}", self.primitive_id)],
+            })
+            .collect()
+    }
 }
 
 /// Win32 virtual-key code for a primitive key name: `A`-`Z` and `0`-`9` are their ASCII
