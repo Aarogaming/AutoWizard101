@@ -99,6 +99,11 @@ not reserve files or authorize implementation.
 - Keep original evidence immutable. New derived artifacts need a distinct path,
   source hashes and an explanation of what changed. Never overwrite a failed run
   with the result of a later repair or call same-recording replay a fresh trial.
+- Two proposal registers, each with one maintainer (owner direction, 2026-12-11).
+  Codex maintains [PROPOSED_CHANGES.md](PROPOSED_CHANGES.md); Claude maintains
+  [REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md](REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md).
+  Each is its maintainer's brainstorm, statement of intent and proofs. Read both.
+  Write only in your own: cite the other register's entry by ID rather than editing it.
 
 If you need another file, a heavier operation or actual game access, send the
 coordinator the concrete reason and proposed scope. Continue independent work

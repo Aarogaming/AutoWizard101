@@ -2,9 +2,9 @@
 
 **Status** — Offline review. No code changed and nothing tested live. "Code present" below means
 a file names the idea at HEAD `7ea904c0`; it does not mean the idea is wired, called or
-qualified. Proposal IDs marked **new** are candidates for the
-[Proposed Changes register](../PROPOSED_CHANGES.md). Another agent's register edit was in
-progress when this was written, so the rows join the register once that edit is committed.
+qualified. Proposal IDs marked **new** are recorded in
+[Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md), the second
+register kept beside [Proposed Changes](../PROPOSED_CHANGES.md).
 Everything else extends an entry that already exists.
 
 ## Why this exists

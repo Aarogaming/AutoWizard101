@@ -102,9 +102,9 @@ dependency that needs a four-vector verdict.
 
 ## Register queue
 
-Proposal-worthy items waiting for the register (another agent's register edit is uncommitted):
-P2 as `PROP-LEASE-SUCCESSION-01`, P3 as `PROP-DEFERRED-INVESTIGATION-01`, and P1 as a naming rule
-for the GlassBox standard pending the owner's call.
+Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
+P2 as `PROP-LEASE-SUCCESSION-01`, P3 as `PROP-DEFERRED-INVESTIGATION-01`, and P1 as `RG-NAMING-01`
+(pending the owner's call).
 
 ## Next runs
 
