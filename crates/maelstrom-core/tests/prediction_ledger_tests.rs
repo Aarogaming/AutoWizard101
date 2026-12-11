@@ -287,3 +287,133 @@ fn a_press_expected_effects_become_change_predictions() {
     tags.set_tag("/ui/loading#obs.ui.loading", 1.0);
     assert!(ledger.resolve(2_000, &tags)[0].outcome);
 }
+
+fn press(effects: &[&str]) -> FunctionConditions {
+    FunctionConditions {
+        primitive_id: "pack.press".into(),
+        function: Some("Press".into()),
+        preconditions: Vec::new(),
+        effects: effects.iter().map(|e| (*e).to_string()).collect(),
+        unmapped: Vec::new(),
+    }
+}
+
+#[test]
+fn a_trial_is_met_only_when_every_expected_effect_happens() {
+    use maelstrom_core::prediction_ledger::ExpectationVerdict;
+    let mut ledger = PredictionLedger::default();
+    let mut tags = TagDatabase::new();
+    tags.set_tag("/ui/a#obs.x", 0.0);
+    tags.set_tag("/ui/b#obs.x", 0.0);
+    let conds = press(&["/ui/a#obs.x", "/ui/b#obs.x"]);
+    let exp = ledger
+        .expect_trial("t1", conds.effect_predictions(500, 0.8), 0, &tags)
+        .expect("fits");
+    assert_eq!(exp.prediction_ids.len(), 2);
+    // Before the deadline: pending, and not countable either way.
+    let early = ledger.grade_trial(&exp, &[]);
+    assert_eq!(early.verdict, ExpectationVerdict::Pending);
+    assert_eq!(early.verdict.counts_as_pass(true), None);
+
+    tags.set_tag("/ui/a#obs.x", 1.0);
+    let resolved = ledger.resolve(500, &tags);
+    let grade = ledger.grade_trial(&exp, &resolved);
+    assert_eq!(grade.verdict, ExpectationVerdict::Missed, "b never changed");
+    assert_eq!(grade.expected[0].outcome, Some(true));
+    assert_eq!(grade.expected[1].outcome, Some(false));
+    // The screen moved enough for the visual grader, but not as the key promises.
+    assert_eq!(grade.verdict.counts_as_pass(true), Some(false));
+
+    let exp2 = ledger
+        .expect_trial("t2", conds.effect_predictions(500, 0.8), 1_000, &tags)
+        .expect("fits");
+    tags.set_tag("/ui/a#obs.x", 2.0);
+    tags.set_tag("/ui/b#obs.x", 2.0);
+    let resolved = ledger.resolve(1_500, &tags);
+    let grade = ledger.grade_trial(&exp2, &resolved);
+    assert_eq!(grade.verdict, ExpectationVerdict::Met);
+    assert_eq!(grade.verdict.counts_as_pass(true), Some(true));
+    assert_eq!(grade.verdict.counts_as_pass(false), Some(false));
+}
+
+#[test]
+fn a_key_without_effects_leaves_the_visual_grader_in_charge() {
+    use maelstrom_core::prediction_ledger::ExpectationVerdict;
+    let mut ledger = PredictionLedger::default();
+    let tags = TagDatabase::new();
+    let exp = ledger
+        .expect_trial("t", press(&[]).effect_predictions(500, 0.8), 0, &tags)
+        .expect("nothing to commit");
+    let grade = ledger.grade_trial(&exp, &[]);
+    assert_eq!(grade.verdict, ExpectationVerdict::NoExpectation);
+    assert_eq!(grade.verdict.counts_as_pass(true), Some(true));
+}
+
+#[test]
+fn trial_expectations_commit_all_or_nothing() {
+    let mut ledger = PredictionLedger::default();
+    let tags = TagDatabase::new();
+    let five = press(&["/a#x", "/b#x", "/c#x", "/d#x", "/e#x"]);
+    assert_eq!(
+        ledger.expect_trial("t", five.effect_predictions(500, 0.8), 0, &tags),
+        Err(LedgerError::AtCapacity)
+    );
+    assert!(ledger.open().is_empty());
+    let mut reqs = press(&["/a#x"]).effect_predictions(500, 0.8);
+    reqs.push(PredictionRequest {
+        probability: 2.0,
+        ..reqs[0].clone()
+    });
+    assert!(matches!(
+        ledger.expect_trial("t", reqs, 0, &tags),
+        Err(LedgerError::Invalid(_))
+    ));
+    assert!(
+        ledger.open().is_empty(),
+        "the valid first request was rolled back"
+    );
+}
+
+#[test]
+fn only_a_proven_predictor_large_miss_recommends_a_hold() {
+    // Train "informed" to Skilled on coin flips, then make it confidently wrong once.
+    let mut ledger = coin_rounds(200);
+    let mut tags = TagDatabase::new();
+    tags.set_tag(TAG, 0.0);
+    ledger
+        .commit(
+            req("informed", TagEvent::AtLeast(0.5), 0.99, &["hint"]),
+            500_000,
+            &tags,
+        )
+        .expect("room");
+    ledger
+        .commit(
+            req("guesser", TagEvent::AtLeast(0.5), 0.99, &["hunch"]),
+            500_000,
+            &tags,
+        )
+        .expect("room");
+    let tick = ledger.tick(500_100, &tags, 0.5);
+    assert_eq!(tick.resolved.len(), 2);
+    let s = tick
+        .surprise
+        .as_ref()
+        .expect("skilled predictor missed at p=0.99");
+    assert_eq!(
+        s.predictor, "informed",
+        "the unproven guesser's miss is not news"
+    );
+    assert!(s.bits > 6.0);
+    assert!(tick.hold_recommended());
+
+    // A miss within its stated uncertainty is no surprise.
+    ledger
+        .commit(
+            req("informed", TagEvent::AtLeast(0.5), 0.85, &["hint"]),
+            600_000,
+            &tags,
+        )
+        .expect("room");
+    assert!(!ledger.tick(600_100, &tags, 0.5).hold_recommended());
+}

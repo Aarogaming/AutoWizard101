@@ -63,6 +63,7 @@ the first fixture task below is now implemented and must not be duplicated.
 | [W101-SNACK-DATA-01](tasks/W101-SNACK-DATA-01.md) | `W101-SNACKS` | Provenance-preserving claim view using the existing ledger validator |
 | [ROUTINE-EDITOR-DESIGN-01](tasks/ROUTINE-EDITOR-DESIGN-01.md) | `CORE-DELIVERY` | Documented editor interactions against the actual routine contract |
 | [W101-UITREE-FACTS-RUST-01](tasks/W101-UITREE-FACTS-RUST-01.md) | `W101-COMBAT` | Codex: Rust provider for the W101 energy, gold, pip and round-result sensors (port of the Python UI-tree readers) |
+| [CORE-PREDICTION-WIRING-01](tasks/CORE-PREDICTION-WIRING-01.md) | `CORE-DELIVERY` | Codex: Calibrate trials and the deck host call the prediction ledger (expected effects grade trials; per-tick resolve and surprise) |
 
 Use the [task template](tasks/TEMPLATE.md) for another small assignment. The
 coordinator chooses priorities and records dependencies; making a new brief does

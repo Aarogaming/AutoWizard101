@@ -24,6 +24,15 @@
 //!    scan time, and every proven predictor is calibrated; it lowers it when time is short or
 //!    calibration slips.
 //!
+//! Two host seams:
+//! - **Calibrate trials.** [`PredictionLedger::expect_trial`] commits a key's expected
+//!   effects before the press (from `FunctionConditions::effect_predictions`);
+//!   [`PredictionLedger::grade_trial`] turns them into an [`ExpectationVerdict`], and
+//!   [`ExpectationVerdict::counts_as_pass`] combines it with the visual grader: a missed
+//!   expectation fails the trial, so a binding is not promoted on a screen that merely moved.
+//! - **The deck host's tick.** [`PredictionLedger::tick`] resolves, adjusts capacity and
+//!   reports a [`Surprise`] when a `Skilled` predictor gave what happened at most 5 %.
+//!
 //! A measure and a proposer only: it sends no input, grants no permission and changes no
 //! binding status. Every table is bounded; an over-limit request is refused, not grown.
 
@@ -635,6 +644,214 @@ impl PredictionLedger {
             refused_at_capacity: self.refused_at_capacity,
             predictors,
             basis,
+        }
+    }
+}
+
+/// Surprise, in bits, at or above which a `Skilled` predictor's miss recommends a recovery
+/// hold: `-log2(0.05)`, i.e. the predictor gave what happened at most a 5 % chance. A proven
+/// predictor that wrong means the world is not what the host thinks it is.
+pub const SURPRISE_HOLD_BITS: f64 = 4.321_928_094_887_363;
+
+/// A Calibrate trial's committed expectations: the key's expected effects, written down
+/// before the press (the 5W1H+BDA "Before").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrialExpectation {
+    /// The trial these expectations belong to.
+    pub trial_id: String,
+    /// Ledger ids of the committed predictions, in request order.
+    pub prediction_ids: Vec<u64>,
+}
+
+/// What a trial's expectations say about the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExpectationVerdict {
+    /// Every expected effect happened.
+    Met,
+    /// At least one expected effect did not happen.
+    Missed,
+    /// Some expectations have not reached their deadline yet.
+    Pending,
+    /// The key declares no effects: the expectations cannot judge it.
+    NoExpectation,
+}
+
+impl ExpectationVerdict {
+    /// Combines the verdict with the visual grader's: `Some(pass)` to count the trial,
+    /// `None` when it cannot be counted yet. A `Missed` expectation fails a trial the
+    /// visual grader passed, since the screen moved but not in the way the key promises.
+    #[must_use]
+    pub fn counts_as_pass(self, visual_passed: bool) -> Option<bool> {
+        match self {
+            Self::Met | Self::NoExpectation => Some(visual_passed),
+            Self::Missed => Some(false),
+            Self::Pending => None,
+        }
+    }
+}
+
+/// One expected effect and what happened (the 5W1H+BDA "After").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExpectedEffect {
+    /// The tag.
+    pub tag: String,
+    /// The expected event.
+    pub event: TagEvent,
+    /// Its committed probability.
+    pub probability: f64,
+    /// Whether it held; `None` until resolved.
+    pub outcome: Option<bool>,
+}
+
+/// A trial's expectations graded against resolved predictions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrialExpectationGrade {
+    /// The trial.
+    pub trial_id: String,
+    /// The verdict.
+    pub verdict: ExpectationVerdict,
+    /// Each expectation, in commit order. Unresolved ones still pending in the ledger are
+    /// listed from the ledger's open set.
+    pub expected: Vec<ExpectedEffect>,
+}
+
+/// A proven predictor's large miss, reported by [`PredictionLedger::tick`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Surprise {
+    /// The prediction that missed.
+    pub prediction_id: u64,
+    /// Its predictor.
+    pub predictor: String,
+    /// The tag.
+    pub tag: String,
+    /// `-log2` of the probability the predictor gave what happened.
+    pub bits: f64,
+}
+
+/// One host tick of the ledger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LedgerTick {
+    /// Predictions resolved this tick.
+    pub resolved: Vec<ResolvedPrediction>,
+    /// Capacity after this tick's adjustment.
+    pub capacity: usize,
+    /// The largest miss by a `Skilled` predictor at or above [`SURPRISE_HOLD_BITS`], if any.
+    pub surprise: Option<Surprise>,
+}
+
+impl LedgerTick {
+    /// Whether a proven predictor was badly surprised: the host should hold irreversible
+    /// cards and re-observe. A recommendation only; the host's supervisor decides.
+    #[must_use]
+    pub fn hold_recommended(&self) -> bool {
+        self.surprise.is_some()
+    }
+}
+
+impl PredictionLedger {
+    /// Commits a trial's expectations all together, or none: if they do not all fit or one
+    /// is invalid, nothing stays open and the error is returned.
+    pub fn expect_trial(
+        &mut self,
+        trial_id: &str,
+        requests: Vec<PredictionRequest>,
+        now_ms: u64,
+        tags: &TagDatabase,
+    ) -> Result<TrialExpectation, LedgerError> {
+        if self.open.len() + requests.len() > self.capacity {
+            self.refused_at_capacity = self.refused_at_capacity.saturating_add(1);
+            return Err(LedgerError::AtCapacity);
+        }
+        let mut ids = Vec::with_capacity(requests.len());
+        for req in requests {
+            match self.commit(req, now_ms, tags) {
+                Ok(id) => ids.push(id),
+                Err(e) => {
+                    self.open.retain(|p| !ids.contains(&p.id));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(TrialExpectation {
+            trial_id: trial_id.into(),
+            prediction_ids: ids,
+        })
+    }
+
+    /// Grades `expectation` from `resolved` (this and earlier ticks' results the caller kept)
+    /// and the ledger's still-open predictions.
+    #[must_use]
+    pub fn grade_trial(
+        &self,
+        expectation: &TrialExpectation,
+        resolved: &[ResolvedPrediction],
+    ) -> TrialExpectationGrade {
+        let mut expected = Vec::with_capacity(expectation.prediction_ids.len());
+        for id in &expectation.prediction_ids {
+            if let Some(r) = resolved.iter().find(|r| r.prediction.id == *id) {
+                let req = &r.prediction.request;
+                expected.push(ExpectedEffect {
+                    tag: req.tag.clone(),
+                    event: req.event,
+                    probability: req.probability,
+                    outcome: Some(r.outcome),
+                });
+            } else if let Some(p) = self.open.iter().find(|p| p.id == *id) {
+                expected.push(ExpectedEffect {
+                    tag: p.request.tag.clone(),
+                    event: p.request.event,
+                    probability: p.request.probability,
+                    outcome: None,
+                });
+            }
+            // An id in neither was resolved and dropped by the caller: it cannot be judged,
+            // so it is left out and the verdict below counts it as pending.
+        }
+        let verdict = if expectation.prediction_ids.is_empty() {
+            ExpectationVerdict::NoExpectation
+        } else if expected.iter().any(|e| e.outcome == Some(false)) {
+            ExpectationVerdict::Missed
+        } else if expected.len() < expectation.prediction_ids.len()
+            || expected.iter().any(|e| e.outcome.is_none())
+        {
+            ExpectationVerdict::Pending
+        } else {
+            ExpectationVerdict::Met
+        };
+        TrialExpectationGrade {
+            trial_id: expectation.trial_id.clone(),
+            verdict,
+            expected,
+        }
+    }
+
+    /// One host tick: resolves due predictions, adjusts capacity from `headroom` (spare
+    /// scan-time fraction) and reports the largest surprise from a `Skilled` predictor.
+    pub fn tick(&mut self, now_ms: u64, tags: &TagDatabase, headroom: f64) -> LedgerTick {
+        let resolved = self.resolve(now_ms, tags);
+        let capacity = self.adapt_capacity(headroom);
+        let surprise = resolved
+            .iter()
+            .filter(|r| self.status(&r.prediction.request.predictor) == SkillStatus::Skilled)
+            .map(|r| {
+                let p = r.prediction.request.probability;
+                let given = if r.outcome { p } else { 1.0 - p };
+                // A zero probability on what happened is infinite surprise; clamp to keep
+                // the value finite and serializable.
+                (r, -given.max(1e-12).log2())
+            })
+            .filter(|(_, bits)| *bits >= SURPRISE_HOLD_BITS)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(r, bits)| Surprise {
+                prediction_id: r.prediction.id,
+                predictor: r.prediction.request.predictor.clone(),
+                tag: r.prediction.request.tag.clone(),
+                bits,
+            });
+        LedgerTick {
+            resolved,
+            capacity,
+            surprise,
         }
     }
 }
