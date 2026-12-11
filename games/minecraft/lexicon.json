@@ -5582,14 +5582,11 @@
     ]
   },
   "deferred_mounts": {
-    "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:curriculum.json": "Training curriculum read by calibration_runner, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
     "file:entities.json": "Imported as lexicon archetypes by bedrock_codex.",
     "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
-    "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
-    "file:pack-tables.json": "Pack tables read by calibration_runner, not facts.",
     "file:place-and-reacquire.json": "A step card whose look_away and find_again steps need a TurnCamera binding that manifest.json does not declare; mounts under /activities once that binding exists.",
     "file:position-font-live.json": "Glyphs for the HUD position reader (position_hud).",
     "file:position-font.json": "Glyphs for the HUD position reader (position_hud).",
@@ -5597,7 +5594,9 @@
     "sensor:world.creatures_on_screen": "A list of on-screen creatures from the entity_sight provider, not one reading. It feeds the target tracker today and mounts as occupant instances once a vision collection mount exists (docs/PACK_SKELETON_MAP.md section 5, item 1)."
   },
   "activity_mounts": [
-    { "mount_id": "mc.activities.farming", "source": "farming.json", "records": "/recipes", "shape": "phase_recipes", "status": "Candidate" }
+    { "mount_id": "mc.activities.farming", "source": "farming.json", "records": "/recipes", "shape": "phase_recipes", "status": "Candidate" },
+    { "mount_id": "mc.build_specs", "source": "build-specs.json", "records": "", "shape": "build_specs", "status": "Candidate" },
+    { "mount_id": "mc.intents", "source": "intents.json", "records": "/intents", "shape": "intents", "status": "Candidate" }
   ],
   "knowledge_mounts": [
     { "mount_id": "mc.recipes.crafting", "source": "crafting.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",

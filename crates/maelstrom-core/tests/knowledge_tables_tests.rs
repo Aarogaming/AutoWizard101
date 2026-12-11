@@ -156,6 +156,11 @@ fn malformed_tables_are_refused() {
         base.replace("t.json", "../t.json"),
         base.replace("knowledge.prop.category", "obs.ui.prompt_text"),
         base.replace("\"v\":", "\"a,b\":"),
+        // Two expressions writing one label would silently overwrite each other.
+        base.replace(
+            "\"v\": \"knowledge.prop.category\"",
+            "\"v\": \"knowledge.prop.category\", \"w\": \"knowledge.prop.category\"",
+        ),
     ] {
         assert!(spec(&bad).validate().is_err(), "{bad}");
     }
@@ -167,4 +172,25 @@ fn malformed_tables_are_refused() {
         .load(&ok, &doc)
         .unwrap_err()
         .contains("already loaded"));
+}
+
+/// W101 lore keys: a boss's two spell columns hold one relation, so `a+b` joins the present
+/// ones and a missing (null) column adds nothing.
+#[test]
+fn boss_lore_keys_join_both_spell_columns() {
+    let w101 = store("w101");
+    let drops = label("knowledge.rel.drops_item");
+    let zone = label("knowledge.rel.located_in_zone");
+    let loremagus = w101
+        .get("/knowledge/bosses/lore_keys/High_Loremagus")
+        .expect("loremagus");
+    assert_eq!(
+        text(loremagus.get(&drops)),
+        Some("Brimstone Revenant|Luminous Weaver")
+    );
+    assert_eq!(text(loremagus.get(&zone)), Some("Dragonspyre"));
+    let baron = w101
+        .get("/knowledge/bosses/lore_keys/Baron_von_Bracken")
+        .expect("baron");
+    assert_eq!(text(baron.get(&drops)), Some("Pigsie"));
 }

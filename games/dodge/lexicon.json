@@ -83,9 +83,11 @@
     "Manipulate": ["StartRound"],
     "Secure": ["MoveLeft", "MoveRight", "MoveUp", "MoveDown"]
   },
+  "activity_mounts": [
+    { "mount_id": "dodge.build_specs", "source": "build-specs.json", "records": "", "shape": "build_specs", "status": "Candidate" },
+    { "mount_id": "dodge.intents", "source": "intents.json", "records": "/intents", "shape": "intents", "status": "Candidate" }
+  ],
   "deferred_mounts": {
-    "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
-    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
-    "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8)."
+    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton."
   }
 }

@@ -70,6 +70,9 @@ const CONTROL_SLOT_KIND: &str = "control_binding";
 /// Pack files the skeleton is built from rather than mounted on: never audited as artifacts.
 pub const SKELETON_INPUT_FILES: &[&str] =
     &["manifest.json", "lexicon.json", "memory-bindings.json"];
+/// Pack metadata about the pack itself, not game data: `pack-tables.json` only lists which
+/// files the `.mpck` digest covers (`maelstrom_platform::mpck_tools`). Never audited.
+pub const PACK_META_FILES: &[&str] = &["pack-tables.json"];
 
 /// Kind of pack artifact a gap names; the string form is the `deferred_mounts` key prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -226,7 +229,10 @@ pub fn declared_artifacts(
         out.insert((ArtifactKind::Roi, roi.clone()));
     }
     for file in &listing.files {
-        if file.ends_with(".json") && !SKELETON_INPUT_FILES.contains(&file.as_str()) {
+        if file.ends_with(".json")
+            && !SKELETON_INPUT_FILES.contains(&file.as_str())
+            && !PACK_META_FILES.contains(&file.as_str())
+        {
             out.insert((ArtifactKind::File, file.clone()));
         }
     }

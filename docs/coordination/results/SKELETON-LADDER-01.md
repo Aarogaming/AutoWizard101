@@ -94,6 +94,12 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - Tests: `skeleton_coverage_tests` 6/6. verify-packs PASS (W101 52 of 60 mounted, Minecraft 26 of 39, Dodge 6 of 9).
 - Still open: the `data_service.rs` fields, which need `TYPED-INVENTORY-OBS-01` released. `nav.fast_travel_ready`, `obs.ui.minigame_open` and `target.*` have no reader yet.
 
+## Next commit: build specs, intents and lore keys
+- Three earlier deferral reasons were wrong. `pack-tables.json` holds no decisions: it is the `.mpck` digest list, so coverage now skips it as pack metadata (`PACK_META_FILES`). W101's `intents.json` is boss lore keys, not intent routing.
+- `activities.rs`: `build_specs` and `intents` shapes, and `""` as the whole-document pointer. `knowledge_tables.rs`: an `a+b` expression, and a mount that maps two expressions to one label is refused (it used to overwrite silently).
+- Packs: every pack mounts `build-specs.json`; Minecraft and Dodge mount `intents.json` as activities; W101 mounts its lore keys under `/knowledge/bosses/lore_keys`.
+- Tests: `activities_tests` 4/4, `knowledge_tables_tests` 4/4, `skeleton_coverage_tests` 6/6, `pack_e2e_integration` 1/1. verify-packs PASS (W101 54 of 59 mounted, Minecraft 28 of 38, Dodge 8 of 9).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

@@ -58,6 +58,8 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
    - W101's 17 kernel activities (`activity_catalog.json`, the shape of `maelstrom_vm::ActivitySpec`) and Minecraft's 2 farming procedures decode into one `ActivityRecord`, with kernel, wrapper fill-ins, steps, limits and text conditions.
    - Limits become card fill-ins (`limit.cooldown_ms`, ...), and unset limits stay absent.
    - The pack check refuses any step that names a capability the manifest does not declare. So `place-and-reacquire.json` stays deferred until a `TurnCamera` binding exists.
+   - Two more shapes: `build_specs` (every pack's `build-specs.json`: phases flatten into steps, phase and acceptance predicates become postconditions, and a spec failing `BuildSpec::validate` is refused) and `intents` (Minecraft's and Dodge's one-step `intents.json`). W101's `intents.json` is boss lore-key knowledge, so it mounts at `/knowledge/bosses/lore_keys` with a new `a+b` field expression that joins two columns holding one relation.
+   - `pack-tables.json` is pack metadata (the `.mpck` digest list), not game data, so the coverage audit skips it.
    - Still open: W101 `cards/*.json` are routine settings (destination, travel mode), not activities, and the map router waits for `/knowledge/topology` routing. The host runs none of this yet: the card executor waits for the `deck_pipe_server.rs` handback.
 7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**. **Built:**
    - Two presets: `minigame_panel` (`/ui/minigame`: `board`, `prompt_banner`, `reward_area`, `exit`) and `session_select` (`/ui/session_select`: `slots`, `confirm`).
@@ -123,4 +125,4 @@ Field expressions are `a.b`, `list[].name` and `x,y,z`. The xtask decodes every 
 
 These facts are kept in a store instead of skeleton nodes. W101 alone has 509 records, and the live skeleton is capped at 512 entities and projected every tick. Facts are looked up, not ticked.
 
-Files that are not facts are deferred with the reader that uses them today: calibration, ROI layouts, decks, goals, intents and fonts. File proposals are never automated, because a file's record shape belongs to the game.
+Files that are not facts are deferred with the reader that uses them today: calibration, ROI layouts, decks and fonts. Goals and intents mount as activities (section 5 item 6). File proposals are never automated, because a file's record shape belongs to the game.

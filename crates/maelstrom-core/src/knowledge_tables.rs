@@ -17,13 +17,17 @@
 //! - `name`: a field (`a.b` follows nested objects);
 //! - `list[].name`: the `name` of every object in an array, joined with `|`;
 //! - `x,y,z`: three numeric fields as one vec3.
+//! - `a+b`: every present scalar among the fields, joined with `|` (two columns that hold the
+//!   same relation, such as a boss's two dropped spells).
+//!
+//! Two expressions may not share a label: the second would silently overwrite the first.
 //!
 //! Strings become text, integers int, other numbers float, booleans bool, and arrays of
 //! scalars text joined with `|` (the archetype convention, e.g. `knowledge.rel.targets`).
 //! Missing or null fields are skipped. Fails closed: a missing records array, a record without
 //! its id fields, a duplicate id, or more than [`MAX_KNOWLEDGE_RECORDS`] records is an error.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -123,6 +127,13 @@ impl KnowledgeMountSpec {
                 ));
             }
         }
+        let mut labels = BTreeSet::new();
+        if let Some((expr, label)) = self.fields.iter().find(|(_, l)| !labels.insert(**l)) {
+            return Err(format!(
+                "knowledge mount '{id}' field '{expr}' reuses label '{}'",
+                label.as_str()
+            ));
+        }
         Ok(())
     }
 }
@@ -174,6 +185,13 @@ fn field_value(record: &Value, expr: &str) -> Option<LogicalValue> {
             .as_array()?
             .iter()
             .filter_map(|item| lookup(item, inner).and_then(scalar_text))
+            .collect();
+        return (!parts.is_empty()).then(|| LogicalValue::Text(parts.join(LIST_SEP)));
+    }
+    if expr.contains('+') {
+        let parts: Vec<String> = expr
+            .split('+')
+            .filter_map(|f| lookup(record, f.trim()).and_then(scalar_text))
             .collect();
         return (!parts.is_empty()).then(|| LogicalValue::Text(parts.join(LIST_SEP)));
     }

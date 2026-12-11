@@ -414,13 +414,10 @@
   },
   "deferred_mounts": {
     "roi:characterSelect.footer": "Footer text under the character list; no neutral reader uses it yet.",
-    "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
     "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
-    "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
-    "file:navigation-destinations.json": "One prompt destination observed on build 12fe6958, which is not reviewed; mounts under /knowledge/topology once that build clears.",
-    "file:pack-tables.json": "Pack tables read by calibration_runner; the W101 decisions in them become rungs (section 7 step 6)."
+    "file:navigation-destinations.json": "One prompt destination observed on build 12fe6958, which is not reviewed; mounts under /knowledge/topology once that build clears."
   },
   "condition_mounts": [
     {
@@ -437,7 +434,8 @@
     { "mount_id": "w101.policy.silver_chest", "source": "pet_and_chest_catalog.json", "object": "/silver_chest_policy", "domain": "silver_chest", "keys": ["max_retries", "cooldown_ttl_seconds"], "status": "Candidate" }
   ],
   "activity_mounts": [
-    { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" }
+    { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" },
+    { "mount_id": "w101.build_specs", "source": "build-specs.json", "records": "", "shape": "build_specs", "status": "Candidate" }
   ],
   "knowledge_mounts": [
     { "mount_id": "w101.topology.regions", "source": "world_topology.json", "records": "/zones", "id_fields": ["zone_id"], "path": "/knowledge/topology/regions", "status": "Candidate",
@@ -462,6 +460,8 @@
       "fields": { "energy_cost": "knowledge.prop.resource_cost", "kind.Lure.school": "knowledge.prop.element_or_school" } },
     { "mount_id": "w101.garden.spells", "source": "gardening_and_bazaar_catalog.json", "records": "/default_spells", "id_fields": ["spell_id"], "path": "/knowledge/abilities/gardening", "status": "Candidate",
       "fields": { "name": "knowledge.prop.display_name", "energy_cost": "knowledge.prop.resource_cost", "target_need": "knowledge.prop.category" } },
+    { "mount_id": "w101.bosses.lore_keys", "source": "intents.json", "records": "/lore_key_sources", "id_fields": ["boss"], "path": "/knowledge/bosses/lore_keys", "status": "Candidate",
+      "fields": { "location": "knowledge.rel.located_in_zone", "fire_spell+life_spell": "knowledge.rel.drops_item" } },
     { "mount_id": "w101.crafting.recipes", "source": "gardening_and_bazaar_catalog.json", "records": "/default_recipes", "id_fields": ["recipe_id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",
       "fields": { "name": "knowledge.prop.display_name", "output_item": "knowledge.rel.produces", "reagents[].name": "knowledge.rel.consumes", "station_required": "knowledge.rel.requires_station", "cooldown_duration_ms": "knowledge.prop.cooldown_ms" } }
   ]

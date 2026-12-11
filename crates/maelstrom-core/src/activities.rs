@@ -4,15 +4,21 @@
 //! farming procedure) as game-neutral records a card executor can fill in.
 //!
 //! An [`ActivityMountSpec`] in `lexicon.json` `activity_mounts` names a pack file, the JSON
-//! pointer to its records, and the record shape. Two shapes exist, both neutral:
+//! pointer to its records, and the record shape. Four shapes exist, all neutral:
 //! - [`ActivityShape::KernelSpecs`]: [`crate::maelstrom_vm::ActivitySpec`] records. A shared
 //!   mechanical kernel (cue sequence, intercept lane, grid circuit, timed resource cycle,
 //!   utility card combat) plus its wrapper fill-ins (enter, select, early exit, dismiss) and
 //!   limits. W101's `activity_catalog.json` has this shape.
 //! - [`ActivityShape::PhaseRecipes`]: `{ id, phases: [{ verb, capability }], preconditions,
 //!   postconditions }` procedures. Minecraft's `farming.json` has this shape.
+//! - [`ActivityShape::BuildSpecs`]: [`crate::universal_goal::BuildSpec`] goals, whose phases
+//!   flatten into steps and whose phase and acceptance predicates become postconditions.
+//!   Every pack's `build-specs.json` has this shape; a spec failing `BuildSpec::validate` is
+//!   refused.
+//! - [`ActivityShape::Intents`]: `{ intent_id, verb, capability }` one-step intents, as in
+//!   Minecraft's and Dodge's `intents.json`.
 //!
-//! Both decode to [`ActivityRecord`]. Its steps name manifest capabilities, its limits become
+//! All decode to [`ActivityRecord`]. Its steps name manifest capabilities, its limits become
 //! the card's numeric fill-ins ([`ActivityRecord::limit_params`]), and its conditions stay
 //! text until they are written as tag paths (`docs/PACK_SKELETON_MAP.md` section 5 item 8).
 //!
@@ -33,7 +39,7 @@ use crate::data_service::{CallSpec, DataTopic, ModuleRegistry};
 use crate::knowledge_tables::{id_segment, is_pack_file_name};
 use crate::maelstrom_vm::{ActivityKernelKind, ActivitySpec, WrapperConfig};
 use crate::mimicry::BindingStatus;
-use crate::universal_goal::CapabilityVerb;
+use crate::universal_goal::{BuildSpec, CapabilityVerb};
 
 /// Module registry entry stacked into [`crate::module_registries::STACK`].
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -62,6 +68,10 @@ pub enum ActivityShape {
     KernelSpecs,
     /// Phase procedures: ordered `{ verb, capability }` steps with text conditions.
     PhaseRecipes,
+    /// [`BuildSpec`] goals: phased capability steps with acceptance predicates.
+    BuildSpecs,
+    /// One-step intents: `{ intent_id, verb, capability }`.
+    Intents,
 }
 
 /// One pack activity file mounted under `/activities`.
@@ -92,7 +102,8 @@ impl ActivityMountSpec {
                 self.mount_id, self.source
             ));
         }
-        if !self.records.starts_with('/') {
+        // "" is the JSON pointer to the whole document, for files that are a bare array.
+        if !(self.records.is_empty() || self.records.starts_with('/')) {
             return Err(format!(
                 "activity mount '{}' records must be a JSON pointer",
                 self.mount_id
@@ -180,6 +191,65 @@ struct PhaseRecipe {
     postconditions: Vec<String>,
 }
 
+/// A one-step intent (`intents.json`).
+#[derive(Deserialize)]
+struct Intent {
+    intent_id: String,
+    verb: CapabilityVerb,
+    capability: String,
+}
+
+fn from_intent(i: Intent, mount_id: &str) -> ActivityRecord {
+    ActivityRecord {
+        path: format!("{ACTIVITIES_ROOT}/{}", id_segment(&i.intent_id)),
+        display_name: None,
+        kernel: None,
+        wrapper: None,
+        steps: alloc::vec![ActivityStep {
+            verb: i.verb,
+            capability: i.capability,
+        }],
+        limits: ActivityLimits::default(),
+        preconditions: Vec::new(),
+        postconditions: Vec::new(),
+        id: i.intent_id,
+        mount_id: mount_id.into(),
+    }
+}
+
+fn from_build_spec(s: BuildSpec, mount_id: &str) -> Result<ActivityRecord, String> {
+    let report = s.validate(&[]);
+    if !report.ok {
+        return Err(format!(
+            "activity mount '{mount_id}': build spec '{}': {}",
+            s.spec_id,
+            report.errors.join("; ")
+        ));
+    }
+    let mut steps = Vec::new();
+    let mut postconditions = Vec::new();
+    for phase in s.phases {
+        steps.extend(phase.steps.into_iter().map(|st| ActivityStep {
+            verb: st.verb,
+            capability: st.adapter_capability_id,
+        }));
+        postconditions.extend(phase.postconditions);
+    }
+    postconditions.extend(s.acceptance_predicates);
+    Ok(ActivityRecord {
+        path: format!("{ACTIVITIES_ROOT}/{}", id_segment(&s.spec_id)),
+        display_name: Some(s.title),
+        kernel: None,
+        wrapper: None,
+        steps,
+        limits: ActivityLimits::default(),
+        preconditions: Vec::new(),
+        postconditions,
+        id: s.spec_id,
+        mount_id: mount_id.into(),
+    })
+}
+
 fn from_kernel_spec(spec: ActivitySpec, mount_id: &str) -> ActivityRecord {
     ActivityRecord {
         path: format!("{ACTIVITIES_ROOT}/{}", id_segment(&spec.id)),
@@ -245,6 +315,10 @@ pub fn decode_activities(
             ActivityShape::PhaseRecipes => {
                 from_phase_recipe(PhaseRecipe::deserialize(row).map_err(bad)?, m)
             }
+            ActivityShape::BuildSpecs => {
+                from_build_spec(BuildSpec::deserialize(row).map_err(bad)?, m)?
+            }
+            ActivityShape::Intents => from_intent(Intent::deserialize(row).map_err(bad)?, m),
         };
         if record.id.trim().is_empty() {
             return Err(format!("activity mount '{m}': record {at} has no id"));
