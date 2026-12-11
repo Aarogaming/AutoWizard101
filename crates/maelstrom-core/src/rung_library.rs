@@ -6,7 +6,10 @@
 //! skeleton tags and `/policy/<domain>` thresholds, and the number moves into the pack.
 //!
 //! Programs are JSON files under `crates/maelstrom-core/programs/`, embedded at build time so
-//! the library ships with the binary. [`program`] parses and validates one;
+//! the library ships with the binary. [`program`] parses and validates one; a program
+//! with `{name}` placeholders is a template that [`instantiate`] fills from a pack's
+//! [`RungProgramUse`] (`retry_lockout` with `domain = silver_chest`), so the library names no
+//! game activity;
 //! [`unmet_inputs`] says which of a program's input tags a pack cannot supply (a skeleton
 //! path the pack's world lacks, or a policy tag it does not mount), so the pack check can
 //! report which programs each pack runs.
@@ -15,10 +18,11 @@
 //! program run on a pack with unmet inputs never fires, since an absent tag satisfies no
 //! contact (`tag_db::is_vital_tag`).
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
 
 use crate::data_service::{CallSpec, DataTopic, ModuleRegistry};
 use crate::ladder_logic::LadderContact;
@@ -40,18 +44,105 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 };
 
 /// Every library program: `(program_id, embedded JSON)`.
-pub const LIBRARY: &[(&str, &str)] = &[(
-    "vitals_recovery",
-    include_str!("../programs/vitals_recovery.json"),
-)];
+pub const LIBRARY: &[(&str, &str)] = &[
+    (
+        "vitals_recovery",
+        include_str!("../programs/vitals_recovery.json"),
+    ),
+    (
+        "retry_lockout",
+        include_str!("../programs/retry_lockout.json"),
+    ),
+    (
+        "resource_reserve",
+        include_str!("../programs/resource_reserve.json"),
+    ),
+    (
+        "resource_cap",
+        include_str!("../programs/resource_cap.json"),
+    ),
+];
 
-/// Parses and validates library program `id`; its `program_id` must equal `id`.
-pub fn program(id: &str) -> Result<SkeletonLadderProgram, String> {
-    let (_, raw) = LIBRARY
+/// One library program a pack runs (`lexicon.json` `rung_programs`), with its template
+/// parameters (`{"domain": "gardening", "pool": "energy"}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RungProgramUse {
+    /// Library program id.
+    pub program: String,
+    /// Template parameter values, each `[a-z0-9_]`.
+    #[serde(default)]
+    pub params: BTreeMap<String, String>,
+}
+
+impl RungProgramUse {
+    /// The validated program this use names.
+    pub fn build(&self) -> Result<SkeletonLadderProgram, String> {
+        instantiate(&self.program, &self.params)
+    }
+}
+
+fn raw(id: &str) -> Result<&'static str, String> {
+    LIBRARY
         .iter()
         .find(|(k, _)| *k == id)
-        .ok_or_else(|| format!("no library program '{id}'"))?;
-    let p = SkeletonLadderProgram::from_json(raw)?;
+        .map(|(_, r)| *r)
+        .ok_or_else(|| format!("no library program '{id}'"))
+}
+
+/// The `{name}` placeholders in a program's text. JSON's own braces are followed by
+/// whitespace or a quote, so only `{` + `[a-z_]+` + `}` counts.
+#[must_use]
+pub fn placeholders(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        rest = &rest[start + 1..];
+        let len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_lowercase() || *b == b'_')
+            .count();
+        if len > 0 && rest.as_bytes().get(len) == Some(&b'}') {
+            out.insert(String::from(&rest[..len]));
+        }
+    }
+    out
+}
+
+/// Whether library program `id` takes template parameters.
+#[must_use]
+pub fn is_template(id: &str) -> bool {
+    raw(id).is_ok_and(|r| !placeholders(r).is_empty())
+}
+
+/// Parses and validates library program `id` with `params` filled in. Every placeholder needs
+/// a value, every value must be used, and values are `[a-z0-9_]`; the program's `program_id`
+/// must equal `id`.
+pub fn instantiate(
+    id: &str,
+    params: &BTreeMap<String, String>,
+) -> Result<SkeletonLadderProgram, String> {
+    let mut text = String::from(raw(id)?);
+    let wanted = placeholders(&text);
+    for (name, value) in params {
+        if !wanted.contains(name) {
+            return Err(format!("library program '{id}' has no parameter '{name}'"));
+        }
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(format!("parameter {name}='{value}' must be [a-z0-9_]"));
+        }
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    if let Some(missing) = wanted.iter().find(|n| !params.contains_key(*n)) {
+        return Err(format!(
+            "library program '{id}' needs parameter '{missing}'"
+        ));
+    }
+    let p = SkeletonLadderProgram::from_json(&text)?;
     if p.program_id != id {
         return Err(format!(
             "library program '{id}' declares program_id '{}'",
@@ -59,6 +150,11 @@ pub fn program(id: &str) -> Result<SkeletonLadderProgram, String> {
         ));
     }
     Ok(p)
+}
+
+/// Parses and validates parameterless library program `id`.
+pub fn program(id: &str) -> Result<SkeletonLadderProgram, String> {
+    instantiate(id, &BTreeMap::new())
 }
 
 /// Every skeleton or policy tag the program reads, in contacts and fill-ins.

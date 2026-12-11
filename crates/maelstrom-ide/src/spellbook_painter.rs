@@ -624,6 +624,41 @@ impl SpellbookPainter {
                                     Color32::WHITE,
                                 );
                             }
+                            LadderCoil::Ctu {
+                                counter_tag,
+                                preset,
+                            } => {
+                                ui.painter().text(
+                                    pos2(coil_x, rung_y),
+                                    Align2::CENTER_CENTER,
+                                    format!("-[CTU: {preset}]-"),
+                                    FontId::monospace(9.0),
+                                    Color32::from_rgb(0x00, 0xD2, 0xD3),
+                                );
+                                ui.painter().text(
+                                    pos2(coil_x, rung_y - 8.0),
+                                    Align2::CENTER_BOTTOM,
+                                    counter_tag,
+                                    FontId::monospace(8.0),
+                                    Color32::WHITE,
+                                );
+                            }
+                            LadderCoil::Res { counter_tag } => {
+                                ui.painter().text(
+                                    pos2(coil_x, rung_y),
+                                    Align2::CENTER_CENTER,
+                                    "-(RES)-",
+                                    FontId::monospace(9.0),
+                                    Color32::from_rgb(0x00, 0xD2, 0xD3),
+                                );
+                                ui.painter().text(
+                                    pos2(coil_x, rung_y - 8.0),
+                                    Align2::CENTER_BOTTOM,
+                                    counter_tag,
+                                    FontId::monospace(8.0),
+                                    Color32::WHITE,
+                                );
+                            }
                         }
                     }
                 }

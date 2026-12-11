@@ -35,8 +35,7 @@
   ],
   "silver_chest_policy": {
     "max_retries": 2,
-    "current_attempts": 0,
-    "cooldown_ttl_seconds": 300
+    "cooldown_ms": 300000
   },
   "provenance": {
     "status": "unverified",

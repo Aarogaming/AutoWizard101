@@ -142,6 +142,13 @@ pub enum LadderCoil {
         preset_ms: f64,
         accumulated_ms: f64,
     },
+    /// Count Up `-[CTU]-`: adds 1 to `<counter>.ACC` on each scan where the rung goes from
+    /// de-energized to energized (a rising edge, remembered in `<counter>.CU`), and sets
+    /// `<counter>.DN` once `.ACC >= preset`. A rung that stays energized counts once.
+    Ctu { counter_tag: String, preset: f64 },
+    /// Reset `-(RES)-`: zeroes `<counter>.ACC` and `<counter>.DN` while the rung is energized.
+    /// Rungs flush in program order, so a reset placed after a count wins in the same scan.
+    Res { counter_tag: String },
 }
 
 /// Evaluation result of a single ladder rung execution.
@@ -225,6 +232,35 @@ impl LadderRung {
                     let done = if accum >= *preset_ms { 1.0 } else { 0.0 };
                     updated_tags.insert(format!("{timer_tag}.ACC"), accum);
                     updated_tags.insert(format!("{timer_tag}.DN"), done);
+                }
+                LadderCoil::Ctu {
+                    counter_tag,
+                    preset,
+                } => {
+                    let was = tags
+                        .get(&format!("{counter_tag}.CU"))
+                        .is_some_and(|v| *v > 0.5);
+                    let mut acc = tags
+                        .get(&format!("{counter_tag}.ACC"))
+                        .copied()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                    if energized && !was {
+                        acc += 1.0;
+                    }
+                    let done = if acc >= *preset { 1.0 } else { 0.0 };
+                    updated_tags.insert(
+                        format!("{counter_tag}.CU"),
+                        if energized { 1.0 } else { 0.0 },
+                    );
+                    updated_tags.insert(format!("{counter_tag}.ACC"), acc);
+                    updated_tags.insert(format!("{counter_tag}.DN"), done);
+                }
+                LadderCoil::Res { counter_tag } => {
+                    if energized {
+                        updated_tags.insert(format!("{counter_tag}.ACC"), 0.0);
+                        updated_tags.insert(format!("{counter_tag}.DN"), 0.0);
+                    }
                 }
             }
         }

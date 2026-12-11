@@ -241,6 +241,7 @@ impl EngineFamilyProfiler {
             activity_mounts: Vec::new(),
             policy_mounts: Vec::new(),
             condition_mounts: Vec::new(),
+            rung_programs: Vec::new(),
         };
         starter_lexicon.validate()?;
 

@@ -28,12 +28,12 @@ fn w101_policy_tags() -> std::collections::BTreeMap<String, f64> {
 #[test]
 fn w101_policies_become_tags_and_runtime_counters_stay_out() {
     let tags = w101_policy_tags();
-    assert_eq!(
-        tags.get("/policy/gardening#min_energy_reserve"),
-        Some(&10.0)
-    );
+    // The pack's own key names map onto the neutral keys library programs read.
+    assert_eq!(tags.get("/policy/gardening#min_reserve"), Some(&10.0));
+    assert!(!tags.contains_key("/policy/gardening#min_energy_reserve"));
+    assert_eq!(tags.get("/policy/bazaar#max_cap"), Some(&500_000.0));
+    assert_eq!(tags.get("/policy/fishing#min_reserve"), Some(&3.0));
     assert_eq!(tags.get("/policy/gardening#auto_cure_pests"), Some(&1.0));
-    assert_eq!(tags.get("/policy/bazaar#max_gold_cap"), Some(&500_000.0));
     assert_eq!(tags.get("/policy/silver_chest#max_retries"), Some(&2.0));
     // A counter stored beside the policy is state, not a threshold.
     assert!(!tags.contains_key("/policy/silver_chest#current_attempts"));
@@ -117,4 +117,20 @@ fn malformed_policy_mounts_are_refused() {
     assert!(spec(&base.replace("t.json", "../t.json"))
         .validate()
         .is_err());
+}
+
+#[test]
+fn a_rename_must_name_a_mounted_key_stay_neutral_and_not_collide() {
+    let doc: serde_json::Value =
+        serde_json::from_str(r#"{ "policy": { "floor": 3, "min_reserve": 4 } }"#).unwrap();
+    let with = |rename: &str| {
+        spec(&format!(
+            r#"{{ "mount_id": "t", "source": "t.json", "object": "/policy", "domain": "d", "rename": {rename}, "status": "Candidate" }}"#
+        ))
+    };
+    let ok = policy_tags(&with(r#"{ "floor": "min_floor" }"#), &doc).expect("rename");
+    assert!(ok.iter().any(|(n, v)| n == "/policy/d#min_floor" && *v == 3.0));
+    assert!(policy_tags(&with(r#"{ "absent": "x" }"#), &doc).is_err());
+    assert!(policy_tags(&with(r#"{ "floor": "min_reserve" }"#), &doc).is_err());
+    assert!(with(r#"{ "floor": "Bad Key" }"#).validate().is_err());
 }

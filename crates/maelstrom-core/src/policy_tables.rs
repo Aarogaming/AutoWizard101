@@ -15,7 +15,7 @@
 //! thresholds and are skipped; a `keys` list restricts the mount to named leaves, which keeps
 //! runtime counters stored beside a policy (`current_attempts`) out of it.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -63,6 +63,10 @@ pub struct PolicyMountSpec {
     /// When non-empty, only these (dotted) leaves are mounted, and each must exist.
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Pack key to the neutral key a library program reads (`min_energy_reserve` ->
+    /// `min_reserve`). Unlisted keys keep their pack name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rename: BTreeMap<String, String>,
     /// Qualification trust status of the mapping.
     pub status: BindingStatus,
 }
@@ -82,6 +86,16 @@ impl PolicyMountSpec {
         }
         if !self.object.starts_with('/') {
             return Err(format!("policy mount '{m}' object must be a JSON pointer"));
+        }
+        if let Some((from, to)) = self.rename.iter().find(|(_, to)| {
+            to.is_empty()
+                || !to
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        }) {
+            return Err(format!(
+                "policy mount '{m}' renames '{from}' to '{to}', not [a-z0-9_]"
+            ));
         }
         if self.domain.is_empty()
             || !self
@@ -157,11 +171,26 @@ pub fn policy_tags(spec: &PolicyMountSpec, doc: &Value) -> Result<Vec<(String, f
     if leaves.len() > MAX_POLICY_LEAVES {
         return Err(format!("policy mount '{m}': {} leaves", leaves.len()));
     }
+    if let Some(missing) = spec
+        .rename
+        .keys()
+        .find(|k| !leaves.iter().any(|(l, _)| l == *k))
+    {
+        return Err(format!(
+            "policy mount '{m}' renames '{missing}', which it does not mount"
+        ));
+    }
     let path = spec.path();
-    Ok(leaves
-        .into_iter()
-        .map(|(k, v)| (skeleton_tag_name(&path, &k), v))
-        .collect())
+    let mut names = BTreeSet::new();
+    let mut out = Vec::with_capacity(leaves.len());
+    for (k, v) in leaves {
+        let key = spec.rename.get(&k).cloned().unwrap_or(k);
+        if !names.insert(key.clone()) {
+            return Err(format!("policy mount '{m}' yields key '{key}' twice"));
+        }
+        out.push((skeleton_tag_name(&path, &key), v));
+    }
+    Ok(out)
 }
 
 /// [`policy_tags`] over one policy object in a raw pack file, for an adapter that embeds its
@@ -178,7 +207,58 @@ pub fn policy_tags_from_json(
         object: String::from(object),
         domain: String::from(domain),
         keys: Vec::new(),
+        rename: BTreeMap::new(),
         status: BindingStatus::Candidate,
     };
     policy_tags(&spec, &doc)
+}
+
+/// One policy object read straight from a pack file by the adapter that owns it, so an
+/// adapter's defaults come from the pack instead of repeating its numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackPolicy {
+    values: BTreeMap<String, f64>,
+}
+
+impl PackPolicy {
+    /// The numeric and boolean leaves of the object at JSON pointer `object` in `raw`.
+    pub fn parse(raw: &str, object: &str) -> Result<Self, String> {
+        let prefix = format!("{POLICY_ROOT}/pack#");
+        let values = policy_tags_from_json(raw, object, "pack")?
+            .into_iter()
+            .filter_map(|(n, v)| {
+                n.strip_prefix(prefix.as_str())
+                    .map(|k| (String::from(k), v))
+            })
+            .collect();
+        Ok(Self { values })
+    }
+
+    /// A numeric leaf.
+    pub fn number(&self, key: &str) -> Result<f64, String> {
+        self.values
+            .get(key)
+            .copied()
+            .ok_or_else(|| format!("policy has no '{key}'"))
+    }
+
+    /// A whole, non-negative leaf that fits in `u32`.
+    pub fn whole(&self, key: &str) -> Result<u32, String> {
+        let v = self.number(key)?;
+        // `f64::fract` needs std; a round trip through u32 checks wholeness in no_std.
+        let w = v as u32;
+        if !(0.0..=f64::from(u32::MAX)).contains(&v) || f64::from(w) != v {
+            return Err(format!("policy '{key}' is {v}, not a whole count"));
+        }
+        Ok(w)
+    }
+
+    /// A boolean leaf (stored as 1 or 0).
+    pub fn flag(&self, key: &str) -> Result<bool, String> {
+        match self.number(key)? {
+            1.0 => Ok(true),
+            0.0 => Ok(false),
+            v => Err(format!("policy '{key}' is {v}, not a flag")),
+        }
+    }
 }

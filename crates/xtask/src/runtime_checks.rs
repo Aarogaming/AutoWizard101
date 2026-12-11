@@ -211,20 +211,29 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
                 policy_tags(p, &doc).map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
             policy.extend(tags.into_iter().map(|(name, _)| name));
         }
-        // Every library program loads; report which ones this pack can feed.
+        // Every program the pack declares builds, and the pack supplies all of its inputs.
         let world = ShadowEcsWorld::from_pack(&lexicon)
             .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        let has_path = |path: &str| world.entity_by_path(path).is_some();
         let mut runs = Vec::new();
-        for (id, _) in rung_library::LIBRARY {
-            let program = rung_library::program(id)?;
-            let unmet = rung_library::unmet_inputs(
-                &program,
-                |path| world.entity_by_path(path).is_some(),
-                &policy,
-            );
-            if unmet.is_empty() {
-                runs.push(*id);
+        for use_ in &lexicon.rung_programs {
+            let program = use_
+                .build()
+                .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+            let unmet = rung_library::unmet_inputs(&program, has_path, &policy);
+            if !unmet.is_empty() {
+                return Err(format!(
+                    "{}: rung program '{}' {:?} lacks inputs {unmet:?}",
+                    lexicon_path.display(),
+                    use_.program,
+                    use_.params
+                ));
             }
+            runs.push(format!(
+                "{}{:?}",
+                use_.program,
+                use_.params.values().collect::<Vec<_>>()
+            ));
         }
         eprintln!(
             "rung-library: {} runs {runs:?}",

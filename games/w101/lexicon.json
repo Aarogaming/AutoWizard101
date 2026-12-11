@@ -428,11 +428,20 @@
       "status": "Candidate"
     }
   ],
+  "rung_programs": [
+    { "program": "vitals_recovery" },
+    { "program": "retry_lockout", "params": { "domain": "silver_chest" } },
+    { "program": "resource_reserve", "params": { "domain": "gardening", "pool": "energy" } },
+    { "program": "resource_reserve", "params": { "domain": "fishing", "pool": "energy" } },
+    { "program": "resource_reserve", "params": { "domain": "bazaar", "pool": "currency" } },
+    { "program": "resource_cap", "params": { "domain": "bazaar", "pool": "currency" } }
+  ],
   "policy_mounts": [
+    { "mount_id": "w101.policy.fishing", "source": "fishing_catalog.json", "object": "/fishing_policy", "domain": "fishing", "rename": { "min_energy_reserve": "min_reserve" }, "status": "Candidate" },
     { "mount_id": "w101.policy.vitals", "source": "vitals_policy.json", "object": "/vitals_policy", "domain": "vitals", "status": "Candidate" },
-    { "mount_id": "w101.policy.gardening", "source": "gardening_and_bazaar_catalog.json", "object": "/gardening_policy", "domain": "gardening", "status": "Candidate" },
-    { "mount_id": "w101.policy.bazaar", "source": "gardening_and_bazaar_catalog.json", "object": "/bazaar_policy", "domain": "bazaar", "status": "Candidate" },
-    { "mount_id": "w101.policy.silver_chest", "source": "pet_and_chest_catalog.json", "object": "/silver_chest_policy", "domain": "silver_chest", "keys": ["max_retries", "cooldown_ttl_seconds"], "status": "Candidate" }
+    { "mount_id": "w101.policy.gardening", "source": "gardening_and_bazaar_catalog.json", "object": "/gardening_policy", "domain": "gardening", "rename": { "min_energy_reserve": "min_reserve" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.bazaar", "source": "gardening_and_bazaar_catalog.json", "object": "/bazaar_policy", "domain": "bazaar", "rename": { "min_gold_reserve": "min_reserve", "max_gold_cap": "max_cap" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.silver_chest", "source": "pet_and_chest_catalog.json", "object": "/silver_chest_policy", "domain": "silver_chest", "status": "Candidate" }
   ],
   "activity_mounts": [
     { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" },

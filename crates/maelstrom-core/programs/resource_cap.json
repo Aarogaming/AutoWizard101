@@ -1,0 +1,23 @@
+{
+  "program_id": "resource_cap",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "gather or sell only while the pool is under the pack's cap",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/resources/{pool}#obs.res.amount", "op": "Less", "other": "/policy/{domain}#max_cap" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.gather" } } ]
+    }
+  ],
+  "card_coils": [
+    {
+      "coil_tag": "card.{domain}.gather",
+      "card_id": "gather_resource",
+      "fill_ins": {
+        "amount": { "kind": "tag", "tag": "/ui/hud/resources/{pool}#obs.res.amount" },
+        "cap": { "kind": "tag", "tag": "/policy/{domain}#max_cap" }
+      }
+    }
+  ]
+}

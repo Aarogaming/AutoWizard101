@@ -1,0 +1,23 @@
+{
+  "program_id": "resource_reserve",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "spend or buy only while the pool stays at or above the pack's reserve",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/resources/{pool}#obs.res.amount", "op": "GreaterEqual", "other": "/policy/{domain}#min_reserve" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.spend" } } ]
+    }
+  ],
+  "card_coils": [
+    {
+      "coil_tag": "card.{domain}.spend",
+      "card_id": "spend_resource",
+      "fill_ins": {
+        "amount": { "kind": "tag", "tag": "/ui/hud/resources/{pool}#obs.res.amount" },
+        "reserve": { "kind": "tag", "tag": "/policy/{domain}#min_reserve" }
+      }
+    }
+  ]
+}

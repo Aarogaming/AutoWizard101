@@ -146,6 +146,9 @@ impl SkeletonLadderProgram {
                         tag
                     }
                     LadderCoil::Ton { timer_tag, .. } => timer_tag,
+                    LadderCoil::Ctu { counter_tag, .. } | LadderCoil::Res { counter_tag } => {
+                        counter_tag
+                    }
                 };
                 if tag.trim().is_empty() || is_input_tag(tag) {
                     return Err(format!(

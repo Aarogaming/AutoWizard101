@@ -384,17 +384,47 @@ pub struct GardeningPolicy {
     pub preserve_pixies: bool,
 }
 
-impl Default for GardeningPolicy {
-    fn default() -> Self {
+/// W101's gardening and bazaar catalog, the pack file itself
+/// (`games/w101/gardening_and_bazaar_catalog.json`): the one source of [`GardeningPolicy`] and
+/// `BazaarPolicy` defaults, also mounted as `/policy/gardening` and `/policy/bazaar` tags for
+/// the neutral `resource_band` rung program.
+pub const PACK_GARDEN_BAZAAR_CATALOG: &str =
+    include_str!("../../../games/w101/gardening_and_bazaar_catalog.json");
+
+impl GardeningPolicy {
+    /// The policy read from a catalog's `/gardening_policy`. Errors on a missing or ill-typed key.
+    pub fn from_pack_policy(raw: &str) -> Result<Self, alloc::string::String> {
+        let p = maelstrom_core::policy_tables::PackPolicy::parse(raw, "/gardening_policy")?;
+        Ok(Self {
+            min_energy_reserve: p.whole("min_energy_reserve")?,
+            prefer_aoe_threshold: p.whole("prefer_aoe_threshold")? as usize,
+            auto_harvest_mature: p.flag("auto_harvest_mature")?,
+            auto_harvest_elder: p.flag("auto_harvest_elder")?,
+            auto_cure_pests: p.flag("auto_cure_pests")?,
+            auto_satisfy_needs: p.flag("auto_satisfy_needs")?,
+            preserve_pixies: p.flag("preserve_pixies")?,
+        })
+    }
+
+    /// A policy that spends nothing and automates nothing.
+    fn idle() -> Self {
         Self {
-            min_energy_reserve: 10,
-            prefer_aoe_threshold: 3,
-            auto_harvest_mature: true,
-            auto_harvest_elder: true,
-            auto_cure_pests: true,
-            auto_satisfy_needs: true,
+            min_energy_reserve: u32::MAX,
+            prefer_aoe_threshold: usize::MAX,
+            auto_harvest_mature: false,
+            auto_harvest_elder: false,
+            auto_cure_pests: false,
+            auto_satisfy_needs: false,
             preserve_pixies: true,
         }
+    }
+}
+
+impl Default for GardeningPolicy {
+    /// The W101 pack's policy; if the embedded file ever fails to parse, nothing is spent or
+    /// automated rather than acting on guessed numbers.
+    fn default() -> Self {
+        Self::from_pack_policy(PACK_GARDEN_BAZAAR_CATALOG).unwrap_or_else(|_| Self::idle())
     }
 }
 

@@ -169,11 +169,14 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("obs.ui.dialogue_open", NativeNamespace::Obs),
     ("obs.nav.bearing_candidate", NativeNamespace::Obs),
     ("obs.audio.cue_triggered", NativeNamespace::Obs),
+    ("obs.activity.failed", NativeNamespace::Obs),
+    ("obs.activity.succeeded", NativeNamespace::Obs),
     ("obs.arena.round", NativeNamespace::Obs),
     ("obs.arena.action_points", NativeNamespace::Obs),
     ("obs.res.defence_ratio", NativeNamespace::Obs),
     ("obs.res.progression_ratio", NativeNamespace::Obs),
     ("obs.res.special_ratio", NativeNamespace::Obs),
+    ("obs.res.amount", NativeNamespace::Obs),
     // 4. backend.* (11 keys — Marionette Process / Save plane)
     ("backend.vital.health_ratio", NativeNamespace::Backend),
     ("backend.vital.secondary_ratio", NativeNamespace::Backend),
@@ -339,7 +342,7 @@ pub enum SkeletonPreset {
     /// Character or save-slot picker before play (`/ui/session_select`: `slots`, `confirm`).
     SessionSelect,
     /// Secondary resource bars beside the vitals (`/ui/hud/resources`: `defence`,
-    /// `progression`, `special`), read as ratios like the vitals.
+    /// `progression`, `special` as ratios; `energy`, `currency` as amounts).
     ResourcePools,
 }
 
@@ -594,6 +597,10 @@ pub struct GameLexiconPack {
     /// `requires_functions` (`crate::function_conditions`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub condition_mounts: Vec<crate::function_conditions::ConditionMountSpec>,
+    /// Library decision programs this pack runs, with their template parameters
+    /// (`crate::rung_library`). The pack check builds each and requires its inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rung_programs: Vec<crate::rung_library::RungProgramUse>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
@@ -2078,7 +2085,8 @@ impl ShadowEcsWorld {
             SkeletonPreset::ResourcePools => {
                 self.ensure_node("/ui/hud", &["ui.layer.hud"], None)?;
                 self.ensure_node("/ui/hud/resources", &["ui.widget.list"], None)?;
-                for pool in ["defence", "progression", "special"] {
+                // `energy` and `currency` hold amounts (`obs.res.amount`), the others ratios.
+                for pool in ["defence", "progression", "special", "energy", "currency"] {
                     self.ensure_node(
                         &format!("/ui/hud/resources/{pool}"),
                         &["ui.widget.bar"],

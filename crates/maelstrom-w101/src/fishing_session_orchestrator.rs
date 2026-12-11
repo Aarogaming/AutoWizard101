@@ -138,7 +138,7 @@ pub struct FishingOrchestratorConfig {
     pub pond: PondSurface,
     /// Active fishing lure spell.
     pub active_lure: FishingSpell,
-    /// Minimum energy threshold required to initiate fishing (default: 3).
+    /// Minimum energy threshold required to initiate fishing (pack `fishing_policy.min_energy_reserve`).
     pub min_energy_threshold: u32,
     /// Maximum allowed reflex latency in ms to be classified as sub-150ms reflex (default: 150.0).
     pub max_reflex_latency_ms: f64,
@@ -166,12 +166,24 @@ pub struct FishingOrchestratorConfig {
     pub screen_radius_px: f64,
 }
 
+/// W101's fishing catalog, the pack file itself (`games/w101/fishing_catalog.json`): the one source
+/// of the energy floor, also mounted as `/policy/fishing` for the neutral `resource_band` program.
+pub const PACK_FISHING_CATALOG: &str = include_str!("../../../games/w101/fishing_catalog.json");
+
+/// The pack's fishing energy floor. If the embedded file ever fails to parse it is unreachable,
+/// so no cast starts on a guessed threshold.
+fn pack_min_energy() -> u32 {
+    maelstrom_core::policy_tables::PackPolicy::parse(PACK_FISHING_CATALOG, "/fishing_policy")
+        .and_then(|p| p.whole("min_energy_reserve"))
+        .unwrap_or(u32::MAX)
+}
+
 impl Default for FishingOrchestratorConfig {
     fn default() -> Self {
         Self {
             pond: PondSurface::commons_pond(),
             active_lure: FishingSpell::minor_lure(1, FishSchool::Fire),
-            min_energy_threshold: 3,
+            min_energy_threshold: pack_min_energy(),
             max_reflex_latency_ms: 150.0,
             cast_timeout_s: 30.0,
             flight_time_s: 0.65,

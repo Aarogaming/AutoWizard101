@@ -555,3 +555,18 @@ fn test_installed_minigame_dll_coverage() {
         AutomationPriorityTier::Tier2ViableFallback
     );
 }
+
+#[test]
+fn silver_chest_policy_defaults_come_from_the_pack() {
+    use maelstrom_w101::minigame_domain::PACK_CHEST_CATALOG;
+    let pack = SilverChestPolicy::from_pack_policy(PACK_CHEST_CATALOG).expect("pack");
+    assert_eq!(SilverChestPolicy::default(), pack);
+    assert_eq!((pack.max_retries, pack.cooldown_ttl_seconds), (2, 300));
+    for bad in [
+        r#"{ "silver_chest_policy": { "max_retries": 2 } }"#,
+        r#"{ "silver_chest_policy": { "max_retries": 1.5, "cooldown_ms": 1000 } }"#,
+        r#"{ "silver_chest_policy": { "max_retries": -1, "cooldown_ms": 1000 } }"#,
+    ] {
+        assert!(SilverChestPolicy::from_pack_policy(bad).is_err(), "{bad}");
+    }
+}

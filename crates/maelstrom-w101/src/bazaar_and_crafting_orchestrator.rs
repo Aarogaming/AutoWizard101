@@ -224,14 +224,31 @@ pub struct BazaarPolicy {
     pub max_batch_size: u32,
 }
 
+impl BazaarPolicy {
+    /// The policy read from a catalog's `/bazaar_policy`. Errors on a missing or ill-typed key.
+    pub fn from_pack_policy(raw: &str) -> Result<Self, alloc::string::String> {
+        let p = maelstrom_core::policy_tables::PackPolicy::parse(raw, "/bazaar_policy")?;
+        Ok(Self {
+            min_gold_reserve: p.whole("min_gold_reserve")?,
+            max_gold_cap: p.whole("max_gold_cap")?,
+            max_reagent_stockpile: p.whole("max_reagent_stockpile")?,
+            max_batch_size: p.whole("max_batch_size")?,
+        })
+    }
+}
+
 impl Default for BazaarPolicy {
+    /// The W101 pack's policy (`gardening_and_bazaar_catalog.json`). If the embedded file ever
+    /// fails to parse, nothing is bought, sold or liquidated: the reserve is unreachable, the
+    /// cap and batch are zero.
     fn default() -> Self {
-        Self {
-            min_gold_reserve: 5_000,
-            max_gold_cap: 500_000,
-            max_reagent_stockpile: 150,
-            max_batch_size: 100,
-        }
+        Self::from_pack_policy(crate::gardening_session_orchestrator::PACK_GARDEN_BAZAAR_CATALOG)
+            .unwrap_or(Self {
+                min_gold_reserve: u32::MAX,
+                max_gold_cap: 0,
+                max_reagent_stockpile: u32::MAX,
+                max_batch_size: 0,
+            })
     }
 }
 

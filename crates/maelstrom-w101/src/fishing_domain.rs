@@ -182,11 +182,21 @@ impl FishingSpell {
     }
 }
 
+/// The fishing policy as the pack stores it (`fishing_catalog.json` `fishing_policy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FishingPackPolicy {
+    /// Energy that must remain before a cast starts.
+    pub min_energy_reserve: u32,
+}
+
 /// Externalizable W101 fishing spell & lure catalog (`games/w101/fishing_catalog.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FishingCatalogPack {
     pub schema_version: u32,
     pub workspace_id: String,
+    /// Maelstrom's fishing policy (read back by `FishingOrchestratorConfig::default`).
+    pub fishing_policy: FishingPackPolicy,
     pub spells: alloc::vec::Vec<FishingSpell>,
     /// Where each field comes from (see `crate::catalog_provenance`).
     #[serde(default)]
@@ -233,9 +243,18 @@ impl FishingCatalogPack {
         Self {
             schema_version: 1,
             workspace_id: String::from("w101"),
+            fishing_policy: FishingPackPolicy {
+                min_energy_reserve:
+                    crate::fishing_session_orchestrator::FishingOrchestratorConfig::default()
+                        .min_energy_threshold,
+            },
             spells,
             // Spell names, kinds and energy costs have no recorded source.
             provenance: crate::catalog_provenance::CatalogProvenance::unverified()
+                .field(
+                    "fishing_policy",
+                    crate::catalog_provenance::MAELSTROM_POLICY,
+                )
                 .field("spells", crate::catalog_provenance::UNSOURCED),
         }
     }

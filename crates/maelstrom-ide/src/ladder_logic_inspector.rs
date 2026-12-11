@@ -733,6 +733,44 @@ impl LadderLogicInspector {
                             if dn { ENERGIZED_GREEN } else { Color32::GRAY },
                         );
                     }
+                    LadderCoil::Ctu {
+                        counter_tag,
+                        preset,
+                    } => {
+                        // -[CTU]-: rising-edge count against a preset.
+                        let acc = state
+                            .simulated_tags
+                            .get(&format!("{counter_tag}.ACC"))
+                            .copied()
+                            .unwrap_or(0.0);
+                        painter.text(
+                            pos2(coil_x, rung_y - 8.0),
+                            Align2::CENTER_BOTTOM,
+                            format!("CTU {counter_tag}"),
+                            FontId::proportional(9.0),
+                            Color32::WHITE,
+                        );
+                        painter.text(
+                            pos2(coil_x, rung_y + 6.0),
+                            Align2::CENTER_TOP,
+                            format!("{acc:.0}/{preset:.0}"),
+                            FontId::proportional(8.5),
+                            if acc >= *preset {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
+                        );
+                    }
+                    LadderCoil::Res { counter_tag } => {
+                        painter.text(
+                            pos2(coil_x, rung_y - 8.0),
+                            Align2::CENTER_BOTTOM,
+                            format!("RES {counter_tag}"),
+                            FontId::proportional(9.0),
+                            Color32::WHITE,
+                        );
+                    }
                 }
             }
         }

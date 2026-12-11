@@ -25,7 +25,10 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
         capability: "w101.pets.pavilion-training",
         inputs: &["pet-state", "observations"],
         outputs: &["input-events"],
-        subscribes: &[maelstrom_core::data_service::DataTopic::Actions, maelstrom_core::data_service::DataTopic::Resources],
+        subscribes: &[
+            maelstrom_core::data_service::DataTopic::Actions,
+            maelstrom_core::data_service::DataTopic::Resources,
+        ],
         publishes: &[],
     }],
     calls: &[],
@@ -152,7 +155,7 @@ pub struct PetAndChestCatalogPack {
     pub workspace_id: String,
     pub dance_arrows: Vec<DanceArrowBinding>,
     pub affinity_bonuses: Vec<SnackAffinityBonus>,
-    pub silver_chest_policy: crate::minigame_domain::SilverChestPolicy,
+    pub silver_chest_policy: crate::minigame_domain::SilverChestPackPolicy,
     /// Where each field comes from (see `crate::catalog_provenance`).
     #[serde(default)]
     pub provenance: crate::catalog_provenance::CatalogProvenance,
@@ -196,7 +199,7 @@ impl PetAndChestCatalogPack {
                     bonus_xp: SnackAffinity::Indifferent.bonus_xp(),
                 },
             ],
-            silver_chest_policy: crate::minigame_domain::SilverChestPolicy::default(),
+            silver_chest_policy: (&crate::minigame_domain::SilverChestPolicy::default()).into(),
             provenance: crate::catalog_provenance::CatalogProvenance::unverified()
                 .source(
                     "win32-virtual-keys",

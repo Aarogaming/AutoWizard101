@@ -479,7 +479,8 @@ pub enum LemuriaItemKind {
 ///
 /// `max_retries` is exhausted by that many failures, so the default of 2 allows two attempts in total (it matches
 /// "fails twice", not one attempt plus two retries). The onboarding page's cooldown table of coordinates is not
-/// implemented: only `cooldown_ttl_seconds` is carried, and `record_failure` returns `true` at the cap.
+/// implemented: only `cooldown_ttl_seconds` is carried (the pack's `cooldown_ms` / 1000), and `record_failure`
+/// returns `true` at the cap.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SilverChestPolicy {
     pub max_retries: u32,
@@ -487,17 +488,66 @@ pub struct SilverChestPolicy {
     pub cooldown_ttl_seconds: u32,
 }
 
-impl Default for SilverChestPolicy {
-    fn default() -> Self {
+/// The silver-chest policy as the pack stores it (`pet_and_chest_catalog.json`
+/// `silver_chest_policy`): a retry cap and a cooldown, no runtime counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SilverChestPackPolicy {
+    /// Failed attempts allowed before lockout.
+    pub max_retries: u32,
+    /// Lockout length in milliseconds.
+    pub cooldown_ms: u32,
+}
+
+impl From<&SilverChestPolicy> for SilverChestPackPolicy {
+    fn from(p: &SilverChestPolicy) -> Self {
         Self {
-            max_retries: 2,
-            current_attempts: 0,
-            cooldown_ttl_seconds: 300,
+            max_retries: p.max_retries,
+            cooldown_ms: p.cooldown_ttl_seconds.saturating_mul(1000),
         }
     }
 }
 
+/// W101's silver-chest policy: the pack file itself (`games/w101/pet_and_chest_catalog.json`,
+/// `/silver_chest_policy`), also mounted as `/policy/silver_chest` tags for the neutral
+/// `retry_lockout` rung program. The cap and cooldown are read from it, never repeated here.
+pub const PACK_CHEST_CATALOG: &str = include_str!("../../../games/w101/pet_and_chest_catalog.json");
+
+impl Default for SilverChestPolicy {
+    /// The W101 pack's policy. If the embedded file ever fails to parse, the cap is 0, so
+    /// `can_retry` is false and no chest is attempted on a guessed limit.
+    fn default() -> Self {
+        Self::from_pack_policy(PACK_CHEST_CATALOG).unwrap_or_else(|_| Self::new(0, 0))
+    }
+}
+
 impl SilverChestPolicy {
+    /// The policy read from a catalog's `/silver_chest_policy` (`max_retries`, `cooldown_ms`).
+    /// Errors if a key is missing, negative or not a whole number.
+    pub fn from_pack_policy(raw: &str) -> Result<Self, String> {
+        let tags = maelstrom_core::policy_tables::policy_tags_from_json(
+            raw,
+            "/silver_chest_policy",
+            "silver_chest",
+        )?;
+        let get = |key: &str| -> Result<u32, String> {
+            let name =
+                maelstrom_core::native_lexicon::skeleton_tag_name("/policy/silver_chest", key);
+            let v = tags
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| *v)
+                .ok_or_else(|| alloc::format!("silver chest policy has no '{key}'"))?;
+            // `f64::fract` needs std; a round trip through u32 checks wholeness in no_std.
+            let whole = v as u32;
+            if !(0.0..=f64::from(u32::MAX)).contains(&v) || f64::from(whole) != v {
+                return Err(alloc::format!("silver chest policy '{key}' is {v}"));
+            }
+            Ok(whole)
+        };
+        Ok(Self::new(get("max_retries")?, get("cooldown_ms")? / 1000))
+    }
+
     pub fn new(max_retries: u32, cooldown_ttl_seconds: u32) -> Self {
         Self {
             max_retries,

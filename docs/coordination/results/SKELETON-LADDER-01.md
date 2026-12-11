@@ -106,6 +106,16 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - Tests: `rung_library_tests` 2/2 (the program fires below the pack floor, not at it, and never on a missing reading), `policy_tables_tests` 3/3, W101 `vitals_recovery` 5/5 and `combat_farming` 7/7, platform `mpck` 5/5. verify-packs PASS, with W101 running `vitals_recovery`.
 - Not run live: no host scans rungs yet (the `deck_pipe_server.rs` handback).
 
+## Next commit: counter coil, silver-chest retries moved
+- `ladder_logic.rs`: `LadderCoil::Ctu` and `LadderCoil::Res`. `skeleton_ladder.rs` treats both as program-owned writes, and the two IDE painters draw them.
+- `rung_library.rs`: `{domain}` templates (`is_template`, `instantiate`) and `programs/retry_lockout.json`. `native_lexicon.rs`: `obs.activity.failed` and `obs.activity.succeeded`. The xtask reports template instances per policy domain.
+- W101: `pet_and_chest_catalog.json` `silver_chest_policy` becomes `max_retries` and `cooldown_ms` (300000); `SilverChestPolicy::default()` reads it (cap 0 if it fails to parse).
+
+## Next commit: gardening, bazaar and fishing move
+- `rung_library.rs`: named template parameters (`placeholders`, `instantiate(id, params)`), `RungProgramUse`; programs `resource_reserve` and `resource_cap`. `native_lexicon.rs`: `rung_programs` field, `obs.res.amount`, `energy` and `currency` pools. `policy_tables.rs`: mount `rename`, `PackPolicy`.
+- xtask: builds every declared program and fails on unmet inputs.
+- W101: `rung_programs` (5 uses), fishing policy mount, renames; `fishing_catalog.json` gains `fishing_policy`; gardening, bazaar and fishing defaults read the pack (`pack_policy_defaults_tests.rs`).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.
