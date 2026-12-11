@@ -248,9 +248,66 @@ pub fn generate_sqcf_markdown(
     )
 }
 
+/// Renders where each binding stands toward `Verified`, rebuilt from the trial receipts the
+/// host appends to `<data_root>/calibration_trials.jsonl`
+/// ([`maelstrom_core::calibration_restore`]). It is read from disk, so it survives host
+/// restarts, unlike the in-memory ledger. Returns a note, not an error, when no trial has run.
+pub fn calibration_progress_markdown(data_root: &std::path::Path) -> Result<String, String> {
+    use maelstrom_core::onboard_packet::PROMOTE_AFTER_PASSES;
+    let path = data_root.join("calibration_trials.jsonl");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(String::from(
+                "## Calibration progress\nNo trials recorded.\n",
+            ));
+        }
+        Err(e) => return Err(format!("read {}: {e}", path.display())),
+    };
+    let restored = maelstrom_core::calibration_restore::restore_from_receipts(&text);
+    let mut out = String::from(
+        "## Calibration progress\n| Binding | Status | Passes in a row | Failures in a row | Trials |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for (key, b) in &restored.bindings {
+        out.push_str(&format!(
+            "| `{key}` | {:?} | {}/{PROMOTE_AFTER_PASSES} | {} | {} |\n",
+            b.status, b.passes_in_a_row, b.failures_in_a_row, b.receipts
+        ));
+    }
+    if restored.skipped_lines > 0 {
+        out.push_str(&format!(
+            "\n{} receipt line(s) could not be read and were skipped.\n",
+            restored.skipped_lines
+        ));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibration_progress_is_rebuilt_from_receipts_on_disk() {
+        let dir =
+            std::env::temp_dir().join(format!("maelstrom-calib-progress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let none = calibration_progress_markdown(&dir).unwrap();
+        assert!(none.contains("No trials recorded"));
+        let line = r#"{"binding_key":"MoveForward","mode":"Calibrate","passes_in_a_row":2,"failures_in_a_row":0,"binding_status":"Provisional"}"#;
+        std::fs::write(
+            dir.join("calibration_trials.jsonl"),
+            format!("{line}\n{{torn\n"),
+        )
+        .unwrap();
+        let md = calibration_progress_markdown(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            md.contains("| `MoveForward` | Provisional | 2/3 | 0 | 1 |"),
+            "{md}"
+        );
+        assert!(md.contains("1 receipt line(s) could not be read"));
+    }
 
     #[test]
     fn autocalibrate_solves_kinematics_extracts_hud_and_emits_sqcf_record() {

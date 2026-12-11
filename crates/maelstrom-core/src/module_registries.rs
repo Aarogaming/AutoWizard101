@@ -27,6 +27,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::capability_token::REGISTRY,
     &crate::card_instance_tracker::REGISTRY,
     &crate::card_router::REGISTRY,
+    &crate::calibration_restore::REGISTRY,
     &crate::capture_clock::REGISTRY,
     &crate::look_servo::REGISTRY,
     &crate::prediction_ledger::REGISTRY,

@@ -65,6 +65,7 @@ the first fixture task below is now implemented and must not be duplicated.
 | [W101-UITREE-FACTS-RUST-01](tasks/W101-UITREE-FACTS-RUST-01.md) | `W101-COMBAT` | Codex: Rust provider for the W101 energy, gold, pip and round-result sensors (port of the Python UI-tree readers) |
 | [CORE-PREDICTION-WIRING-01](tasks/CORE-PREDICTION-WIRING-01.md) | `CORE-DELIVERY` | Codex: Calibrate trials and the deck host call the prediction ledger (expected effects grade trials; per-tick resolve and surprise) |
 | [CORE-LOOK-SERVO-CAPTURE-TIME-01](tasks/CORE-LOOK-SERVO-CAPTURE-TIME-01.md) | `CORE-DELIVERY` | Codex: readings stamped at capture on one clock; camera steering through the latency-compensated look servo |
+| [CORE-CALIBRATION-RESTORE-01](tasks/CORE-CALIBRATION-RESTORE-01.md) | `CORE-DELIVERY` | Codex: seed the host calibration ledger from its own trial receipts so a restart keeps streaks |
 
 Use the [task template](tasks/TEMPLATE.md) for another small assignment. The
 coordinator chooses priorities and records dependencies; making a new brief does
