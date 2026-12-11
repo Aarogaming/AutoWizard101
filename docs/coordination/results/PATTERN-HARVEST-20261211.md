@@ -246,6 +246,53 @@ a test-edit slot in `skeleton_ladder.rs`:
 
 Trying something live then becomes a rung change, the same artifact that ships.
 
+## Run 3 survivors
+
+Cells: `aw101.codex` × L3 (repetition) and L4 (frustration). The slice was 1,223 deduplicated owner
+messages. Messages matching stall, timeout, loading or backlog (54 messages over 18 days) were read in
+full, and the other clusters were sampled by count. Cross-checked with L7 (contradictions) and L10
+(adversarial), and against the code at `1347c040`.
+
+### P13. The client goes stale, and nothing keeps it alive
+
+**Repetition.** On four days the owner said a W101 client left idle times out or hangs on a loading
+screen: 11-09 ("needs to be restarted every so often"), 11-11 (routines should end at idle "so the
+system doesn't time us out"), 11-21 ("do online stuff … to keep the wizard from client-timeout") and
+11-23 ("the client goes stale, and it'll get caught in a forever loading screen").
+
+**Code at HEAD.** `ontology.rs:995` defines `AfkDisconnected`, and only a test calls it. No rung
+program, pack policy or card covers an idle timeout or a stuck loading screen. Parking between cards
+exists (`CompletionAction::HoldIdleOnGlass` is the default), so the "end at idle" half of the ask is
+met, but parking is not keeping alive.
+
+**Rung form.** A `session_keepalive` template: TON on input age fires a small native pulse
+(`card.hold_position`), and TON on the loading screen latches an alarm. Numbers come from
+`/policy/session` in the pack once they are measured; none are invented here.
+
+**L7 cross-check.** The owner's ask contains a restart, and AGENTS.md permits a client restart only in
+an authorized live session, never in unattended work. So the restart rung needs XIC
+`/policy/session#restart_authorized`, which an unattended run never sets. **L10 cross-check:** a keep-alive
+pulse can hide a stalled card, because the session looks active. So the pulse must not reset any
+`sys.card.*` progress tag, and the no-progress timer keeps running through it.
+Recorded as `PROP-SESSION-KEEPALIVE-01`.
+
+### Dropped this run
+
+- "Every routine should end at idle" (11-11): already the default completion,
+  `CompletionAction::HoldIdleOnGlass` in `executive_state.rs`.
+- "Find this button when the scale changes" (11-27, 12-02): `hud_scale.rs` already sweeps candidate
+  scales and fails closed on ambiguity, and `deck_pipe_server.rs` calls it. For W101 this needs pack
+  calibration data, not new code.
+- "Keep it lightweight" (about 15 messages) and "don't change my volume": already rules in AGENTS.md.
+
+### Register rows restated in rung form
+
+The eight older rows, `PROP-EXECUTIVE-OVERRIDE-01` through `PROP-DEFERRED-INVESTIGATION-01`, now say
+which rung decides, which tags it reads and which engine gap each needs. `PROP-RECORDING-LAYERS-01` is
+offline tooling and decides nothing. Codex had already taken all eight as proposed with sharper
+acceptance tests (`PROPOSED_CHANGES.md`, "Reconciliation with the committed December harvest"), and the
+rows cite them.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):

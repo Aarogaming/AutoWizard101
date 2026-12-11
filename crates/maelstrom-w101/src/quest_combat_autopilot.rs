@@ -56,7 +56,7 @@ use crate::world_topology_pack::WorldTopologyPack;
 /// One `autopilot_policy` value from the W101 pack (`games/w101/combat_policy.json`), or
 /// `closed` if the embedded file ever fails to parse. Each `closed` value disables the gate it
 /// feeds rather than acting on a guessed number.
-fn pack_autopilot(key: &str, closed: f64) -> f64 {
+pub(crate) fn pack_autopilot(key: &str, closed: f64) -> f64 {
     maelstrom_core::policy_tables::PackPolicy::parse(
         crate::combat_turn_evaluator::PACK_COMBAT_POLICY,
         "/autopilot_policy",

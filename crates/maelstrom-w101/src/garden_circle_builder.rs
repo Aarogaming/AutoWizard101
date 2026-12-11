@@ -57,8 +57,11 @@ fn default_max_energy() -> u32 {
     100
 }
 
+/// The W101 pack's gardening reserve (`gardening_and_bazaar_catalog.json`), read through
+/// [`GardeningPolicy`](crate::gardening_session_orchestrator::GardeningPolicy), whose fail-closed
+/// reserve is unreachable, so nothing is spent if the pack fails to parse.
 fn default_min_energy_reserve() -> u32 {
-    10
+    crate::gardening_session_orchestrator::GardeningPolicy::default().min_energy_reserve
 }
 
 fn default_true() -> bool {
@@ -269,7 +272,7 @@ impl Default for GardenCirclePlanRequest {
             gardening_rank: 15,
             current_energy: 100,
             max_energy: 100,
-            min_energy_reserve: 10,
+            min_energy_reserve: default_min_energy_reserve(),
             active_ui_prompt_text: None,
         }
     }
@@ -686,6 +689,19 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One reality: the default request's energy reserve is the W101 pack's gardening reserve.
+    #[test]
+    fn default_request_reads_its_energy_reserve_from_the_pack() {
+        let garden = crate::gardening_session_orchestrator::PACK_GARDEN_BAZAAR_CATALOG;
+        assert_eq!(
+            f64::from(GardenCirclePlanRequest::default().min_energy_reserve),
+            maelstrom_core::policy_tables::PackPolicy::parse(garden, "/gardening_policy")
+                .expect("pack parses")
+                .number("min_energy_reserve")
+                .expect("pack key")
+        );
+    }
 
     #[test]
     fn test_all_presets_generate_exact_single_layer_counts_and_center_target_invariants() {

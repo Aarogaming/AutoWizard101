@@ -46,24 +46,34 @@ use crate::minigame_domain::{
 };
 use crate::pet_pavilion_orchestrator::{PetSnack, SnackFeedingPolicy};
 
+/// The W101 pack's `autopilot_policy.side_activity_energy_ratio` (`combat_policy.json`), the one
+/// home of this number. Closed at 2.0 if the pack fails to parse: a ratio never reaches it, so no
+/// side activity starts on a guessed trigger.
 fn default_energy_trigger() -> f64 {
-    0.85
+    crate::quest_combat_autopilot::pack_autopilot("side_activity_energy_ratio", 2.0)
 }
 
 fn default_max_energy() -> u32 {
     100
 }
 
+/// The W101 pack's gardening reserve (`gardening_and_bazaar_catalog.json`), read through
+/// [`GardeningPolicy`](crate::gardening_session_orchestrator::GardeningPolicy), whose fail-closed
+/// reserve is unreachable, so nothing is spent if the pack fails to parse.
 fn default_min_energy_reserve() -> u32 {
-    10
+    crate::gardening_session_orchestrator::GardeningPolicy::default().min_energy_reserve
 }
 
 fn default_max_gold() -> u32 {
     300_000
 }
 
+/// The W101 pack's bazaar gold reserve, read through [`BazaarPolicy`], whose fail-closed
+/// reserve is unreachable, so nothing is bought.
+///
+/// [`BazaarPolicy`]: crate::bazaar_and_crafting_orchestrator::BazaarPolicy
 fn default_min_gold_reserve() -> u32 {
-    5_000
+    crate::bazaar_and_crafting_orchestrator::BazaarPolicy::default().min_gold_reserve
 }
 
 /// Farming harvest lifecycle strategy for synced garden patches.
@@ -154,11 +164,11 @@ impl Default for SideActivityContext {
             active_ui_prompt_text: None,
             current_energy: 90,
             max_energy: 100,
-            energy_cap_ratio_trigger: 0.85,
-            min_energy_reserve: 10,
+            energy_cap_ratio_trigger: default_energy_trigger(),
+            min_energy_reserve: default_min_energy_reserve(),
             current_gold: 50_000,
             max_gold: 300_000,
-            min_gold_reserve: 5_000,
+            min_gold_reserve: default_min_gold_reserve(),
             garden_plants: Vec::new(),
             empty_garden_plots: 0,
             replant_seed_name: None,
@@ -610,6 +620,36 @@ fn select_authorized_snack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One reality: every reserve and trigger in the default context is the W101 pack's own
+    /// number, read from the pack file, not a second copy kept here.
+    #[test]
+    fn default_context_reads_its_reserves_and_trigger_from_the_pack() {
+        let ctx = SideActivityContext::default();
+        let garden = crate::gardening_session_orchestrator::PACK_GARDEN_BAZAAR_CATALOG;
+        let combat = crate::combat_turn_evaluator::PACK_COMBAT_POLICY;
+        assert_eq!(
+            f64::from(ctx.min_energy_reserve),
+            maelstrom_core::policy_tables::PackPolicy::parse(garden, "/gardening_policy")
+                .expect("pack parses")
+                .number("min_energy_reserve")
+                .expect("pack key")
+        );
+        assert_eq!(
+            f64::from(ctx.min_gold_reserve),
+            maelstrom_core::policy_tables::PackPolicy::parse(garden, "/bazaar_policy")
+                .expect("pack parses")
+                .number("min_gold_reserve")
+                .expect("pack key")
+        );
+        assert_eq!(
+            ctx.energy_cap_ratio_trigger,
+            maelstrom_core::policy_tables::PackPolicy::parse(combat, "/autopilot_policy")
+                .expect("pack parses")
+                .number("side_activity_energy_ratio")
+                .expect("pack key")
+        );
+    }
 
     #[test]
     fn an_omitted_safety_flag_does_not_read_as_safe() {
