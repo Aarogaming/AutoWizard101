@@ -59,6 +59,7 @@ pub mod intelligence_ladder;
 pub mod ipc_bus;
 pub mod kinematics;
 pub mod knowledge_index;
+pub mod knowledge_tables;
 pub mod ladder_logic;
 pub mod locomotion_streamer;
 pub mod logical_contract;

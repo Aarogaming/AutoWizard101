@@ -50,6 +50,22 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
   - `skeleton_coverage` lib 1/1;
   - verify-packs PASS (3 packs).
 
+## Next commit: knowledge tables (neutral slots 2 to 5)
+- `crates/maelstrom-core/src/knowledge_tables.rs` (new; registered): `KnowledgeMountSpec`, `decode_knowledge_table` and `KnowledgeStore`. Static pack facts sit under `/knowledge/...`, outside the 512-entity live skeleton.
+- `native_lexicon.rs`:
+  - 18 frozen `knowledge.*` labels (topology, cost, position, recipe, affinity, modifier);
+  - `GameLexiconPack.knowledge_mounts`;
+  - `file` as a deferral kind.
+- `skeleton_coverage.rs`: pack data files are audited (`ArtifactKind::File`), and a mount of a missing file is refused. The xtask lists pack files and decodes every mount.
+- Packs:
+  - W101: 12 knowledge mounts (509 records) and 10 file deferrals;
+  - Minecraft: crafting and blocks (49 records) and 13 file deferrals;
+  - Dodge: 3 file deferrals.
+- Tests:
+  - `knowledge_tables_tests` 3/3: every W101 link end is a mounted region; recipes, vec3 positions and affinities decode; Minecraft ids are sanitized; malformed tables are refused;
+  - `skeleton_coverage_tests` 4/4: a dropped mount reopens its file;
+  - verify-packs PASS (W101 30 artifacts: 20 mounted, 10 deferred; Minecraft 32: 18 and 14; Dodge 9: 6 and 3).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

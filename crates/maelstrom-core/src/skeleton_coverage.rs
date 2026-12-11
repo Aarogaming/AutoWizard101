@@ -3,9 +3,10 @@
 //! `skeleton_coverage`: checks that every artifact a game pack declares reaches the skeleton,
 //! and proposes the missing mounts from what other packs already mapped.
 //!
-//! A pack declares four kinds of artifact: sensors (`manifest.json` `provides_data`), controls
+//! A pack declares five kinds of artifact: sensors (`manifest.json` `provides_data`), controls
 //! (`requires_functions` plus `control_binding` skeleton slots), memory bindings and memory
-//! collections (`memory-bindings.json`). Each must end up mounted on the pack's
+//! collections (`memory-bindings.json`), and its other data files, which a `knowledge_mounts`
+//! entry mounts under `/knowledge/...` (`crate::knowledge_tables`). Files get no proposal. Each must end up mounted on the pack's
 //! [`GameLexiconPack`] skeleton or be listed in its `deferred_mounts` with a reason. An artifact
 //! that is neither is a silent gap: the loop can never read or press it.
 //!
@@ -65,6 +66,9 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 
 /// `skeleton_slots` kind that names a pressable control (other kinds are planner intents).
 const CONTROL_SLOT_KIND: &str = "control_binding";
+/// Pack files the skeleton is built from rather than mounted on: never audited as artifacts.
+pub const SKELETON_INPUT_FILES: &[&str] =
+    &["manifest.json", "lexicon.json", "memory-bindings.json"];
 
 /// Kind of pack artifact a gap names; the string form is the `deferred_mounts` key prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -78,6 +82,8 @@ pub enum ArtifactKind {
     Memory,
     /// `memory-bindings.json` `collections` entry.
     Collection,
+    /// A pack data file (`crafting.json`), mounted by a `knowledge_mounts` entry.
+    File,
 }
 
 impl ArtifactKind {
@@ -89,6 +95,7 @@ impl ArtifactKind {
             Self::Control => "control",
             Self::Memory => "memory",
             Self::Collection => "collection",
+            Self::File => "file",
         }
     }
 }
@@ -150,11 +157,13 @@ impl CoverageReport {
     }
 }
 
-/// Every artifact the manifest and memory profile declare, by kind and id.
+/// Every artifact the manifest, memory profile and pack files declare, by kind and id.
+/// `pack_files` are the top-level file names in the pack directory.
 #[must_use]
 pub fn declared_artifacts(
     manifest: &AdapterManifest,
     profile: Option<&MemoryPlaneProfile>,
+    pack_files: &[String],
 ) -> BTreeSet<(ArtifactKind, String)> {
     let mut out = BTreeSet::new();
     for key in manifest.provides_data.keys() {
@@ -174,6 +183,11 @@ pub fn declared_artifacts(
         }
         for key in profile.collections.keys() {
             out.insert((ArtifactKind::Collection, key.as_str().to_string()));
+        }
+    }
+    for file in pack_files {
+        if file.ends_with(".json") && !SKELETON_INPUT_FILES.contains(&file.as_str()) {
+            out.insert((ArtifactKind::File, file.clone()));
         }
     }
     out
@@ -199,6 +213,7 @@ fn is_mounted(pack: &GameLexiconPack, kind: ArtifactKind, id: &str) -> bool {
             .collection_mounts
             .iter()
             .any(|m| m.collection_key.as_str() == id),
+        ArtifactKind::File => pack.knowledge_mounts.iter().any(|m| m.source == id),
     }
 }
 
@@ -209,6 +224,7 @@ pub fn audit(
     pack: &GameLexiconPack,
     manifest: &AdapterManifest,
     profile: Option<&MemoryPlaneProfile>,
+    pack_files: &[String],
     donors: &[&GameLexiconPack],
 ) -> Result<CoverageReport, String> {
     let world = ShadowEcsWorld::from_pack(pack)?;
@@ -217,11 +233,19 @@ pub fn audit(
         .copied()
         .filter(|d| d.workspace_id != pack.workspace_id)
         .collect();
-    let declared = declared_artifacts(manifest, profile);
+    let declared = declared_artifacts(manifest, profile, pack_files);
     let declared_keys: BTreeSet<String> = declared
         .iter()
         .map(|(k, id)| format!("{}:{id}", k.prefix()))
         .collect();
+    for k in &pack.knowledge_mounts {
+        if !pack_files.contains(&k.source) {
+            return Err(format!(
+                "{}: knowledge mount '{}' reads '{}', which the pack does not have",
+                pack.workspace_id, k.mount_id, k.source
+            ));
+        }
+    }
     for key in pack.deferred_mounts.keys() {
         if !declared_keys.contains(key) {
             return Err(format!(
@@ -254,6 +278,8 @@ pub fn audit(
             ArtifactKind::Control => propose_control(pack, &world, &donors, &id),
             ArtifactKind::Memory => propose_memory(pack, &world, &donors, &id),
             ArtifactKind::Collection => propose_collection(pack, profile, &world, &donors, &id),
+            // A file's record shape is the game's own: someone writes its knowledge mount.
+            ArtifactKind::File => None,
         };
         let (proposal, rule) = match found {
             Some((p, r)) => (Some(p), Some(r)),

@@ -90,6 +90,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     #[cfg(feature = "std")]
     &crate::kinematics::REGISTRY,
     &crate::knowledge_index::REGISTRY,
+    &crate::knowledge_tables::REGISTRY,
     &crate::locomotion_streamer::REGISTRY,
     &crate::logical_contract::REGISTRY,
     &crate::maelstrom_vm::REGISTRY,

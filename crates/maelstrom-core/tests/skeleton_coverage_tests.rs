@@ -17,7 +17,27 @@ fn read(slug: &str, file: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn shipped() -> Vec<(AdapterManifest, GameLexiconPack, Option<MemoryPlaneProfile>)> {
+type Shipped = (
+    AdapterManifest,
+    GameLexiconPack,
+    Option<MemoryPlaneProfile>,
+    Vec<String>,
+);
+
+/// Top-level file names in a pack directory.
+fn files(slug: &str) -> Vec<String> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../games")
+        .join(slug);
+    std::fs::read_dir(dir)
+        .expect("pack dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .collect()
+}
+
+fn shipped() -> Vec<Shipped> {
     SLUGS
         .iter()
         .map(|slug| {
@@ -28,7 +48,7 @@ fn shipped() -> Vec<(AdapterManifest, GameLexiconPack, Option<MemoryPlaneProfile
                 .expect("lexicon parses");
             let profile = read(slug, "memory-bindings.json")
                 .map(|raw| MemoryPlaneProfile::from_json(&raw).expect("profile parses"));
-            (manifest, lexicon, profile)
+            (manifest, lexicon, profile, files(slug))
         })
         .collect()
 }
@@ -36,9 +56,9 @@ fn shipped() -> Vec<(AdapterManifest, GameLexiconPack, Option<MemoryPlaneProfile
 #[test]
 fn every_shipped_artifact_is_mounted_or_deferred_with_a_reason() {
     let packs = shipped();
-    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, l, _)| l).collect();
-    for (manifest, lexicon, profile) in &packs {
-        let report = audit(lexicon, manifest, profile.as_ref(), &donors).expect("audit");
+    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, l, _, _)| l).collect();
+    for (manifest, lexicon, profile, files) in &packs {
+        let report = audit(lexicon, manifest, profile.as_ref(), files, &donors).expect("audit");
         let open: Vec<String> = report.open().map(|g| g.key()).collect();
         assert!(
             open.is_empty(),
@@ -54,7 +74,7 @@ fn every_shipped_artifact_is_mounted_or_deferred_with_a_reason() {
 #[test]
 fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
     let packs = shipped();
-    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, l, _)| l).collect();
+    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, l, _, _)| l).collect();
     let manifest = AdapterManifest::from_json(
         r#"{
           "schema_version": 1, "game_id": "newgame", "pack_revision": "newgame-v0",
@@ -89,7 +109,7 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
     )
     .expect("pack");
 
-    let report = audit(&pack, &manifest, Some(&profile), &donors).expect("audit");
+    let report = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("audit");
     assert_eq!(report.mounted, 0);
     let unproposed: Vec<String> = report
         .gaps
@@ -125,7 +145,7 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
 
     let added = apply(&mut pack, &report).expect("apply");
     assert_eq!(added, report.gaps.len() - 1);
-    let again = audit(&pack, &manifest, Some(&profile), &donors).expect("re-audit");
+    let again = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("re-audit");
     let open: Vec<String> = again.open().map(|g| g.key()).collect();
     assert_eq!(open, ["sensor:fishing.bite_cue"]);
 
@@ -135,28 +155,28 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
         "audio cues have no skeleton slot yet".into(),
     );
     pack.validate().expect("valid");
-    let closed = audit(&pack, &manifest, Some(&profile), &donors).expect("closed");
+    let closed = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("closed");
     assert_eq!(closed.open().count(), 0);
 }
 
 #[test]
 fn a_stale_or_blank_deferral_is_refused() {
     let packs = shipped();
-    let (manifest, lexicon, profile) = &packs[0];
+    let (manifest, lexicon, profile, files) = &packs[0];
     assert_eq!(lexicon.workspace_id, "dodge");
 
     let mut mounted = lexicon.clone();
     mounted
         .deferred_mounts
         .insert("control:MoveUp".into(), "already mounted".into());
-    let err = audit(&mounted, manifest, profile.as_ref(), &[]).unwrap_err();
+    let err = audit(&mounted, manifest, profile.as_ref(), files, &[]).unwrap_err();
     assert!(err.contains("is mounted"), "{err}");
 
     let mut undeclared = lexicon.clone();
     undeclared
         .deferred_mounts
         .insert("sensor:not.declared".into(), "no such sensor".into());
-    let err = audit(&undeclared, manifest, profile.as_ref(), &[]).unwrap_err();
+    let err = audit(&undeclared, manifest, profile.as_ref(), files, &[]).unwrap_err();
     assert!(err.contains("names nothing"), "{err}");
 
     let mut blank = lexicon.clone();
@@ -169,4 +189,35 @@ fn a_stale_or_blank_deferral_is_refused() {
         .deferred_mounts
         .insert("widget:MoveUp".into(), "unknown kind".into());
     assert!(bad_kind.validate().is_err());
+}
+
+/// Every shipped data file is accounted for: a knowledge mount reads it or the pack says why
+/// not. Dropping a mount reopens its file; a mount of a missing file is refused.
+#[test]
+fn every_pack_file_is_mounted_or_deferred() {
+    let packs = shipped();
+    let (manifest, w101, profile, files) = packs
+        .iter()
+        .find(|(_, l, _, _)| l.workspace_id == "w101")
+        .expect("w101");
+    let file_gaps = |pack: &GameLexiconPack| -> Vec<String> {
+        audit(pack, manifest, profile.as_ref(), files, &[])
+            .expect("audit")
+            .open()
+            .filter(|g| g.kind == ArtifactKind::File)
+            .map(|g| g.key())
+            .collect()
+    };
+    assert!(file_gaps(w101).is_empty());
+
+    let mut dropped = w101.clone();
+    dropped
+        .knowledge_mounts
+        .retain(|k| k.source != "pet_talents.json");
+    assert_eq!(file_gaps(&dropped), ["file:pet_talents.json"]);
+
+    let mut missing = w101.clone();
+    missing.knowledge_mounts[0].source = "no_such_file.json".into();
+    let err = audit(&missing, manifest, profile.as_ref(), files, &[]).unwrap_err();
+    assert!(err.contains("does not have"), "{err}");
 }

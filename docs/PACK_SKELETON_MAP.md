@@ -50,10 +50,10 @@ The preset is `reflex_2d_arena`. It has one UI mount (`/ui/hud/score`) and four 
 
 Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
 1. **Occupant instances:** live children of `/world/active_zone/occupants` (and `/world/arena_2d/hazards`), each pointing at an archetype and carrying pose, size, velocity and health. The memory plane needs a game-neutral **collection binding** (a record array found by stride and record shape, or by a pointer chain). Today a binding reads one value. **Schema built:** `memory_plane::MemoryCollectionSpec` (stride, named fields, box check, located by content near an anchor binding) and `decode_collection_records`. Minecraft declares `world.occupants.hitboxes`. The lexicon's `marionette_process.collection_mounts` hangs one instance per record at `/world/active_zone/occupants/live-<n>`, with box and velocity under the new `backend.spatial.aabb_min|aabb_max|velocity3d` labels (`ShadowEcsWorld::sync_collection_instances`). Instances project as tags with `occupants#live.count` and leave when their sync goes stale. Still open: the host feeding it from the pack instead of the platform's hard-coded `BEDROCK_HITBOX_STRIDE`, in `deck_pipe_server.rs` (claimed). W101 and Dodge declare no collection mount yet. W101 entity list / Bedrock hitbox array / Dodge hazards from vision.
-2. **`/knowledge/topology/{regions,links,anchors}`:** W101 worlds, quest anchors and map router / dimensions, portals, waypoints / one arena.
-3. **`/knowledge/abilities`:** spells / items and enchants / none.
-4. **`/knowledge/recipes`:** W101 crafting and garden / `crafting.json`, `farming.json` / none.
-5. **`/knowledge/affinity_matrix`** and **`/knowledge/modifiers`:** schools and pet talents / damage types and enchants.
+2. **`/knowledge/topology/{regions,links,anchors}`:** W101 worlds, quest anchors and map router / dimensions, portals, waypoints / one arena. **Built:** W101 mounts its 140 zones, 151 links, 35 anchors, 34 quest anchors and 18 portals (`knowledge_mounts`, `crate::knowledge_tables`). Every link end resolves to a mounted region. The map router (`activity_catalog.json`) waits for `/activities`.
+3. **`/knowledge/abilities`:** spells / items and enchants / none. **Built for W101:** fishing (31) and gardening (14) spells, with cost and school. The combat spell list itself is not a pack file yet.
+4. **`/knowledge/recipes`:** W101 crafting and garden / `crafting.json`, `farming.json` / none. **Built:** W101 crafting recipes (produces, consumes, station, cooldown) and Minecraft crafting (23, category only: the save does not record ingredients). Minecraft blocks (26) sit at `/knowledge/blocks`. `farming.json` holds procedure phases, so it is deferred to `/activities`.
+5. **`/knowledge/affinity_matrix`** and **`/knowledge/modifiers`:** schools and pet talents / damage types and enchants. **Built for W101:** 13 school affinities (attacker, defender, multiplier), 62 spell rules and 8 pet talents. Boss cheats are not mounted: their triggers are nested enums with no neutral label yet.
 6. **`/activities/<id>`:** card fill-ins (enter, select, exit, cooldown, max failures). Absorbs `cards/*.json` and `place-and-reacquire.json`.
 7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**.
 8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`).
@@ -95,3 +95,16 @@ For a new game:
 3. Review the diff. Mount or defer what is left, then run `cargo xtask verify-packs`.
 
 `crates/maelstrom-core/tests/skeleton_coverage_tests.rs` runs this on an unseen 3D game. Its empty skeleton gets every mount from the shipped packs except an audio cue that no pack hears, which stays open. Each adapter added teaches the next one. Neutral slots that are not artifacts yet (section 5, items 2 to 10) need their schema first.
+
+### 8.1 Fact files
+
+The pack's other data files are artifacts too (`file:<name>`). A `knowledge_mounts` entry mounts one under `/knowledge/<domain>/...` by naming three things:
+- the records array, as a JSON pointer;
+- the id fields;
+- which field goes to which frozen `knowledge.*` label.
+
+Field expressions are `a.b`, `list[].name` and `x,y,z`. The xtask decodes every mount into one `KnowledgeStore` per pack. A missing array, a missing id or a duplicate id fails the pack check.
+
+These facts are kept in a store instead of skeleton nodes. W101 alone has 509 records, and the live skeleton is capped at 512 entities and projected every tick. Facts are looked up, not ticked.
+
+Files that are not facts are deferred with the reader that uses them today: calibration, ROI layouts, decks, goals, intents and fonts. File proposals are never automated, because a file's record shape belongs to the game.

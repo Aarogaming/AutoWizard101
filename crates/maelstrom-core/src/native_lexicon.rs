@@ -200,7 +200,7 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("act.communicate.advance_dialogue", NativeNamespace::Act),
     ("act.communicate.dismiss_modal", NativeNamespace::Act),
     ("act.secure.evade_or_retreat", NativeNamespace::Act),
-    // 6. knowledge.* (19 keys — Static domain relations & properties)
+    // 6. knowledge.* (37 keys — Static domain relations & properties)
     ("knowledge.rel.drops_item", NativeNamespace::Knowledge),
     ("knowledge.rel.located_in_zone", NativeNamespace::Knowledge),
     ("knowledge.rel.requires_tool", NativeNamespace::Knowledge),
@@ -229,6 +229,27 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ),
     ("knowledge.rel.avoids", NativeNamespace::Knowledge),
     ("knowledge.rel.tempted_by", NativeNamespace::Knowledge),
+    // Pack fact tables under `/knowledge/...` (`crate::knowledge_tables`): topology (regions,
+    // links, anchors), abilities, recipes, the affinity matrix and modifiers. Relations hold
+    // the related record's id as the pack spells it; lists are `|`-joined.
+    ("knowledge.rel.part_of", NativeNamespace::Knowledge),
+    ("knowledge.rel.links_from", NativeNamespace::Knowledge),
+    ("knowledge.rel.links_to", NativeNamespace::Knowledge),
+    ("knowledge.prop.transition_kind", NativeNamespace::Knowledge),
+    ("knowledge.prop.travel_cost", NativeNamespace::Knowledge),
+    ("knowledge.prop.is_safe_hub", NativeNamespace::Knowledge),
+    ("knowledge.prop.position", NativeNamespace::Knowledge),
+    ("knowledge.prop.aliases", NativeNamespace::Knowledge),
+    ("knowledge.prop.category", NativeNamespace::Knowledge),
+    ("knowledge.prop.resource_cost", NativeNamespace::Knowledge),
+    ("knowledge.prop.cooldown_ms", NativeNamespace::Knowledge),
+    ("knowledge.rel.produces", NativeNamespace::Knowledge),
+    ("knowledge.rel.consumes", NativeNamespace::Knowledge),
+    ("knowledge.rel.requires_station", NativeNamespace::Knowledge),
+    ("knowledge.rel.attacker_kind", NativeNamespace::Knowledge),
+    ("knowledge.rel.defender_kind", NativeNamespace::Knowledge),
+    ("knowledge.prop.multiplier", NativeNamespace::Knowledge),
+    ("knowledge.rel.converts_to", NativeNamespace::Knowledge),
 ];
 
 /// Validated member of [`FROZEN_NATIVE_LEXICON`].
@@ -545,10 +566,14 @@ pub struct GameLexiconPack {
     /// here, so a gap is always a recorded decision.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deferred_mounts: BTreeMap<String, String>,
+    /// Static fact tables from the pack's own files, mounted under `/knowledge/...`
+    /// (`crate::knowledge_tables`). Checked here by shape; the files by the pack check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_mounts: Vec<crate::knowledge_tables::KnowledgeMountSpec>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
-pub const DEFERRED_MOUNT_KINDS: &[&str] = &["sensor", "control", "memory", "collection"];
+pub const DEFERRED_MOUNT_KINDS: &[&str] = &["sensor", "control", "memory", "collection", "file"];
 
 fn validate_skeleton_path(path: &str) -> Result<u8, String> {
     if !path.starts_with('/') || path.len() < 2 {
@@ -931,11 +956,18 @@ impl GameLexiconPack {
             });
             if !known {
                 return Err(format!(
-                    "deferred_mounts key '{key}' must be <sensor|control|memory|collection>:<id>"
+                    "deferred_mounts key '{key}' must be <sensor|control|memory|collection|file>:<id>"
                 ));
             }
             if reason.trim().is_empty() {
                 return Err(format!("deferred_mounts '{key}' needs a reason"));
+            }
+        }
+        let mut knowledge_ids = BTreeSet::new();
+        for k in &self.knowledge_mounts {
+            k.validate()?;
+            if !knowledge_ids.insert(k.mount_id.as_str()) {
+                return Err(format!("duplicate knowledge mount '{}'", k.mount_id));
             }
         }
         Ok(())

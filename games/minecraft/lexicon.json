@@ -5567,6 +5567,25 @@
     ]
   },
   "deferred_mounts": {
+    "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
+    "file:calib.json": "Calibration read by the adapter sensors, not facts.",
+    "file:curriculum.json": "Training curriculum read by calibration_runner, not facts.",
+    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
+    "file:entities.json": "Imported as lexicon archetypes by bedrock_codex.",
+    "file:farming.json": "Procedure phases, not facts: the /activities slot (section 5 item 6).",
+    "file:hud-calib.json": "ROI layouts; they reach /ui/hud through each ui_mount roi_ref.",
+    "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
+    "file:pack-tables.json": "Pack tables read by calibration_runner, not facts.",
+    "file:place-and-reacquire.json": "A card fill-in: the /activities slot (section 5 item 6).",
+    "file:position-font-live.json": "Glyphs for the HUD position reader (position_hud).",
+    "file:position-font.json": "Glyphs for the HUD position reader (position_hud).",
+    "file:world_observations.json": "Read-only save observations with no reader yet; /world/active_zone facts once one exists.",
     "sensor:world.creatures_on_screen": "A list of on-screen creatures from the entity_sight provider, not one reading. It feeds the target tracker today and mounts as occupant instances once a vision collection mount exists (docs/PACK_SKELETON_MAP.md section 5, item 1)."
-  }
+  },
+  "knowledge_mounts": [
+    { "mount_id": "mc.recipes.crafting", "source": "crafting.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.blocks", "source": "blocks.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/blocks", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category" } }
+  ]
 }

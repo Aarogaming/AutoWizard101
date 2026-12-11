@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::knowledge_tables::KnowledgeStore;
 use maelstrom_core::memory_plane::MemoryPlaneProfile;
 use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
 use maelstrom_core::replay_scorecard::{
@@ -158,12 +159,31 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
         } else {
             None
         };
-        packs.push((lexicon_path, manifest, lexicon, profile));
+        let mut files = Vec::new();
+        for file in fs::read_dir(&ws).map_err(|e| format!("read {}: {e}", ws.display()))? {
+            let file = file.map_err(|e| format!("dir entry: {e}"))?.path();
+            if file.is_file() {
+                if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+                    files.push(name.to_string());
+                }
+            }
+        }
+        // Every knowledge mount must decode from its file into one store without a clash.
+        let mut store = KnowledgeStore::default();
+        for k in &lexicon.knowledge_mounts {
+            let source = ws.join(&k.source);
+            let doc: serde_json::Value = serde_json::from_str(&read(&source)?)
+                .map_err(|e| format!("parse {}: {e}", source.display()))?;
+            store
+                .load(k, &doc)
+                .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
+        packs.push((lexicon_path, manifest, lexicon, profile, files));
     }
-    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, _, l, _)| l).collect();
+    let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, _, l, _, _)| l).collect();
     let mut reports = Vec::new();
-    for (path, manifest, lexicon, profile) in &packs {
-        let report = audit(lexicon, manifest, profile.as_ref(), &donors)?;
+    for (path, manifest, lexicon, profile, files) in &packs {
+        let report = audit(lexicon, manifest, profile.as_ref(), files, &donors)?;
         if write && report.open().any(|g| g.proposal.is_some()) {
             let mut filled = lexicon.clone();
             apply(&mut filled, &report)?;

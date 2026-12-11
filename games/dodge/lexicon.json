@@ -82,5 +82,10 @@
     "Navigate": ["MoveUp", "MoveDown", "MoveLeft", "MoveRight"],
     "Manipulate": ["StartRound"],
     "Secure": ["MoveLeft", "MoveRight", "MoveUp", "MoveDown"]
+  },
+  "deferred_mounts": {
+    "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
+    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
+    "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8)."
   }
 }
