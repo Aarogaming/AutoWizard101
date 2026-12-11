@@ -7,10 +7,25 @@
     "vital_hud",
     "spatial_3d_zone",
     "modal_slot_inventory",
-    "continuous_survival_hotbar"
+    "continuous_survival_hotbar",
+    "resource_pools"
   ],
   "maelstrom_surface": {
     "ui_mounts": [
+      {
+        "mount_id": "mc.hud.armor",
+        "skeleton_path": "/ui/hud/resources/defence",
+        "widget_kind": "bar",
+        "roi_ref": "hud.armor",
+        "obs_label": "obs.res.defence_ratio"
+      },
+      {
+        "mount_id": "mc.hud.xp_bar",
+        "skeleton_path": "/ui/hud/resources/progression",
+        "widget_kind": "bar",
+        "roi_ref": "hud.xpBar",
+        "obs_label": "obs.res.progression_ratio"
+      },
       {
         "mount_id": "mc.hud.hearts",
         "skeleton_path": "/ui/hud/health",
@@ -5567,8 +5582,6 @@
     ]
   },
   "deferred_mounts": {
-    "roi:hud.armor": "Armor row; no neutral slot for a secondary defence pool yet (docs/PACK_SKELETON_MAP.md section 5 item 9, res.* pools).",
-    "roi:hud.xpBar": "Experience bar; no neutral slot for a progression pool yet (section 5 item 9, res.* pools).",
     "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:curriculum.json": "Training curriculum read by calibration_runner, not facts.",

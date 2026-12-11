@@ -89,6 +89,11 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
 - W101 mounts `primitives.json`; its deferral is gone.
 - Tests: `function_conditions_tests` 3/3; `skeleton_tag_projection_tests` 6/6, with the Dodge score test updated to the `.present` rule. verify-packs PASS (W101 51 of 60 mounted).
 
+## Next commit: resource pools and arena counters (neutral slot 9, skeleton side)
+- `native_lexicon.rs`: five `obs.*` labels, the `resource_pools` preset and two arena nodes. Minecraft mounts `hud.armor` and `hud.xpBar`, W101 mounts `spellbook.archmasteryStrip`, and their deferrals are gone.
+- Tests: `skeleton_coverage_tests` 6/6. verify-packs PASS (W101 52 of 60 mounted, Minecraft 26 of 39, Dodge 6 of 9).
+- Still open: the `data_service.rs` fields, which need `TYPED-INVENTORY-OBS-01` released. `nav.fast_travel_ready`, `obs.ui.minigame_open` and `target.*` have no reader yet.
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

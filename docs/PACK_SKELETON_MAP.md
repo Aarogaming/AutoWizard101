@@ -68,6 +68,9 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
    - A non-empty text reading now also gives `<path>#<label>.present` = 1, so "a prompt is showing" is a tag.
    - A flag with no mapped tag keeps the press inadmissible. W101 maps only `interactionPrompt`; `loading`, `menu`, `dialogue` and `nativeIdle` wait for readers. Keys the manifest does not declare (C, Home, End) stay knowledge only.
 9. **Neutral tags:** `arena.round` and `arena.action_points` (replacing W101 `combat.round` / `combat.pips`), `sys.stamina_pct`, `res.*` pools, `nav.fast_travel_ready`, `obs.ui.minigame_open`, `target.*`.
+   - **Built, skeleton side:** the `turn_tactical_arena` preset gains `/ui/arena/round_counter` and `/ui/arena/action_points` (labels `obs.arena.round`, `obs.arena.action_points`). A new `resource_pools` preset gives `/ui/hud/resources/{defence,progression,special}` (`obs.res.*_ratio`). Minecraft mounts its armor and XP bars there and W101 its archmastery strip, so no calibrated region in any pack is deferred now. W101 has no calibrated region for its round or pips yet, so the arena nodes stay unmounted.
+   - `sys.stamina_pct` is `/ui/hud/stamina#obs.vital.stamina_ratio`, which already exists.
+   - **Still open:** the `data_service.rs` W101 fields (claimed under `TYPED-INVENTORY-OBS-01`). `nav.fast_travel_ready`, `obs.ui.minigame_open` and `target.*` have no reader to mount yet: the target tracker does not feed the skeleton (section 6 item 1), and nothing reports when a minigame panel opens.
 10. **`/policy/<domain>` thresholds** as tags that rungs compare against. **Built** (`crate::policy_tables`, lexicon `policy_mounts`):
     - A policy object's numeric and boolean leaves become `/policy/<domain>#<key>` tags; a `keys` list keeps runtime counters out.
     - The ladder gains `LadderContact::CompareTags`, which compares one tag with another and fires only when both are present.

@@ -297,3 +297,50 @@ fn calibrated_regions_reach_the_minigame_and_session_select_presets() {
         .retain(|m| m.mount_id != "w101.session.play");
     assert_eq!(roi_gaps(&dropped), ["roi:characterSelect.playButton"]);
 }
+
+/// Slot 9, skeleton side: secondary bars land on neutral resource pools and the arena gains
+/// round and action-point nodes; no calibrated region of either pack is left unmounted.
+#[test]
+fn resource_pools_and_arena_counters_are_neutral_nodes() {
+    use maelstrom_core::native_lexicon::ShadowEcsWorld;
+    for (manifest, pack, profile, listing) in &shipped() {
+        let world = ShadowEcsWorld::from_pack(pack).expect("world");
+        let mounted = |path: &str| {
+            pack.maelstrom_surface
+                .ui_mounts
+                .iter()
+                .find(|m| m.skeleton_path == path)
+                .and_then(|m| m.obs_label)
+                .map(|l| l.as_str().to_string())
+        };
+        match pack.workspace_id.as_str() {
+            "minecraft" => {
+                assert_eq!(
+                    mounted("/ui/hud/resources/defence").as_deref(),
+                    Some("obs.res.defence_ratio")
+                );
+                assert_eq!(
+                    mounted("/ui/hud/resources/progression").as_deref(),
+                    Some("obs.res.progression_ratio")
+                );
+            }
+            "w101" => {
+                assert_eq!(
+                    mounted("/ui/hud/resources/special").as_deref(),
+                    Some("obs.res.special_ratio")
+                );
+                for path in ["/ui/arena/round_counter", "/ui/arena/action_points"] {
+                    assert!(world.entity_by_path(path).is_some(), "{path}");
+                }
+            }
+            _ => continue,
+        }
+        let open_rois: Vec<String> = audit(pack, manifest, profile.as_ref(), listing, &[])
+            .expect("audit")
+            .open()
+            .filter(|g| g.kind == ArtifactKind::Roi)
+            .map(|g| g.key())
+            .collect();
+        assert!(open_rois.is_empty(), "{}: {open_rois:?}", pack.workspace_id);
+    }
+}

@@ -169,6 +169,11 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("obs.ui.dialogue_open", NativeNamespace::Obs),
     ("obs.nav.bearing_candidate", NativeNamespace::Obs),
     ("obs.audio.cue_triggered", NativeNamespace::Obs),
+    ("obs.arena.round", NativeNamespace::Obs),
+    ("obs.arena.action_points", NativeNamespace::Obs),
+    ("obs.res.defence_ratio", NativeNamespace::Obs),
+    ("obs.res.progression_ratio", NativeNamespace::Obs),
+    ("obs.res.special_ratio", NativeNamespace::Obs),
     // 4. backend.* (11 keys — Marionette Process / Save plane)
     ("backend.vital.health_ratio", NativeNamespace::Backend),
     ("backend.vital.secondary_ratio", NativeNamespace::Backend),
@@ -333,6 +338,9 @@ pub enum SkeletonPreset {
     MinigamePanel,
     /// Character or save-slot picker before play (`/ui/session_select`: `slots`, `confirm`).
     SessionSelect,
+    /// Secondary resource bars beside the vitals (`/ui/hud/resources`: `defence`,
+    /// `progression`, `special`), read as ratios like the vitals.
+    ResourcePools,
 }
 
 /// Surface UI node binding declared by a game's Maelstrom adapter (`AttachmentPlane::Surface`).
@@ -2001,6 +2009,18 @@ impl ShadowEcsWorld {
                     &["ui.widget.grid"],
                     Some(UiWidgetKind::Slot),
                 )?;
+                // Round number and the points a side spends per turn (W101 pips are one game's
+                // words for these).
+                self.ensure_node(
+                    "/ui/arena/round_counter",
+                    &["ui.widget.label"],
+                    Some(UiWidgetKind::Label),
+                )?;
+                self.ensure_node(
+                    "/ui/arena/action_points",
+                    &["ui.widget.bar"],
+                    Some(UiWidgetKind::Bar),
+                )?;
             }
             SkeletonPreset::ContinuousSurvivalHotbar => {
                 self.ensure_node("/ui/hud", &["ui.layer.hud"], None)?;
@@ -2054,6 +2074,17 @@ impl ShadowEcsWorld {
                     &["ui.widget.button"],
                     Some(UiWidgetKind::Button),
                 )?;
+            }
+            SkeletonPreset::ResourcePools => {
+                self.ensure_node("/ui/hud", &["ui.layer.hud"], None)?;
+                self.ensure_node("/ui/hud/resources", &["ui.widget.list"], None)?;
+                for pool in ["defence", "progression", "special"] {
+                    self.ensure_node(
+                        &format!("/ui/hud/resources/{pool}"),
+                        &["ui.widget.bar"],
+                        Some(UiWidgetKind::Bar),
+                    )?;
+                }
             }
             SkeletonPreset::SessionSelect => {
                 self.ensure_node("/ui/session_select", &["ui.layer.session_select"], None)?;

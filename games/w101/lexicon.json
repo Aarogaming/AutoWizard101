@@ -9,7 +9,8 @@
     "modal_slot_inventory",
     "turn_tactical_arena",
     "minigame_panel",
-    "session_select"
+    "session_select",
+    "resource_pools"
   ],
   "maelstrom_surface": {
     "ui_mounts": [
@@ -61,6 +62,13 @@
         "widget_kind": "slot",
         "roi_ref": "spellbook.deckGrid",
         "obs_label": "obs.ui.modal_open"
+      },
+      {
+        "mount_id": "w101.spellbook.archmastery",
+        "skeleton_path": "/ui/hud/resources/special",
+        "widget_kind": "bar",
+        "roi_ref": "spellbook.archmasteryStrip",
+        "obs_label": "obs.res.special_ratio"
       },
       {
         "mount_id": "w101.session.slots",
@@ -406,7 +414,6 @@
   },
   "deferred_mounts": {
     "roi:characterSelect.footer": "Footer text under the character list; no neutral reader uses it yet.",
-    "roi:spellbook.archmasteryStrip": "Archmastery strip in the spellbook; no neutral slot for a secondary resource bar yet (docs/PACK_SKELETON_MAP.md section 5 item 9, res.* pools).",
     "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
