@@ -96,7 +96,7 @@ pub struct MusclePulseView {
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShadowTickFrame {
-    pub header: WorldNowHeader,                 // 64 B (includes state_digest[8])
+    pub header: WorldNowHeader,                 // 128 B (includes state_digest[8])
     pub human_action_mask: u64,                 // 8
     pub pred_action_mask: u64,                  // 8
     pub action_divergence_q16: u32,             // 4
@@ -112,10 +112,11 @@ pub struct ShadowTickFrame {
     pub spatial_vectors: [BoundedCoord; 8],     // 64: 2D flow, 3D frustum/radial, UI focus, hazard
     pub sensory_sketch: [u64; 16],              // 128: 1024-bit Hamming-preserving projection
     pub executed_kinetic_pulse: MusclePulseView,// 8
-    pub _padding: [u8; 164],                    // pad to 512
+    pub _padding: [u8; 96],                     // pad to 512
 }
 
 const _: () = {
+    assert!(core::mem::size_of::<WorldNowHeader>() == 128);
     assert!(core::mem::size_of::<ShadowTickFrame>() == 512);
     assert!(core::mem::size_of::<ShadowTickFrame>() % 64 == 0);
 };
@@ -176,7 +177,7 @@ Mode behavior:
 
 ### Phase A — Store unification and silent-producer wiring
 
-Owned new paths: `crates/maelstrom-core/src/world_now.rs`, `crates/maelstrom-core/tests/world_now_contract_tests.rs`. `crates/maelstrom-core/src/lib.rs` is NOT claimed: `FIXED-GAME-CARD-01` already owns it, so module registration waits for that lane's handoff.
+Owned new paths: `crates/maelstrom-core/tests/support/world_now.rs`, `crates/maelstrom-core/tests/world_now_contract_tests.rs`. The file is staged as a test-only fixture because an unregistered `src/*.rs` module fails the shrinking module-accountability lists (`module_accountability.rs:71`, `data_server.rs:1295`). `crates/maelstrom-core/src/lib.rs` is NOT claimed: `FIXED-GAME-CARD-01` already owns it, so module registration waits for that lane's handoff.
 
 Work: kernel canonical types; `CanonicalProducer` trait; startup registry audit; host `_with_delivery` wrapper; all 6 durable topics; retire the throwaway `ResidentDataPlane` at `mcp_host.rs:4612`; publish from the silent modules in `deck_pipe_server.rs:10408-10715`; soft-path W101 `include_str!` and hardcoded keys/stride out of core.
 
