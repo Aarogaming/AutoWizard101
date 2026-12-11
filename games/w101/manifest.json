@@ -33,6 +33,24 @@
     "quest.objective": {
       "kind": "ocr_region",
       "roi_key": "hud.questObjective"
+    },
+    "res.energy_amount": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.energy"
+    },
+    "res.gold_amount": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.gold.current"
+    },
+    "combat.pips": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.combat.pips",
+      "phases": ["combat"]
+    },
+    "minigame.round_result": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.minigame.round_result",
+      "phases": ["minigame"]
     }
   },
   "requires_functions": {
@@ -108,6 +126,59 @@
       "status": "Candidate",
       "active_revision": 1,
       "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "FleeDuel": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "EmpiricalLiveObservation",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "CastSpellCard": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "EmpiricalLiveObservation",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "UsePotion": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "SkipPetSnack": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "PlayPetDance": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "PlaySilverChest": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "CastGardenSpell": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "reversibility": "Costly",
       "dependent_cards": []
     }
   }

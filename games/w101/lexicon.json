@@ -15,6 +15,34 @@
   "maelstrom_surface": {
     "ui_mounts": [
       {
+        "mount_id": "w101.minigame.round_result",
+        "skeleton_path": "/ui/minigame",
+        "widget_kind": "label",
+        "sensor_ref": "minigame.round_result",
+        "obs_label": "obs.activity.result"
+      },
+      {
+        "mount_id": "w101.res.energy",
+        "skeleton_path": "/ui/hud/resources/energy",
+        "widget_kind": "label",
+        "sensor_ref": "res.energy_amount",
+        "obs_label": "obs.res.amount"
+      },
+      {
+        "mount_id": "w101.res.gold",
+        "skeleton_path": "/ui/hud/resources/currency",
+        "widget_kind": "label",
+        "sensor_ref": "res.gold_amount",
+        "obs_label": "obs.res.amount"
+      },
+      {
+        "mount_id": "w101.arena.pips",
+        "skeleton_path": "/ui/arena/action_points",
+        "widget_kind": "label",
+        "sensor_ref": "combat.pips",
+        "obs_label": "obs.arena.action_points"
+      },
+      {
         "mount_id": "w101.hud.health",
         "skeleton_path": "/ui/hud/health",
         "widget_kind": "bar",
@@ -84,6 +112,69 @@
       }
     ],
     "action_mounts": [
+      {
+        "binding_ref": "FleeDuel",
+        "verb": "Secure",
+        "act_label": "act.secure.evade_or_retreat",
+        "target_skeleton_path": "/world/active_zone/duel_arena",
+        "status": "Provisional",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "CastSpellCard",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/world/active_zone/duel_arena",
+        "status": "Provisional",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "UsePotion",
+        "verb": "Secure",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/hud/health",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "SkipPetSnack",
+        "verb": "Communicate",
+        "act_label": "act.communicate.dismiss_modal",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "PlayPetDance",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "PlaySilverChest",
+        "verb": "Acquire",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "CastGardenSpell",
+        "verb": "PrepareSite",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Costly"
+      },
       {
         "binding_ref": "MoveForward",
         "verb": "Navigate",
@@ -443,22 +534,22 @@
     { "program": "goal_count_exit", "params": { "domain": "pet_dance" } }
   ],
   "card_bindings": {
-    "card.recover_health": { "unbound": "No potion or heal input function in the manifest yet." },
-    "card.recover_secondary": { "unbound": "No mana-potion input function in the manifest yet." },
-    "card.silver_chest.attempt": { "unbound": "Opening a silver chest is a minigame panel click; no function for it yet." },
-    "card.gardening.spend": { "unbound": "Garden spells are cast from the spellbook UI; no function for it yet." },
-    "card.garden_sweep.spend": { "unbound": "Garden spells are cast from the spellbook UI; no function for it yet." },
+    "card.recover_health": { "function": "UsePotion" },
+    "card.recover_secondary": { "function": "UsePotion" },
+    "card.silver_chest.attempt": { "function": "PlaySilverChest" },
+    "card.gardening.spend": { "function": "CastGardenSpell" },
+    "card.garden_sweep.spend": { "function": "CastGardenSpell" },
     "card.fishing.spend": { "function": "CastOrCatch" },
-    "card.bazaar.spend": { "unbound": "Bazaar purchases are UI clicks; no function for it yet." },
-    "card.bazaar.gather": { "unbound": "Selling at the bazaar is a UI click; no function for it yet." },
-    "card.combat.exit": { "unbound": "Fleeing a duel is a UI click; no function for it yet. DismissModal is Escape, the hard-stop key, so it is not used here." },
-    "card.combat.heal": { "unbound": "Casting a spell card needs card-grid targeting; no function for it yet." },
-    "card.combat.aoe": { "unbound": "Casting a spell card needs card-grid targeting; no function for it yet." },
-    "card.combat.basic": { "unbound": "Casting a spell card needs card-grid targeting; no function for it yet." },
+    "card.bazaar.spend": { "unbound": "The pack marks the bazaar controls keep_out; buying stays manual." },
+    "card.bazaar.gather": { "unbound": "The pack marks the bazaar sell control keep_out; selling stays manual." },
+    "card.combat.exit": { "function": "FleeDuel" },
+    "card.combat.heal": { "function": "CastSpellCard" },
+    "card.combat.aoe": { "function": "CastSpellCard" },
+    "card.combat.basic": { "function": "CastSpellCard" },
     "card.autopilot.proceed": { "unbound": "A gate on the quest routine, which owns its own inputs; nothing to press." },
     "card.progression.proceed": { "unbound": "A gate on the progression routine, which owns its own inputs; nothing to press." },
-    "card.pet_dance.continue": { "unbound": "Pet minigame moves are arrow-key sequences; no function for them yet." },
-    "card.pet_dance.exit": { "unbound": "Leaving a pet minigame is a UI click; no function for it yet. DismissModal is Escape, the hard-stop key, so it is not used here." }
+    "card.pet_dance.continue": { "function": "PlayPetDance" },
+    "card.pet_dance.exit": { "function": "SkipPetSnack" }
   },
   "policy_mounts": [
     { "mount_id": "w101.policy.progression", "source": "vitals_policy.json", "object": "/progression_policy", "domain": "progression", "rename": { "min_safe_health_ratio": "ready_health_ratio", "min_safe_mana_ratio": "ready_secondary_ratio" }, "status": "Candidate" },

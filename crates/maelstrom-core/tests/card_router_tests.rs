@@ -72,12 +72,16 @@ fn dodge_routes_the_evade_card_to_its_move_function_and_holds_unbound() {
 }
 
 #[test]
-fn w101_fishing_spend_routes_to_cast_or_catch_and_combat_cards_stay_unbound() {
+fn w101_routes_fishing_heal_and_flee_and_leaves_the_bazaar_unbound() {
     let pack = lexicon("w101");
     let policy = policy("w101", &pack);
     let mut router = PackCardRouter::new(&pack.rung_programs, pack.card_bindings).expect("router");
     let mut tags = policy.clone();
     tags.push(("/ui/hud/resources/energy#obs.res.amount".into(), 1_000.0));
+    tags.push((
+        "/ui/hud/resources/currency#obs.res.amount".into(),
+        1_000_000.0,
+    ));
     tags.push(("/ui/hud/health#obs.vital.health_ratio".into(), 0.10));
     tags.push((
         "/ui/arena/action_points#obs.arena.action_points".into(),
@@ -90,18 +94,25 @@ fn w101_fishing_spend_routes_to_cast_or_catch_and_combat_cards_stay_unbound() {
             .any(|c| c.request.coil_tag == "card.fishing.spend" && c.function == "CastOrCatch"),
         "{out:?}"
     );
-    assert!(
+    let routed = |coil: &str, function: &str| {
         out.routed
             .iter()
-            .all(|c| c.request.coil_tag == "card.fishing.spend"),
-        "only fishing is bound: {out:?}"
-    );
+            .any(|c| c.request.coil_tag == coil && c.function == function)
+    };
+    assert!(routed("card.combat.heal", "CastSpellCard"), "{out:?}");
+    assert!(routed("card.combat.exit", "FleeDuel"), "{out:?}");
+    assert!(routed("card.recover_health", "UsePotion"), "{out:?}");
+    // Keep-out controls stay unbound even with gold far above the reserve.
     assert!(
         out.unbound
             .iter()
-            .any(|c| c.request.coil_tag == "card.combat.heal" && !c.reason.is_empty()),
+            .any(|c| c.request.coil_tag == "card.bazaar.spend" && !c.reason.is_empty()),
         "{out:?}"
     );
+    assert!(out
+        .routed
+        .iter()
+        .all(|c| !c.request.coil_tag.starts_with("card.bazaar")));
 }
 
 #[test]
@@ -183,8 +194,27 @@ fn unfed_inputs_names_skeleton_inputs_no_sensor_or_process_mount_writes() {
             .collect(),
     )
     .expect("turn_priority");
+    // Pips come from the UI-tree hook sensor.
+    assert!(maelstrom_core::rung_library::unfed_inputs(&turn, &pack).is_empty());
+    let goal = maelstrom_core::rung_library::instantiate(
+        "goal_count_exit",
+        &[("domain".to_string(), "pet_dance".to_string())]
+            .into_iter()
+            .collect(),
+    )
+    .expect("goal_count_exit");
+    // The round result has its hook sensor too.
+    assert!(maelstrom_core::rung_library::unfed_inputs(&goal, &pack).is_empty());
+    // Dodge declares no sensor for its hazard lane: that input is unfed.
+    let evade = maelstrom_core::rung_library::instantiate(
+        "evade_lane",
+        &[("domain".to_string(), "dodge".to_string())]
+            .into_iter()
+            .collect(),
+    )
+    .expect("evade_lane");
     assert_eq!(
-        maelstrom_core::rung_library::unfed_inputs(&turn, &pack),
-        vec!["/ui/arena/action_points#obs.arena.action_points".to_string()]
+        maelstrom_core::rung_library::unfed_inputs(&evade, &lexicon("dodge")),
+        vec!["/world/arena_2d/hazards#obs.hazard.lane_offset".to_string()]
     );
 }

@@ -151,14 +151,8 @@ fn retry_lockout_follows_the_w101_silver_chest_policy() {
         instantiate("retry_lockout", &params(&[("domain", "silver_chest")])).expect("program");
     let mut scan = |failed: bool, succeeded: bool, dt: f64| {
         let mut tags = policy.clone();
-        tags.push((
-            "/ui/minigame#obs.activity.failed".into(),
-            f64::from(u8::from(failed)),
-        ));
-        tags.push((
-            "/ui/minigame#obs.activity.succeeded".into(),
-            f64::from(u8::from(succeeded)),
-        ));
+        let result = f64::from(i8::from(succeeded) - i8::from(failed));
+        tags.push(("/ui/minigame#obs.activity.result".into(), result));
         let mut db = TagDatabase::new();
         db.sync_skeleton_tags(tags);
         !p.scan(&db, dt).requests.is_empty()
@@ -357,7 +351,7 @@ fn goal_count_exit_replaces_the_w101_minigame_sidecar() {
     let policy = policy("w101");
     let mut p =
         instantiate("goal_count_exit", &params(&[("domain", "pet_dance")])).expect("program");
-    const WON: &str = "/ui/minigame#obs.activity.succeeded";
+    const WON: &str = "/ui/minigame#obs.activity.result";
     // The first scan creates the count; nothing is asked until it exists.
     assert!(requests(&mut p, with(&policy, &[(WON, 0.0)])).is_empty());
     let mut last = Vec::new();

@@ -170,6 +170,8 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("obs.nav.bearing_candidate", NativeNamespace::Obs),
     ("obs.audio.cue_triggered", NativeNamespace::Obs),
     ("obs.activity.failed", NativeNamespace::Obs),
+    // Signed round result of the open activity: +1 won, -1 lost, 0 between rounds.
+    ("obs.activity.result", NativeNamespace::Obs),
     ("obs.activity.succeeded", NativeNamespace::Obs),
     ("obs.arena.round", NativeNamespace::Obs),
     ("obs.arena.action_points", NativeNamespace::Obs),

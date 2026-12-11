@@ -650,7 +650,7 @@ pub struct MultiGameDstReport {
 struct W101PetDanceMockWorld {
     rounds_won: u8,
     step_progress: u8,
-    /// Set on the step that wins a round; read once as the `obs.activity.succeeded` pulse.
+    /// Set on the step that wins a round; read once as an `obs.activity.result` of +1.
     round_won_pulse: bool,
     visits_completed: u32,
     early_exits: u32,
@@ -772,8 +772,8 @@ impl DstRungProgram {
             .into_iter()
             .filter(|(coil, _)| coils.contains(coil))
             .collect();
-        // The mock pet-dance world defines its own inputs for the two coils the W101 pack
-        // leaves unbound (the real minigame has no manifest function yet). DST only.
+        // The mock pet-dance world has its own inputs in place of the pack's planner slots
+        // (`PlayPetDance`, `SkipPetSnack`), which only a calibrated live host runs. DST only.
         if slug == "w101" {
             for (coil, function) in [
                 ("card.pet_dance.continue", "CastOrCatch"),
@@ -1230,7 +1230,7 @@ pub fn run_closed_loop_multi_game_dst(
                 let mut tags = dst.policy.clone();
                 if let Some(w) = w101_world.as_mut() {
                     tags.push((
-                        String::from("/ui/minigame#obs.activity.succeeded"),
+                        String::from("/ui/minigame#obs.activity.result"),
                         if w.take_round_won_pulse() { 1.0 } else { 0.0 },
                     ));
                 } else if let Some(mc) = mc_world.as_ref() {

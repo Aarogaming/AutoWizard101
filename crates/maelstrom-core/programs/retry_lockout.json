@@ -3,14 +3,14 @@
   "rungs": [
     {
       "rung_index": 0,
-      "comment": "each new failure of the open activity counts once",
-      "contacts": [ { "Xic": { "tag": "/ui/minigame#obs.activity.failed" } } ],
+      "comment": "each new failure (round result -1) of the open activity counts once",
+      "contacts": [ { "Compare": { "tag": "/ui/minigame#obs.activity.result", "op": "Less", "threshold": -0.5 } } ],
       "coils": [ { "Ctu": { "counter_tag": "{domain}.failures", "preset": 1000000000.0 } } ]
     },
     {
       "rung_index": 1,
-      "comment": "a success clears the failure count",
-      "contacts": [ { "Xic": { "tag": "/ui/minigame#obs.activity.succeeded" } } ],
+      "comment": "a success (round result +1) clears the failure count",
+      "contacts": [ { "Compare": { "tag": "/ui/minigame#obs.activity.result", "op": "Greater", "threshold": 0.5 } } ],
       "coils": [ { "Res": { "counter_tag": "{domain}.failures" } } ]
     },
     {
