@@ -12298,7 +12298,14 @@ impl RustJobDeckHost {
             if hard_stop_latched {
                 self.dispatch_supervisor.stop(now_ms as f64);
             } else if takeover_latched {
-                self.dispatch_supervisor.explicit_pause(now_ms as f64);
+                // AGENTS.md NORMAL mode: human input is an implicit pause, not the operator
+                // latch. `guarded_resume` clears the hook flag after quiet and a countdown; the
+                // `observe` below then returns the supervisor to Running. Latching here left
+                // status reporting `ExplicitlyPaused` after dispatch had already resumed.
+                self.dispatch_supervisor.implicit_pause(
+                    maelstrom_core::dispatch_supervisor::PauseTrigger::MouseActivity,
+                    now_ms as f64,
+                );
             }
             self.emergency_release_live_inputs();
             let lease_released = self.lease.take().is_some();
@@ -12310,6 +12317,10 @@ impl RustJobDeckHost {
             })
             .to_string();
         }
+        // No latch is set: let an implicit pause advance through its quiet window and countdown.
+        // A no-op while Running, under an explicit latch, or in SAFE mode.
+        self.dispatch_supervisor
+            .observe(now_ms as f64, true, self.recovery_notice_exists());
 
         #[cfg(windows)]
         let grabbed_wgc_frame = if frame_override.is_none() {
@@ -19065,6 +19076,56 @@ mod tests {
             unselected["closed_loop"]["primary_target"].is_null(),
             "{unselected}"
         );
+    }
+
+    /// AGENTS.md NORMAL mode: a low-level-hook takeover halts the tick as an implicit pause, and
+    /// once `guarded_resume` has cleared the hook flag the supervisor resumes through its quiet
+    /// window and countdown. Before, the tick gate set the explicit latch, so status reported
+    /// `ExplicitlyPaused` long after dispatch had resumed.
+    #[test]
+    fn ll_takeover_tick_pauses_implicitly_and_supervisor_resumes_after_quiet() {
+        use std::sync::atomic::Ordering;
+        let data = tempfile::tempdir().expect("data");
+        let games = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(data.path(), Some(games), None, 100).expect("open host");
+        let sel = host.handle_command(r#"{"command":"adapter-select","slug":"w101"}"#, 101);
+        assert!(sel.contains(r#""ok":true"#), "{sel}");
+        let rois = std::collections::BTreeMap::new();
+        let frame = vec![0x40u8; 1280 * 720 * 4];
+        let state = |host: &mut RustJobDeckHost, now: u64| -> serde_json::Value {
+            let st: serde_json::Value =
+                serde_json::from_str(&host.handle_command(r#"{"command":"status"}"#, now))
+                    .expect("status");
+            st["dispatch_supervisor"]["state"].clone()
+        };
+
+        // Untagged mouse motion: the owner moved the mouse.
+        host.ll_hook_state().record_mouse(0);
+        let halted: serde_json::Value =
+            serde_json::from_str(&host.run_bounded_tick(&rois, Some((&frame, 1280, 720)), 1_000))
+                .expect("halted tick");
+        assert_eq!(halted["halted"], true, "{halted}");
+        assert_eq!(state(&mut host, 1_001), "ImplicitlyPaused");
+
+        // `guarded_resume` clears the hook flags at admission after quiet and a countdown.
+        host.ll_hook_state()
+            .human_takeover
+            .store(false, Ordering::Release);
+        host.ll_hook_state()
+            .mouse_activity
+            .store(false, Ordering::Release);
+        let _ = host.run_bounded_tick(&rois, Some((&frame, 1280, 720)), 1_100);
+        assert_eq!(state(&mut host, 1_101), "ImplicitlyPaused");
+        let _ = host.run_bounded_tick(&rois, Some((&frame, 1280, 720)), 4_100);
+        assert_eq!(state(&mut host, 4_101), "ResumePending");
+        let _ = host.run_bounded_tick(&rois, Some((&frame, 1280, 720)), 7_200);
+        assert_eq!(state(&mut host, 7_201), "Running");
     }
 
     #[test]
