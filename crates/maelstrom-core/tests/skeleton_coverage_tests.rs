@@ -5,7 +5,7 @@
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::memory_plane::MemoryPlaneProfile;
 use maelstrom_core::native_lexicon::GameLexiconPack;
-use maelstrom_core::skeleton_coverage::{apply, audit, ArtifactKind, MountProposal};
+use maelstrom_core::skeleton_coverage::{apply, audit, ArtifactKind, MountProposal, PackListing};
 
 const SLUGS: [&str; 3] = ["dodge", "minecraft", "w101"];
 
@@ -21,7 +21,7 @@ type Shipped = (
     AdapterManifest,
     GameLexiconPack,
     Option<MemoryPlaneProfile>,
-    Vec<String>,
+    PackListing,
 );
 
 /// Top-level file names in a pack directory.
@@ -37,6 +37,13 @@ fn files(slug: &str) -> Vec<String> {
         .collect()
 }
 
+/// The pack directory's files and calibrated regions.
+fn listing(slug: &str) -> PackListing {
+    let hud: Option<serde_json::Value> =
+        read(slug, "hud-calib.json").map(|raw| serde_json::from_str(&raw).expect("hud-calib"));
+    PackListing::new(files(slug), hud.as_ref())
+}
+
 fn shipped() -> Vec<Shipped> {
     SLUGS
         .iter()
@@ -48,7 +55,7 @@ fn shipped() -> Vec<Shipped> {
                 .expect("lexicon parses");
             let profile = read(slug, "memory-bindings.json")
                 .map(|raw| MemoryPlaneProfile::from_json(&raw).expect("profile parses"));
-            (manifest, lexicon, profile, files(slug))
+            (manifest, lexicon, profile, listing(slug))
         })
         .collect()
 }
@@ -109,7 +116,14 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
     )
     .expect("pack");
 
-    let report = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("audit");
+    let report = audit(
+        &pack,
+        &manifest,
+        Some(&profile),
+        &PackListing::default(),
+        &donors,
+    )
+    .expect("audit");
     assert_eq!(report.mounted, 0);
     let unproposed: Vec<String> = report
         .gaps
@@ -145,7 +159,14 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
 
     let added = apply(&mut pack, &report).expect("apply");
     assert_eq!(added, report.gaps.len() - 1);
-    let again = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("re-audit");
+    let again = audit(
+        &pack,
+        &manifest,
+        Some(&profile),
+        &PackListing::default(),
+        &donors,
+    )
+    .expect("re-audit");
     let open: Vec<String> = again.open().map(|g| g.key()).collect();
     assert_eq!(open, ["sensor:fishing.bite_cue"]);
 
@@ -155,7 +176,14 @@ fn a_new_adapter_gets_its_skeleton_filled_from_the_shipped_packs() {
         "audio cues have no skeleton slot yet".into(),
     );
     pack.validate().expect("valid");
-    let closed = audit(&pack, &manifest, Some(&profile), &[], &donors).expect("closed");
+    let closed = audit(
+        &pack,
+        &manifest,
+        Some(&profile),
+        &PackListing::default(),
+        &donors,
+    )
+    .expect("closed");
     assert_eq!(closed.open().count(), 0);
 }
 
@@ -220,4 +248,52 @@ fn every_pack_file_is_mounted_or_deferred() {
     missing.knowledge_mounts[0].source = "no_such_file.json".into();
     let err = audit(&missing, manifest, profile.as_ref(), files, &[]).unwrap_err();
     assert!(err.contains("does not have"), "{err}");
+}
+
+/// W101's minigame panels and character select land on the two neutral presets, every
+/// calibrated region is mounted or deferred, and buttons that spend items stay keep-out.
+#[test]
+fn calibrated_regions_reach_the_minigame_and_session_select_presets() {
+    use maelstrom_core::native_lexicon::ShadowEcsWorld;
+    let packs = shipped();
+    let (manifest, w101, profile, listing) = packs
+        .iter()
+        .find(|(_, l, _, _)| l.workspace_id == "w101")
+        .expect("w101");
+    assert!(listing.rois.len() >= 30, "{:?}", listing.rois);
+
+    let mut world = ShadowEcsWorld::from_pack(w101).expect("world");
+    for path in [
+        "/ui/minigame/board",
+        "/ui/session_select/slots",
+        "/ui/session_select/confirm",
+    ] {
+        assert!(world.entity_by_path(path).is_some(), "{path}");
+    }
+    world
+        .spawn_archetype("w101:ui_pet_games", "p0")
+        .expect("spawn");
+    let feed = world
+        .query(&maelstrom_core::native_lexicon::EcsQuery::new().under("/ui/minigame"))
+        .into_iter()
+        .find(|n| n.path.ends_with("feed_snack_keep_out"))
+        .map(|n| n.path.clone())
+        .expect("feed button");
+    assert!(world.check_mutation_admissible(&feed).is_err(), "{feed}");
+
+    let roi_gaps = |pack: &GameLexiconPack| -> Vec<String> {
+        audit(pack, manifest, profile.as_ref(), listing, &[])
+            .expect("audit")
+            .open()
+            .filter(|g| g.kind == ArtifactKind::Roi)
+            .map(|g| g.key())
+            .collect()
+    };
+    assert!(roi_gaps(w101).is_empty());
+    let mut dropped = w101.clone();
+    dropped
+        .maelstrom_surface
+        .ui_mounts
+        .retain(|m| m.mount_id != "w101.session.play");
+    assert_eq!(roi_gaps(&dropped), ["roi:characterSelect.playButton"]);
 }

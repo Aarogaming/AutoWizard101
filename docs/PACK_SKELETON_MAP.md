@@ -59,10 +59,16 @@ Every adapter fills these by soft path. W101 / Minecraft / Dodge examples:
    - Limits become card fill-ins (`limit.cooldown_ms`, ...), and unset limits stay absent.
    - The pack check refuses any step that names a capability the manifest does not declare. So `place-and-reacquire.json` stays deferred until a `TurnCamera` binding exists.
    - Still open: W101 `cards/*.json` are routine settings (destination, travel mode), not activities, and the map router waits for `/knowledge/topology` routing. The host runs none of this yet: the card executor waits for the `deck_pipe_server.rs` handback.
-7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**.
+7. **`/ui/minigame/*`** and **`/ui/session_select/slots`**. **Built:**
+   - Two presets: `minigame_panel` (`/ui/minigame`: `board`, `prompt_banner`, `reward_area`, `exit`) and `session_select` (`/ui/session_select`: `slots`, `confirm`).
+   - W101 mounts its character list and Play button on `session_select`. Pet games, silver chest, fairgrounds, fishing and garden panels are archetypes under `/ui/minigame`, spawned when that panel opens. The snack-feed, quick-sell and bazaar-sell buttons are keep-out, since they spend items.
+   - Every calibrated region in `hud-calib.json` is now a coverage artifact (`roi:<section.key>`): it reaches a `ui_mount` or archetype `roi_ref`, or is deferred with a reason. Minecraft armor and XP bars and two W101 regions wait for `res.*` pools (item 9).
 8. **Preconditions and effects on `requires_functions`**, written as tag paths (from `primitives.json`).
 9. **Neutral tags:** `arena.round` and `arena.action_points` (replacing W101 `combat.round` / `combat.pips`), `sys.stamina_pct`, `res.*` pools, `nav.fast_travel_ready`, `obs.ui.minigame_open`, `target.*`.
-10. **`/policy/<domain>` thresholds** as tags that rungs compare against.
+10. **`/policy/<domain>` thresholds** as tags that rungs compare against. **Built** (`crate::policy_tables`, lexicon `policy_mounts`):
+    - A policy object's numeric and boolean leaves become `/policy/<domain>#<key>` tags; a `keys` list keeps runtime counters out.
+    - The ladder gains `LadderContact::CompareTags`, which compares one tag with another and fires only when both are present.
+    - W101 mounts its gardening, bazaar and silver-chest policies. Nothing feeds these tags into the host scan yet (the same `deck_pipe_server.rs` handback as item 6).
 
 ## 6. Runtime gaps between the skeleton and the loop
 

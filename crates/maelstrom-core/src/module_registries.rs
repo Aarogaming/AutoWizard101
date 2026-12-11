@@ -63,6 +63,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::pack_store::REGISTRY,
     &crate::permission_floor::REGISTRY,
     &crate::plc_watchdog_supervisor::REGISTRY,
+    &crate::policy_tables::REGISTRY,
     &crate::predictive_rollout::REGISTRY,
     &crate::primitives::REGISTRY,
     &crate::recording_env::REGISTRY,

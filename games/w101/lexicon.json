@@ -7,7 +7,9 @@
     "vital_hud",
     "spatial_3d_zone",
     "modal_slot_inventory",
-    "turn_tactical_arena"
+    "turn_tactical_arena",
+    "minigame_panel",
+    "session_select"
   ],
   "maelstrom_surface": {
     "ui_mounts": [
@@ -59,6 +61,18 @@
         "widget_kind": "slot",
         "roi_ref": "spellbook.deckGrid",
         "obs_label": "obs.ui.modal_open"
+      },
+      {
+        "mount_id": "w101.session.slots",
+        "skeleton_path": "/ui/session_select/slots",
+        "widget_kind": "list",
+        "roi_ref": "characterSelect.slotCenters"
+      },
+      {
+        "mount_id": "w101.session.play",
+        "skeleton_path": "/ui/session_select/confirm",
+        "widget_kind": "button",
+        "roi_ref": "characterSelect.playButton"
       }
     ],
     "action_mounts": [
@@ -273,6 +287,59 @@
       "status": "Verified",
       "provenance": "ManualSeed"
     },
+    "w101:ui_pet_games": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "petGames.board" },
+        { "segment": "skip_snack_button", "components": ["ui.widget.button", "ui.state.interactive"], "widget_kind": "button", "roi_ref": "petGames.skipSnackButton" },
+        { "segment": "feed_snack_keep_out", "components": ["ui.widget.button"], "widget_kind": "button", "roi_ref": "petGames.feedSnackButton", "keep_out": true }
+      ]
+    },
+    "w101:ui_silver_chest": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "silverChest.board" },
+        { "segment": "catch_playfield", "components": ["ui.widget.grid"], "roi_ref": "silverChest.catchPlayfield" },
+        { "segment": "reward_area", "components": ["ui.widget.label"], "widget_kind": "label", "roi_ref": "silverChest.rewardArea" }
+      ]
+    },
+    "w101:ui_fairgrounds": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "fairgrounds.board" },
+        { "segment": "prompt_banner", "components": ["ui.widget.prompt"], "widget_kind": "prompt", "roi_ref": "fairgrounds.promptBanner" }
+      ]
+    },
+    "w101:ui_fishing_panel": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "lure_slot", "components": ["ui.widget.slot", "ui.state.interactive"], "widget_kind": "slot", "roi_ref": "fishing.lureHotbarSlot0" },
+        { "segment": "pond_scan_area", "components": ["ui.widget.grid"], "roi_ref": "fishing.pondScanArea" },
+        { "segment": "reward_dismiss", "components": ["ui.widget.button", "ui.state.interactive"], "widget_kind": "button", "roi_ref": "fishing.rewardDismissArea" }
+      ]
+    },
+    "w101:ui_garden_panel": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "progress_bar", "components": ["ui.widget.bar"], "widget_kind": "bar", "roi_ref": "gardenCanary.progressBarRoi" },
+        { "segment": "need_badges", "components": ["ui.widget.list"], "widget_kind": "list", "roi_ref": "gardenCanary.needBadgeStripRoi" }
+      ]
+    },
     "w101:ui_backpack_subtree": {
       "parent_skeleton_path": "/ui/modals/primary_window",
       "components": ["ui.layer.modals", "ui.widget.list"],
@@ -304,6 +371,26 @@
           "widget_kind": "button",
           "roi_ref": "backpack.goldSinkBuyButton",
           "keep_out": true
+        },
+        {
+          "segment": "move_to_bank_button",
+          "components": ["ui.widget.button", "ui.state.interactive"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.moveToBankButton"
+        },
+        {
+          "segment": "quick_sell_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.quickSellButton",
+          "keep_out": true
+        },
+        {
+          "segment": "bazaar_sell_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.bazaarSellButton",
+          "keep_out": true
         }
       ]
     }
@@ -318,16 +405,22 @@
     "Verify": ["hud.prompt_text", "quest.objective"]
   },
   "deferred_mounts": {
+    "roi:characterSelect.footer": "Footer text under the character list; no neutral reader uses it yet.",
+    "roi:spellbook.archmasteryStrip": "Archmastery strip in the spellbook; no neutral slot for a secondary resource bar yet (docs/PACK_SKELETON_MAP.md section 5 item 9, res.* pools).",
     "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
-    "file:hud-calib.json": "ROI layouts; they reach /ui/hud through each ui_mount roi_ref.",
+    "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
     "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
     "file:navigation-destinations.json": "One prompt destination observed on build 12fe6958, which is not reviewed; mounts under /knowledge/topology once that build clears.",
     "file:pack-tables.json": "Pack tables read by calibration_runner; the W101 decisions in them become rungs (section 7 step 6).",
-    "file:pet_and_chest_catalog.json": "Minigame arrow keys and a retry policy: the /ui/minigame and /policy slots (section 5 items 7 and 10).",
     "file:primitives.json": "Key primitives with preconditions and effects: tag-path preconditions on requires_functions (section 5 item 8)."
   },
+  "policy_mounts": [
+    { "mount_id": "w101.policy.gardening", "source": "gardening_and_bazaar_catalog.json", "object": "/gardening_policy", "domain": "gardening", "status": "Candidate" },
+    { "mount_id": "w101.policy.bazaar", "source": "gardening_and_bazaar_catalog.json", "object": "/bazaar_policy", "domain": "bazaar", "status": "Candidate" },
+    { "mount_id": "w101.policy.silver_chest", "source": "pet_and_chest_catalog.json", "object": "/silver_chest_policy", "domain": "silver_chest", "keys": ["max_retries", "cooldown_ttl_seconds"], "status": "Candidate" }
+  ],
   "activity_mounts": [
     { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" }
   ],

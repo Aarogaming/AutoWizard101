@@ -48,6 +48,19 @@ impl CompareOp {
             Self::LessEqual => a <= b,
         }
     }
+
+    /// The operator as written in a rung listing (`<=`).
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Equal => "==",
+            Self::NotEqual => "!=",
+            Self::Greater => ">",
+            Self::GreaterEqual => ">=",
+            Self::Less => "<",
+            Self::LessEqual => "<=",
+        }
+    }
 }
 
 /// SFC (`IEC 61131-3`) Action Qualifier governing how a card/coil executes.
@@ -80,6 +93,14 @@ pub enum LadderContact {
         op: CompareOp,
         threshold: f64,
     },
+    /// Two-tag Comparison `-[CMP A op B]-`: compares a tag against another tag, such as a
+    /// live reading against a pack policy threshold (`/policy/<domain>#<key>`). Passes only
+    /// when both tags are present: a missing reading or a missing threshold never fires.
+    CompareTags {
+        tag: String,
+        op: CompareOp,
+        other: String,
+    },
 }
 
 impl LadderContact {
@@ -97,6 +118,10 @@ impl LadderContact {
                 // An unobserved vital is not zero: neither a low nor a high rung may fire on it.
                 None if crate::tag_db::is_vital_tag(tag) => false,
                 None => op.evaluate(0.0, *threshold),
+            },
+            Self::CompareTags { tag, op, other } => match (tags.get(tag), tags.get(other)) {
+                (Some(a), Some(b)) => op.evaluate(*a, *b),
+                _ => false,
             },
         }
     }

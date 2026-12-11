@@ -86,6 +86,7 @@ pub mod operation_envelope;
 pub mod pack_store;
 pub mod permission_floor;
 pub mod plc_watchdog_supervisor;
+pub mod policy_tables;
 pub mod predictive_rollout;
 pub mod primitives;
 pub mod privacy_gate;

@@ -552,6 +552,32 @@ impl LadderLogicInspector {
                             },
                         );
                     }
+                    LadderContact::CompareTags { tag, op, other } => {
+                        // -[CMP A op B]-: both sides are tags; a missing side never closes.
+                        let val = state.simulated_tags.get(tag).copied().unwrap_or(0.0);
+                        let limit = state.simulated_tags.get(other).copied().unwrap_or(0.0);
+                        painter.text(
+                            pos2(cx, rung_y - 8.0),
+                            Align2::CENTER_BOTTOM,
+                            format!("{tag} {} {other}", op.symbol()),
+                            FontId::proportional(9.0),
+                            Color32::WHITE,
+                        );
+                        painter.text(
+                            pos2(cx, rung_y + 6.0),
+                            Align2::CENTER_TOP,
+                            format!(
+                                "{val:.1} vs {limit:.1} ({})",
+                                if is_closed { "T" } else { "F" }
+                            ),
+                            FontId::proportional(8.5),
+                            if is_closed {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
+                        );
+                    }
                 }
             }
 

@@ -1242,6 +1242,9 @@ fn format_contact_plain_english(c: &LadderContact) -> String {
             };
             format!("{tag} {sym} {threshold:.2}")
         }
+        LadderContact::CompareTags { tag, op, other } => {
+            format!("{tag} {} {other}", op.symbol())
+        }
     }
 }
 

@@ -10,10 +10,11 @@ use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::knowledge_tables::KnowledgeStore;
 use maelstrom_core::memory_plane::MemoryPlaneProfile;
 use maelstrom_core::native_lexicon::{GameLexiconPack, ShadowEcsWorld};
+use maelstrom_core::policy_tables::policy_tags;
 use maelstrom_core::replay_scorecard::{
     score_replay_report_json, ReplayGateStatus, ReplayScorecardThresholds,
 };
-use maelstrom_core::skeleton_coverage::{apply, audit, CoverageReport};
+use maelstrom_core::skeleton_coverage::{apply, audit, CoverageReport, PackListing};
 use maelstrom_core::universal_goal::BuildSpec;
 
 pub fn verify_packs(root: &Path) -> Result<usize, String> {
@@ -189,6 +190,13 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
                 .load(a, &doc)
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
         }
+        // Every policy mount yields thresholds.
+        for p in &lexicon.policy_mounts {
+            let source = ws.join(&p.source);
+            let doc: serde_json::Value = serde_json::from_str(&read(&source)?)
+                .map_err(|e| format!("parse {}: {e}", source.display()))?;
+            policy_tags(p, &doc).map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
         let unbound = activities.unbound_steps(&manifest);
         if !unbound.is_empty() {
             return Err(format!(
@@ -196,12 +204,22 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
                 lexicon_path.display()
             ));
         }
-        packs.push((lexicon_path, manifest, lexicon, profile, files));
+        let hud_path = ws.join("hud-calib.json");
+        let hud: Option<serde_json::Value> = if hud_path.exists() {
+            Some(
+                serde_json::from_str(&read(&hud_path)?)
+                    .map_err(|e| format!("parse {}: {e}", hud_path.display()))?,
+            )
+        } else {
+            None
+        };
+        let listing = PackListing::new(files, hud.as_ref());
+        packs.push((lexicon_path, manifest, lexicon, profile, listing));
     }
     let donors: Vec<&GameLexiconPack> = packs.iter().map(|(_, _, l, _, _)| l).collect();
     let mut reports = Vec::new();
-    for (path, manifest, lexicon, profile, files) in &packs {
-        let report = audit(lexicon, manifest, profile.as_ref(), files, &donors)?;
+    for (path, manifest, lexicon, profile, listing) in &packs {
+        let report = audit(lexicon, manifest, profile.as_ref(), listing, &donors)?;
         if write && report.open().any(|g| g.proposal.is_some()) {
             let mut filled = lexicon.clone();
             apply(&mut filled, &report)?;

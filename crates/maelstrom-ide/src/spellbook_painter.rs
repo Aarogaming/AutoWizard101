@@ -532,6 +532,22 @@ impl SpellbookPainter {
                                     Color32::WHITE,
                                 );
                             }
+                            LadderContact::CompareTags { tag, op, other } => {
+                                ui.painter().text(
+                                    pos2(cx, rung_y),
+                                    Align2::CENTER_CENTER,
+                                    format!("-[CMP {} {other}]-", op.symbol()),
+                                    FontId::monospace(9.0),
+                                    Color32::from_rgb(0xF1, 0xC4, 0x0F),
+                                );
+                                ui.painter().text(
+                                    pos2(cx, rung_y - 8.0),
+                                    Align2::CENTER_BOTTOM,
+                                    tag,
+                                    FontId::monospace(8.0),
+                                    Color32::WHITE,
+                                );
+                            }
                         }
                     }
 

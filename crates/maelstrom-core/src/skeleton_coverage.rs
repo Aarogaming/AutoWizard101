@@ -3,7 +3,8 @@
 //! `skeleton_coverage`: checks that every artifact a game pack declares reaches the skeleton,
 //! and proposes the missing mounts from what other packs already mapped.
 //!
-//! A pack declares five kinds of artifact: sensors (`manifest.json` `provides_data`), controls
+//! A pack declares six kinds of artifact (the sixth, calibrated screen regions in
+//! `hud-calib.json`, must each reach a `roi_ref`): sensors (`manifest.json` `provides_data`), controls
 //! (`requires_functions` plus `control_binding` skeleton slots), memory bindings and memory
 //! collections (`memory-bindings.json`), and its other data files, which a `knowledge_mounts`
 //! entry mounts under `/knowledge/...` (`crate::knowledge_tables`). Files get no proposal. Each must end up mounted on the pack's
@@ -39,9 +40,9 @@ use crate::logical_contract::LogicalKey;
 use crate::memory_plane::MemoryPlaneProfile;
 use crate::mimicry::BindingStatus;
 use crate::native_lexicon::{
-    CollectionMountSpec, GameLexiconPack, NativeLabel, NativeNamespace, ProcessBackendMountSpec,
-    ProcessChannelKind, ShadowEcsWorld, SurfaceActionMountSpec, SurfaceUiMountSpec,
-    FROZEN_NATIVE_LEXICON,
+    ArchetypeChildBlueprint, CollectionMountSpec, GameLexiconPack, NativeLabel, NativeNamespace,
+    ProcessBackendMountSpec, ProcessChannelKind, ShadowEcsWorld, SurfaceActionMountSpec,
+    SurfaceUiMountSpec, FROZEN_NATIVE_LEXICON,
 };
 use crate::ontology::ProvenanceOrigin;
 use crate::universal_goal::CapabilityVerb;
@@ -84,6 +85,9 @@ pub enum ArtifactKind {
     Collection,
     /// A pack data file (`crafting.json`), mounted by a `knowledge_mounts` entry.
     File,
+    /// A calibrated screen region in `hud-calib.json` (`section.key`), mounted by a
+    /// `ui_mount` or archetype `roi_ref`.
+    Roi,
 }
 
 impl ArtifactKind {
@@ -96,6 +100,7 @@ impl ArtifactKind {
             Self::Memory => "memory",
             Self::Collection => "collection",
             Self::File => "file",
+            Self::Roi => "roi",
         }
     }
 }
@@ -157,13 +162,45 @@ impl CoverageReport {
     }
 }
 
+/// What a pack directory holds besides its manifest and memory profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackListing {
+    /// Top-level file names.
+    pub files: Vec<String>,
+    /// Calibrated screen regions, `section.key`, from `hud-calib.json`.
+    pub rois: Vec<String>,
+}
+
+impl PackListing {
+    /// A listing from the directory's file names and its parsed `hud-calib.json`, if any.
+    /// Every object section's keys whose value is a region (an object) or a region list (an
+    /// array) are regions; scalar entries (`schemaVersion`, `gameId`) are not.
+    #[must_use]
+    pub fn new(files: Vec<String>, hud_calib: Option<&serde_json::Value>) -> Self {
+        let mut rois = Vec::new();
+        if let Some(sections) = hud_calib.and_then(serde_json::Value::as_object) {
+            for (section, keys) in sections {
+                let Some(keys) = keys.as_object() else {
+                    continue;
+                };
+                for (key, region) in keys {
+                    if region.is_object() || region.is_array() {
+                        rois.push(format!("{section}.{key}"));
+                    }
+                }
+            }
+        }
+        Self { files, rois }
+    }
+}
+
 /// Every artifact the manifest, memory profile and pack files declare, by kind and id.
-/// `pack_files` are the top-level file names in the pack directory.
+/// `listing` gives the pack directory's files and calibrated regions.
 #[must_use]
 pub fn declared_artifacts(
     manifest: &AdapterManifest,
     profile: Option<&MemoryPlaneProfile>,
-    pack_files: &[String],
+    listing: &PackListing,
 ) -> BTreeSet<(ArtifactKind, String)> {
     let mut out = BTreeSet::new();
     for key in manifest.provides_data.keys() {
@@ -185,7 +222,10 @@ pub fn declared_artifacts(
             out.insert((ArtifactKind::Collection, key.as_str().to_string()));
         }
     }
-    for file in pack_files {
+    for roi in &listing.rois {
+        out.insert((ArtifactKind::Roi, roi.clone()));
+    }
+    for file in &listing.files {
         if file.ends_with(".json") && !SKELETON_INPUT_FILES.contains(&file.as_str()) {
             out.insert((ArtifactKind::File, file.clone()));
         }
@@ -216,6 +256,23 @@ fn is_mounted(pack: &GameLexiconPack, kind: ArtifactKind, id: &str) -> bool {
         ArtifactKind::File => {
             pack.knowledge_mounts.iter().any(|m| m.source == id)
                 || pack.activity_mounts.iter().any(|m| m.source == id)
+                || pack.policy_mounts.iter().any(|m| m.source == id)
+        }
+        ArtifactKind::Roi => {
+            pack.maelstrom_surface
+                .ui_mounts
+                .iter()
+                .any(|m| m.roi_ref.as_deref() == Some(id))
+                || pack.archetypes.values().any(|a| {
+                    let mut stack: Vec<&ArchetypeChildBlueprint> = a.children.iter().collect();
+                    while let Some(c) = stack.pop() {
+                        if c.roi_ref.as_deref() == Some(id) {
+                            return true;
+                        }
+                        stack.extend(c.children.iter());
+                    }
+                    false
+                })
         }
     }
 }
@@ -227,7 +284,7 @@ pub fn audit(
     pack: &GameLexiconPack,
     manifest: &AdapterManifest,
     profile: Option<&MemoryPlaneProfile>,
-    pack_files: &[String],
+    listing: &PackListing,
     donors: &[&GameLexiconPack],
 ) -> Result<CoverageReport, String> {
     let world = ShadowEcsWorld::from_pack(pack)?;
@@ -236,13 +293,13 @@ pub fn audit(
         .copied()
         .filter(|d| d.workspace_id != pack.workspace_id)
         .collect();
-    let declared = declared_artifacts(manifest, profile, pack_files);
+    let declared = declared_artifacts(manifest, profile, listing);
     let declared_keys: BTreeSet<String> = declared
         .iter()
         .map(|(k, id)| format!("{}:{id}", k.prefix()))
         .collect();
     for k in &pack.knowledge_mounts {
-        if !pack_files.contains(&k.source) {
+        if !listing.files.contains(&k.source) {
             return Err(format!(
                 "{}: knowledge mount '{}' reads '{}', which the pack does not have",
                 pack.workspace_id, k.mount_id, k.source
@@ -250,10 +307,18 @@ pub fn audit(
         }
     }
     for a in &pack.activity_mounts {
-        if !pack_files.contains(&a.source) {
+        if !listing.files.contains(&a.source) {
             return Err(format!(
                 "{}: activity mount '{}' reads '{}', which the pack does not have",
                 pack.workspace_id, a.mount_id, a.source
+            ));
+        }
+    }
+    for p in &pack.policy_mounts {
+        if !listing.files.contains(&p.source) {
+            return Err(format!(
+                "{}: policy mount '{}' reads '{}', which the pack does not have",
+                pack.workspace_id, p.mount_id, p.source
             ));
         }
     }
@@ -291,6 +356,7 @@ pub fn audit(
             ArtifactKind::Collection => propose_collection(pack, profile, &world, &donors, &id),
             // A file's record shape is the game's own: someone writes its knowledge mount.
             ArtifactKind::File => None,
+            ArtifactKind::Roi => None,
         };
         let (proposal, rule) = match found {
             Some((p, r)) => (Some(p), Some(r)),

@@ -366,12 +366,19 @@ pub fn validate_and_clamp_steward_job_card(
 
     let mut pins = Vec::new();
     let mut next_pin = 1u64;
-    for contact in &mut spec.hard_inhibits {
-        let tag_ref = match contact {
+    // Every tag a contact reads is grounded, both sides of a two-tag compare included.
+    let tag_refs = spec
+        .hard_inhibits
+        .iter_mut()
+        .flat_map(|contact| match contact {
             LadderContact::Xic { tag }
             | LadderContact::Xio { tag }
-            | LadderContact::Compare { tag, .. } => tag,
-        };
+            | LadderContact::Compare { tag, .. } => {
+                vec![tag]
+            }
+            LadderContact::CompareTags { tag, other, .. } => vec![tag, other],
+        });
+    for tag_ref in tag_refs {
         if let Some(sym) = tag_ref.strip_prefix("UNGROUNDED::") {
             let clean = String::from(sym);
             let placeholder = format!("ungrounded.inhibit.{clean}");

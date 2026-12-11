@@ -145,6 +145,8 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("ui.layer.prompts", NativeNamespace::Ui),
     ("ui.layer.modals", NativeNamespace::Ui),
     ("ui.layer.arena", NativeNamespace::Ui),
+    ("ui.layer.minigame", NativeNamespace::Ui),
+    ("ui.layer.session_select", NativeNamespace::Ui),
     ("ui.widget.bar", NativeNamespace::Ui),
     ("ui.widget.label", NativeNamespace::Ui),
     ("ui.widget.button", NativeNamespace::Ui),
@@ -327,6 +329,10 @@ pub enum SkeletonPreset {
     /// 2D reflex playfield (`/world/arena_2d/avatar`, `/world/arena_2d/hazards`, `/ui/hud/score`).
     #[serde(rename = "reflex_2d_arena")]
     Reflex2dArena,
+    /// Activity or minigame panel (`/ui/minigame`: `board`, `prompt_banner`, `reward_area`, `exit`).
+    MinigamePanel,
+    /// Character or save-slot picker before play (`/ui/session_select`: `slots`, `confirm`).
+    SessionSelect,
 }
 
 /// Surface UI node binding declared by a game's Maelstrom adapter (`AttachmentPlane::Surface`).
@@ -573,10 +579,14 @@ pub struct GameLexiconPack {
     /// Pack activity files mounted under `/activities/<id>` (`crate::activities`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity_mounts: Vec<crate::activities::ActivityMountSpec>,
+    /// Pack policy objects mounted as `/policy/<domain>#<key>` tags (`crate::policy_tables`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy_mounts: Vec<crate::policy_tables::PolicyMountSpec>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
-pub const DEFERRED_MOUNT_KINDS: &[&str] = &["sensor", "control", "memory", "collection", "file"];
+pub const DEFERRED_MOUNT_KINDS: &[&str] =
+    &["sensor", "control", "memory", "collection", "file", "roi"];
 
 fn validate_skeleton_path(path: &str) -> Result<u8, String> {
     if !path.starts_with('/') || path.len() < 2 {
@@ -959,7 +969,7 @@ impl GameLexiconPack {
             });
             if !known {
                 return Err(format!(
-                    "deferred_mounts key '{key}' must be <sensor|control|memory|collection|file>:<id>"
+                    "deferred_mounts key '{key}' must be <sensor|control|memory|collection|file|roi>:<id>"
                 ));
             }
             if reason.trim().is_empty() {
@@ -978,6 +988,18 @@ impl GameLexiconPack {
             a.validate()?;
             if !activity_ids.insert(a.mount_id.as_str()) {
                 return Err(format!("duplicate activity mount '{}'", a.mount_id));
+            }
+        }
+        let mut policy_ids = BTreeSet::new();
+        let mut policy_domains = BTreeSet::new();
+        for p in &self.policy_mounts {
+            p.validate()?;
+            if !policy_ids.insert(p.mount_id.as_str()) || !policy_domains.insert(p.domain.as_str())
+            {
+                return Err(format!(
+                    "policy mount '{}' repeats a mount id or domain",
+                    p.mount_id
+                ));
             }
         }
         Ok(())
@@ -2001,6 +2023,38 @@ impl ShadowEcsWorld {
                     "/ui/hud/score",
                     &["ui.widget.label"],
                     Some(UiWidgetKind::Label),
+                )?;
+            }
+            SkeletonPreset::MinigamePanel => {
+                self.ensure_node("/ui/minigame", &["ui.layer.minigame"], None)?;
+                self.ensure_node("/ui/minigame/board", &["ui.widget.grid"], None)?;
+                self.ensure_node(
+                    "/ui/minigame/prompt_banner",
+                    &["ui.widget.prompt"],
+                    Some(UiWidgetKind::Prompt),
+                )?;
+                self.ensure_node(
+                    "/ui/minigame/reward_area",
+                    &["ui.widget.label"],
+                    Some(UiWidgetKind::Label),
+                )?;
+                self.ensure_node(
+                    "/ui/minigame/exit",
+                    &["ui.widget.button"],
+                    Some(UiWidgetKind::Button),
+                )?;
+            }
+            SkeletonPreset::SessionSelect => {
+                self.ensure_node("/ui/session_select", &["ui.layer.session_select"], None)?;
+                self.ensure_node(
+                    "/ui/session_select/slots",
+                    &["ui.widget.list"],
+                    Some(UiWidgetKind::List),
+                )?;
+                self.ensure_node(
+                    "/ui/session_select/confirm",
+                    &["ui.widget.button"],
+                    Some(UiWidgetKind::Button),
                 )?;
             }
         }

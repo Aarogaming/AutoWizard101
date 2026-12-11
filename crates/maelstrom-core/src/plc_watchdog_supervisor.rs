@@ -167,6 +167,17 @@ fn describe_contact_expectation(
             };
             (tag.clone(), format!("{sym} {threshold}"), actual)
         }
+        LadderContact::CompareTags { tag, op, other } => {
+            let actual = input_image.get(tag).copied().unwrap_or(0.0);
+            let limit = input_image
+                .get(other)
+                .map_or_else(|| String::from("absent"), |v| v.to_string());
+            (
+                tag.clone(),
+                format!("{} {other} ({limit})", op.symbol()),
+                actual,
+            )
+        }
     }
 }
 

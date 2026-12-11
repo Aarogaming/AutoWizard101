@@ -78,6 +78,11 @@ Owner: Claude (game-pack skeleton and adapter/card boundary). Offline only: no l
   - `skeleton_coverage_tests` 4/4 and `knowledge_tables_tests` 3/3;
   - verify-packs PASS (W101 21 of 30 mounted, Minecraft 19 of 32, Dodge 6 of 9; the rest deferred with reasons).
 
+## Next commit: minigame and session-select presets, policy tags (neutral slots 7 and 10)
+- Slot 7: `native_lexicon.rs` gains the `minigame_panel` and `session_select` presets, two layer labels and the `roi` deferral kind. `skeleton_coverage.rs` audits every `hud-calib.json` region through a new `PackListing` input. W101 adds two session mounts, five minigame archetypes and three backpack buttons.
+- Slot 10: `policy_tables.rs` (new; registered) and `LadderContact::CompareTags` in `ladder_logic.rs`. The exhaustive matches in `executive_state.rs`, `plc_watchdog_supervisor.rs`, `steward_provider.rs` (grounds both tags) and the two IDE painters gain the new arm. W101 mounts three policies.
+- Tests: `policy_tables_tests` 3/3, `skeleton_coverage_tests` 5/5, ladder, tag-projection, activities and knowledge suites pass. verify-packs PASS (W101 50 of 60 mounted, Minecraft 24 of 39, Dodge 6 of 9; the rest deferred with reasons).
+
 ## Overlap recorded (not edited by this slice)
 - `crates/maelstrom-platform/src/deck_pipe_server.rs` and `crates/maelstrom-platform/src/safe_input_actuator.rs` are under `MC-OBSERVED-RESUME-01` (codex, active). The host-side scan and the card executor wait for that handback.
 - `crates/maelstrom-core/src/data_service.rs` is under `TYPED-INVENTORY-OBS-01`. Its W101-named fields (`docs/PACK_SKELETON_MAP.md` §6.5) stay as they are until then.

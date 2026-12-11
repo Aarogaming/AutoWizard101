@@ -5567,12 +5567,14 @@
     ]
   },
   "deferred_mounts": {
+    "roi:hud.armor": "Armor row; no neutral slot for a secondary defence pool yet (docs/PACK_SKELETON_MAP.md section 5 item 9, res.* pools).",
+    "roi:hud.xpBar": "Experience bar; no neutral slot for a progression pool yet (section 5 item 9, res.* pools).",
     "file:build-specs.json": "Goal specs read by universal_goal; their predicates become tags later (docs/PACK_SKELETON_MAP.md section 7).",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",
     "file:curriculum.json": "Training curriculum read by calibration_runner, not facts.",
     "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
     "file:entities.json": "Imported as lexicon archetypes by bedrock_codex.",
-    "file:hud-calib.json": "ROI layouts; they reach /ui/hud through each ui_mount roi_ref.",
+    "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
     "file:intents.json": "Intent routing for the planner; becomes rungs and activities (section 5 items 6 and 8).",
     "file:pack-tables.json": "Pack tables read by calibration_runner, not facts.",
     "file:place-and-reacquire.json": "A step card whose look_away and find_again steps need a TurnCamera binding that manifest.json does not declare; mounts under /activities once that binding exists.",
