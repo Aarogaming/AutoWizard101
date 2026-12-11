@@ -30,6 +30,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::capture_clock::REGISTRY,
     &crate::look_servo::REGISTRY,
     &crate::prediction_ledger::REGISTRY,
+    &crate::reader_scorecard::REGISTRY,
     &crate::card_stack::REGISTRY,
     &crate::causal_dag::REGISTRY,
     &crate::classic_ml::REGISTRY,

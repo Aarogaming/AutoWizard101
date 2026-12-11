@@ -674,6 +674,42 @@ impl PositionReads {
         }
         [self.tiled, self.clean_ocr].contains(&Some(f)).then_some(f)
     }
+
+    /// Grades the three readers against a trusted position for the same frame (a reviewed
+    /// memory read, or an owner-confirmed label) so their trust is earned from evidence
+    /// instead of the hand-set rule in [`Self::checked`]. Never pass `checked()` itself as
+    /// the truth: grading readers against their own consensus proves nothing.
+    pub fn score_against(
+        &self,
+        scorecard: &mut maelstrom_core::reader_scorecard::ReaderScorecard,
+        truth: [i32; 3],
+        frame_seq: u64,
+        source: &str,
+    ) -> Result<Vec<maelstrom_core::reader_scorecard::ReadGrade>, String> {
+        use maelstrom_core::reader_scorecard::{ReaderRead, TruthStamp};
+        const FACT: &str = "hud.position";
+        let read = |reader: &str, v: Option<[i32; 3]>| ReaderRead {
+            reader_id: reader.to_string(),
+            fact_id: FACT.to_string(),
+            frame_seq,
+            value: v.map(position_label),
+        };
+        let truth = TruthStamp {
+            fact_id: FACT.to_string(),
+            frame_seq,
+            value: position_label(truth),
+            source: source.to_string(),
+            rect: self.row_bounds,
+        };
+        scorecard.record(
+            &truth,
+            &[
+                read("winrt.tiled", self.tiled),
+                read("winrt.clean", self.clean_ocr),
+                read("font.position", self.font),
+            ],
+        )
+    }
 }
 
 /// The coordinate line, cross-checked on one frame ([`PositionReads::checked`]).
@@ -747,6 +783,35 @@ pub fn learn_row_font(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readers_are_graded_against_a_trusted_position_on_the_same_frame() {
+        let reads = PositionReads {
+            tiled: Some([225, 18, -54]),
+            clean_ocr: None,
+            font: Some([225, 108, -54]),
+            font_worst_distance: Some(0.0),
+            row_bounds: Some([4, 4, 300, 24]),
+        };
+        let mut card =
+            maelstrom_core::reader_scorecard::ReaderScorecard::new(Default::default()).unwrap();
+        let grades = reads
+            .score_against(&mut card, [225, 108, -54], 7, "owner-label")
+            .unwrap();
+        use maelstrom_core::reader_scorecard::ReadGrade;
+        assert_eq!(
+            grades,
+            vec![
+                ReadGrade::Wrong { edits: 1 },
+                ReadGrade::NoRead,
+                ReadGrade::Exact
+            ]
+        );
+        assert_eq!(
+            card.tally("font.position", "hud.position").unwrap().exact,
+            1
+        );
+    }
 
     fn ocr_line(text: &str, b: [u32; 4]) -> crate::ocr_words::OcrLine {
         crate::ocr_words::OcrLine {

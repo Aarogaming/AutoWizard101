@@ -28,6 +28,7 @@ pub mod card_router;
 pub mod capture_clock;
 pub mod look_servo;
 pub mod prediction_ledger;
+pub mod reader_scorecard;
 pub mod card_stack;
 pub mod causal_dag;
 pub mod classic_ml;
