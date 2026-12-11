@@ -119,7 +119,11 @@ with their own `/policy/<domain>` numbers. Each survivor below is now written in
 - the pack data that fills it in;
 - the smallest game-neutral engine addition it needs, if any, named as such.
 
-No survivor adds a decision to a sensor, classifier, card or adapter.
+No survivor adds a decision to a sensor, classifier, card or adapter. Every tag a program names is a universal blank: a skeleton path and label, or a neutral
+`/policy/` key, which each pack fills from its own lexicon and policy mounts
+(`RG-SKELETON-FILLS-BLANKS-01`). Nothing here creates a second copy of a reading
+(`RG-ONE-REALITY-01`). For example, `{domain}.last` in P7 is the same reading held, carrying its
+source tag and age, not a new fact.
 
 ### P7. Hold the last good value: a `hold_last` program, not a sensor state (L3 found, L7 checked)
 
