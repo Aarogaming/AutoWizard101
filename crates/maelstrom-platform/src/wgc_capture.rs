@@ -66,6 +66,19 @@ impl WgcFrame {
             .and_then(|px| px.checked_mul(4))
             .is_some_and(|expected| self.bgra.len() == expected)
     }
+
+    /// This frame's capture time on the host clock. `frame_timestamp_ms` is DWM
+    /// `SystemRelativeTime` (time since boot), a different clock from the host's monotonic
+    /// one, so it must not be published as `captured_ms` directly; `clock` (one per capturer)
+    /// maps it from `received_host_ms`, the host time the frame was taken from the pool.
+    /// `None` when DWM gave no timestamp.
+    pub fn host_capture(
+        &self,
+        clock: &mut maelstrom_core::capture_clock::CaptureClock,
+        received_host_ms: u64,
+    ) -> Option<maelstrom_core::capture_clock::HostCapture> {
+        clock.observe(self.frame_timestamp_ms, received_host_ms)
+    }
 }
 
 /// Computes the bounded number of poll sleeps (`WGC_FRAME_POLL_INTERVAL_MS` each) for `timeout_ms`.

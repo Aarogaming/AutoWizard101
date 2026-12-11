@@ -194,6 +194,34 @@ pub fn steering_error_to_relative_look_dx(
     Ok(rounded.clamp(-limit, limit) as i32)
 }
 
+/// Latency-compensated form of [`steering_error_to_relative_look_dx`] for a closed look loop.
+///
+/// The plain conversion sends the whole measured error every tick; on frames that arrive late
+/// it re-corrects for moves already sent and the camera overshoots. This routes the same
+/// heading error through a per-target [`LookServo`](maelstrom_core::look_servo::LookServo),
+/// which subtracts moves not yet visible at `captured_at_ms`, leads a moving target by
+/// `target_rate_rad_s`, and eases with a critically damped rate. Same sign convention, same
+/// `px_per_deg` calibration and per-tick clamp. Arithmetic only: the caller dispatches the
+/// result through the guarded actuator and calls `servo.cancel_last()` if that is refused.
+pub fn servo_relative_look_dx(
+    servo: &mut maelstrom_core::look_servo::LookServo,
+    now_ms: u64,
+    angle_error_rad: f64,
+    captured_at_ms: u64,
+    target_rate_rad_s: f64,
+    px_per_deg: f64,
+    max_step_px: i32,
+) -> Result<i32, String> {
+    let sample = maelstrom_core::look_servo::AimSample {
+        captured_at_ms,
+        error_deg: angle_error_rad.to_degrees(),
+        target_rate_deg_s: target_rate_rad_s.to_degrees(),
+    };
+    servo
+        .step(now_ms, Some(&sample), px_per_deg, max_step_px)
+        .map(|step| step.counts)
+}
+
 /// Expected sensor-fact transition proving a dispatched leaf action produced a real outcome
 /// (`PROP-ACTUATION-01` + `PROP-FACTS-01`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -739,5 +767,14 @@ mod tests {
         assert!(steering_error_to_relative_look_dx(f64::NAN, 6.5, 120).is_err());
         assert!(steering_error_to_relative_look_dx(0.1, 0.0, 120).is_err());
         assert!(steering_error_to_relative_look_dx(0.1, 6.5, 0).is_err());
+    }
+
+    #[test]
+    fn servo_look_eases_in_with_the_same_sign_and_clamp() {
+        let mut servo = maelstrom_core::look_servo::LookServo::new(Default::default()).unwrap();
+        // Target left: negative counts, but a fraction of the plain conversion's full jump.
+        let first = servo_relative_look_dx(&mut servo, 16, 0.5, 0, 0.0, 6.5, 120).unwrap();
+        assert!(first < 0 && first > -120, "{first}");
+        assert!(servo_relative_look_dx(&mut servo, 32, 0.5, 16, 0.0, 0.0, 120).is_err());
     }
 }

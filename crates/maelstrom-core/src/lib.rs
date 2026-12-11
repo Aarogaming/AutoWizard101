@@ -25,6 +25,8 @@ pub mod binary_bus;
 pub mod capability_token;
 pub mod card_instance_tracker;
 pub mod card_router;
+pub mod capture_clock;
+pub mod look_servo;
 pub mod prediction_ledger;
 pub mod card_stack;
 pub mod causal_dag;
