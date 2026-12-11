@@ -48,6 +48,32 @@ known failure modes.
 | **Safe Harbor (fail-active)** — never idle in hostile territory; disengage, go home, verify idle (Gemini via Claude and Codex) | Specified in `docs/coordination/results/W101-SAFE-HARBOR-BINDING-REVIEW-01.md`; `goap.rs` has `SafeZone`. No runtime binding | Automated driving's **minimal risk condition** | Extends that review; no new ID. Test from the review stands: a failed routine on a road ends in a verified safe zone, never mid-street |
 | **Queryable boss and enemy codex** — "a built out database we can query and update on-demand"; boss cheats from the wiki (Codex) | `external_prior.rs` and `knowledge_tables.rs` hold priors; no boss-keyed table answering "what does this boss do and when" | A **scouting report** | Extends `PROP-DECISION-CONTEXT-01`. Test: a combat card asks for one boss by name and receives cheats, school and HP, each with its source and trust level, or an explicit "unknown" |
 
+## 1a. Code that contradicts the owner's resume doctrine
+
+The owner's most repeated complaint across the Claude, Codex and OpenCode chats is that
+Maelstrom gives up instead of waiting: "didn't have focus, so waited until focus returned, then
+verified and passed successfully. what's so damn hard about waiting!" and "it didn't resume when
+foreground was given back" (Codex); "pause control functions if it detects mouse movement, then
+resume when it doesn't detect movement for 3 seconds or more" (OpenCode). `AGENTS.md` adopted this:
+in NORMAL mode, focus loss and mouse movement pause dispatch and resume automatically after quiet,
+a countdown and re-verification. `DispatchSupervisor` implements that, including a 60 s
+wait-for-focus budget (`dispatch_supervisor.rs`, `implicit_pause` and `observe`). Three callers
+bypass it by setting the explicit latch, which by design never clears without an operator:
+
+| Path | What happens | Doctrine says |
+| --- | --- | --- |
+| `crates/maelstrom-platform/src/focus_supervisor.rs`, `step`, the `ImmediateSafeStop` arm (about line 626) | Focus lost for longer than the 750 ms snap grace calls `explicit_pause` | Implicit `FocusLost` pause; latch only after the 60 s wait budget |
+| Same file, user-takeover branch (about line 496) | 400 ms of mouse activity calls `explicit_pause` | Implicit `MouseActivity` pause; resume after 3 s quiet and the countdown |
+| `crates/maelstrom-platform/src/deck_pipe_server.rs` tick gate (about line 12861) | A low-level-hook human takeover calls `explicit_pause` | Same as above. The Escape hard stop correctly calls `stop` and stays latched |
+
+Not changed here: `deck_pipe_server.rs` carries another worker's uncommitted edits, and the fix
+touches a safety surface that needs its own tests. Fix: route those three paths through
+`implicit_pause` with the matching trigger, keep the hard stop, the explicit `pause` command and
+invalid-window halts latched, and add tests that a takeover followed by 3 s of quiet resumes after
+the countdown, while focus lost past the budget still latches. The snap-back itself (pulling the
+window to the front within 750 ms) is a separate owner question that was asked and never answered
+in the Claude chat.
+
 ## 2. Partly built: the thread survives as a missing caller or test
 
 | Thread (source) | Repository reality | Surviving proposal and next step |
