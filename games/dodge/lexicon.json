@@ -3,6 +3,14 @@
   "workspace_id": "dodge",
   "pack_revision": "dodge-starter-v0.1.0",
   "game_build_fingerprint": "auto",
+  "rung_programs": [
+    { "program": "evade_lane", "params": { "domain": "dodge" } }
+  ],
+  "card_bindings": {
+    "card.dodge.move_left": { "function": "MoveLeft" },
+    "card.dodge.move_right": { "function": "MoveRight" },
+    "card.dodge.hold": { "unbound": "Holding position needs no input." }
+  },
   "presets": [
     "reflex_2d_arena"
   ],

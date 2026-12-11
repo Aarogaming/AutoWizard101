@@ -257,3 +257,154 @@ fn template_parameters_must_match_exactly() {
     );
     assert!(placeholders(r#"{ "a": "{domain}", "b": {"c": 1} }"#).len() == 1);
 }
+
+fn vitals_db(policy: &[(String, f64)], health: Option<f64>, secondary: Option<f64>) -> TagDatabase {
+    let mut tags = policy.to_vec();
+    if let Some(h) = health {
+        tags.push(("/ui/hud/health#obs.vital.health_ratio".into(), h));
+    }
+    if let Some(s) = secondary {
+        tags.push(("/ui/hud/secondary#obs.vital.secondary_ratio".into(), s));
+    }
+    let mut db = TagDatabase::new();
+    db.sync_skeleton_tags(tags);
+    db
+}
+
+/// W101's flee floor (0.15) under the neutral exit template: at or under it asks to leave,
+/// above it does not, and a 0 floor (flee disabled) or no health reading never asks.
+#[test]
+fn vitals_exit_follows_the_w101_combat_flee_floor() {
+    let policy = policy("w101");
+    let mut exit = instantiate("vitals_exit", &params(&[("domain", "combat")])).expect("exit");
+    let mut fires = |p: &[(String, f64)], h: Option<f64>| {
+        !exit.scan(&vitals_db(p, h, None), 16.0).requests.is_empty()
+    };
+    assert!(fires(&policy, Some(0.15)));
+    assert!(!fires(&policy, Some(0.16)));
+    assert!(!fires(&policy, None));
+    let disabled: Vec<(String, f64)> = vec![("/policy/combat#exit_health_ratio".into(), 0.0)];
+    assert!(
+        !fires(&disabled, Some(0.0)),
+        "a zero floor disables the exit"
+    );
+}
+
+/// W101's autopilot gates (health 0.60, mana 0.30) under the neutral readiness template.
+#[test]
+fn vitals_ready_needs_both_w101_autopilot_floors() {
+    let policy = policy("w101");
+    let mut ready =
+        instantiate("vitals_ready", &params(&[("domain", "autopilot")])).expect("ready");
+    let mut fires = |h: Option<f64>, s: Option<f64>| {
+        !ready
+            .scan(&vitals_db(&policy, h, s), 16.0)
+            .requests
+            .is_empty()
+    };
+    assert!(fires(Some(0.60), Some(0.30)));
+    assert!(!fires(Some(0.59), Some(0.90)), "low health holds");
+    assert!(!fires(Some(0.90), Some(0.29)), "low mana holds");
+    assert!(!fires(Some(0.90), None), "no mana reading holds");
+}
+
+fn requests(
+    p: &mut maelstrom_core::skeleton_ladder::SkeletonLadderProgram,
+    tags: Vec<(String, f64)>,
+) -> Vec<String> {
+    let mut db = TagDatabase::new();
+    db.sync_skeleton_tags(tags);
+    p.scan(&db, 16.0)
+        .requests
+        .into_iter()
+        .map(|r| r.card_id)
+        .collect()
+}
+
+fn with(policy: &[(String, f64)], extra: &[(&str, f64)]) -> Vec<(String, f64)> {
+    let mut t = policy.to_vec();
+    t.extend(extra.iter().map(|(k, v)| (k.to_string(), *v)));
+    t
+}
+
+/// The w101_combat_scorer sidecar's rule as a rung: heal under 35 % health, the area move at
+/// 4+ pips, the basic move otherwise; nothing without both readings.
+#[test]
+fn turn_priority_replaces_the_w101_combat_scorer_sidecar() {
+    let policy = policy("w101");
+    let mut p = instantiate("turn_priority", &params(&[("domain", "combat")])).expect("program");
+    const H: &str = "/ui/hud/health#obs.vital.health_ratio";
+    const AP: &str = "/ui/arena/action_points#obs.arena.action_points";
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(H, 0.34), (AP, 9.0)])),
+        ["turn_heal"]
+    );
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(H, 0.35), (AP, 4.0)])),
+        ["turn_area_move"]
+    );
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(H, 0.90), (AP, 3.0)])),
+        ["turn_basic_move"]
+    );
+    assert!(requests(&mut p, with(&policy, &[(H, 0.90)])).is_empty());
+}
+
+/// The w101_minigame_adapter sidecar's rule as a rung: keep playing until the 4th round won,
+/// then ask to leave and stay done.
+#[test]
+fn goal_count_exit_replaces_the_w101_minigame_sidecar() {
+    let policy = policy("w101");
+    let mut p =
+        instantiate("goal_count_exit", &params(&[("domain", "pet_dance")])).expect("program");
+    const WON: &str = "/ui/minigame#obs.activity.succeeded";
+    // The first scan creates the count; nothing is asked until it exists.
+    assert!(requests(&mut p, with(&policy, &[(WON, 0.0)])).is_empty());
+    let mut last = Vec::new();
+    for round in 0..4 {
+        assert_eq!(
+            requests(&mut p, with(&policy, &[(WON, 0.0)])),
+            ["continue_activity"],
+            "round {round}"
+        );
+        last = requests(&mut p, with(&policy, &[(WON, 1.0)]));
+    }
+    // The 4th win counts on its scan; the exit lands on the next scan, which reads it.
+    let _ = last;
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(WON, 0.0)])),
+        ["exit_activity"]
+    );
+    assert!(
+        !requests(&mut p, with(&policy, &[(WON, 0.0)])).contains(&"continue_activity".to_string())
+    );
+}
+
+/// The mc_redstone_adapter sidecar's rule as a rung: flush at growth stage 7, wait before it.
+#[test]
+fn stage_ready_replaces_the_minecraft_redstone_sidecar() {
+    let policy = policy("minecraft");
+    let mut p =
+        instantiate("stage_ready", &params(&[("domain", "redstone_farm")])).expect("program");
+    const S: &str = "/world/active_zone/affordances#obs.affordance.stage";
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(S, 7.0)])),
+        ["harvest_affordance"]
+    );
+    assert_eq!(
+        requests(&mut p, with(&policy, &[(S, 6.0)])),
+        ["wait_affordance"]
+    );
+    assert!(requests(&mut p, policy.clone()).is_empty());
+}
+
+/// The dodge_lane_adapter sidecar's rule as a rung: move away from the hazard's side.
+#[test]
+fn evade_lane_replaces_the_dodge_sidecar() {
+    let mut p = instantiate("evade_lane", &params(&[("domain", "dodge")])).expect("program");
+    const L: &str = "/world/arena_2d/hazards#obs.hazard.lane_offset";
+    assert_eq!(requests(&mut p, with(&[], &[(L, -1.0)])), ["move_right"]);
+    assert_eq!(requests(&mut p, with(&[], &[(L, 1.0)])), ["move_left"]);
+    assert_eq!(requests(&mut p, with(&[], &[(L, 0.0)])), ["hold_position"]);
+    assert!(requests(&mut p, Vec::new()).is_empty());
+}

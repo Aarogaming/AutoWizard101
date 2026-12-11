@@ -55,3 +55,35 @@ fn fishing_energy_floor_is_the_pack_policy() {
         pack_number(PACK_FISHING_CATALOG, "/fishing_policy/min_energy_reserve")
     );
 }
+
+#[test]
+fn engine_and_progression_floors_are_the_pack_policy() {
+    use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+    use maelstrom_w101::progression_supervisor::ProgressionConfig;
+    use maelstrom_w101::vitals_recovery_manager::PACK_VITALS_POLICY;
+    let e = AutonomousEngineConfig::default();
+    assert_eq!(
+        e.min_safe_health_ratio,
+        pack_number(PACK_VITALS_POLICY, "/vitals_policy/min_safe_health_ratio")
+    );
+    assert_eq!(
+        e.min_safe_mana_ratio,
+        pack_number(
+            PACK_VITALS_POLICY,
+            "/vitals_policy/min_safe_secondary_ratio"
+        )
+    );
+    let p = ProgressionConfig::default();
+    for (got, key) in [
+        (p.min_safe_health_ratio, "min_safe_health_ratio"),
+        (p.min_safe_mana_ratio, "min_safe_mana_ratio"),
+        (p.backpack_cleanup_ratio, "backpack_cleanup_ratio"),
+        (p.gold_sink_ratio, "gold_sink_ratio"),
+    ] {
+        assert_eq!(
+            got,
+            pack_number(PACK_VITALS_POLICY, &format!("/progression_policy/{key}")),
+            "{key}"
+        );
+    }
+}

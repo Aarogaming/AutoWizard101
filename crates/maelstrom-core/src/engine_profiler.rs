@@ -242,6 +242,7 @@ impl EngineFamilyProfiler {
             policy_mounts: Vec::new(),
             condition_mounts: Vec::new(),
             rung_programs: Vec::new(),
+            card_bindings: Default::default(),
         };
         starter_lexicon.validate()?;
 

@@ -22,3 +22,11 @@ Client-side only, no server contact, no packet work, no game-file writes, no pro
 
 ## Verification
 `cargo test -p maelstrom-platform --lib marionette` (default and `--features w101-builtin`) checks that every named capability resolves with 0 open gaps. Offline unit tests cover mock/synthetic fixtures only; live attach behavior is not claimed by these offline checks.
+
+## W101 decision-to-input readiness (2026-12-11, offline)
+`cargo xtask verify-packs` now prints, for each pack, which rung-program inputs have no live source and how many card coils its `card_bindings` serve with a manifest function (`crates/maelstrom-core/src/card_router.rs`, `rung_library::unfed_inputs`). For W101:
+- **Card bindings: 1 of 16 coils.** `card.fishing.spend` → `CastOrCatch`. The other 15 are `unbound` with a reason: potions, spell-card casting, fleeing, chest, garden, bazaar and pet-minigame inputs have no manifest function yet, and the two `proceed` coils are gates on routines that own their inputs. `DismissModal` is bound to key 27 (Escape), which is also the hard-stop key, so no exit card is bound to it.
+- **Inputs with no live source:** `/ui/arena/action_points`, `/ui/hud/resources/energy` and `/currency` (amounts), `/ui/minigame` succeeded/failed. Health and mana have sensors. So even the fishing card cannot fire live until an energy-amount sensor exists.
+- **Process plane:** three Candidate memory bindings (pose, yaw, zone) pinned to build `12fe6958`, which is not reviewed; memory telemetry stays off until it is.
+- **Host:** `RustJobDeckHost` projects skeleton tags each tick but does not yet scan the pack's programs through `PackCardRouter`; that wiring belongs in `deck_pipe_server.rs`, which has another worker's uncommitted changes. The soak harness's closed-loop DST is the router's caller today.
+So Maelstrom has the plumbing to decide and route for W101; what W101 still needs is pack data: input functions for the unbound coils, and sensors for the unfed inputs. Each must be calibrated and live-qualified before it is used.

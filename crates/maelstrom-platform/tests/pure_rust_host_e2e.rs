@@ -51,9 +51,13 @@ fn pure_rust_host_and_installer_end_to_end() {
     )
     .expect("write manifest");
 
-    let mut host = RustJobDeckHost::open(&data_dir, Some(games_dir), None, 1000).expect("open host");
+    let mut host =
+        RustJobDeckHost::open(&data_dir, Some(games_dir), None, 1000).expect("open host");
     assert!(host
-        .handle_command(r#"{"command":"adapter-select","slug":"minecraft","require_live_ready":true}"#, 1001)
+        .handle_command(
+            r#"{"command":"adapter-select","slug":"minecraft","require_live_ready":true}"#,
+            1001
+        )
         .contains(r#""live_ready":true"#));
     assert!(host
         .handle_command(r#"{"command":"connect","hwnd":4096}"#, 1002)
@@ -105,9 +109,8 @@ fn pre_live_qualification_full_offline_chain_passes_end_to_end() {
         .join("games");
 
     // 1. Open host (auto-probes real hardware) and inspect hardware auto-scale plan.
-    let mut host =
-        RustJobDeckHost::open(&data_dir, Some(repo_games), Some(db_path.clone()), 2_000)
-            .expect("open host");
+    let mut host = RustJobDeckHost::open(&data_dir, Some(repo_games), Some(db_path.clone()), 2_000)
+        .expect("open host");
     let hw = host.handle_command(r#"{"command":"hardware-profile"}"#, 2_001);
     assert!(hw.contains(r#""ok":true"#) && hw.contains(r#""autoscale_plan""#));
 
@@ -306,12 +309,8 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     assert!(port_resp.contains(r#""selected_goal_id":"w101.garden.1""#));
 
     // Verify Observe-only MCP server permits both read-only tools.
-    let mcp = MaelstromMcpServer::with_privilege_ceiling(
-        vec![],
-        None,
-        None,
-        McpToolPrivilege::Observe,
-    );
+    let mcp =
+        MaelstromMcpServer::with_privilege_ceiling(vec![], None, None, McpToolPrivilege::Observe);
     let mcp_bs = mcp.validate_build_spec_sync(
         &serde_json::to_string(&spec).unwrap(),
         Some(r#"["mc.place_block"]"#),
@@ -341,8 +340,9 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     assert!(kn_resp.contains(r#""loaded_world_topology":true"#));
     assert!(kn_resp.contains(r#""loaded_combat_knowledge":true"#));
 
-    // Compile real W101 + Minecraft workspaces with real `.wat` WASM capability sidecars
-    // and execute them strictly inside `WasmAdapterHost` via `"mpck-invoke-wasm"` and MCP `Propose`.
+    // Compile the real W101 workspace with its remaining `.wat` sidecar (the fetch-quest
+    // planner) and execute it strictly inside `WasmAdapterHost` via `"mpck-invoke-wasm"` and
+    // MCP `Propose`. (The other game decisions became rung programs; see `rung_library`.)
     let games_dir = repo_root.join("games");
     let w101_mpck = tmp.join("w101_wasm.mpck");
     maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
@@ -351,8 +351,8 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
         &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
             pack_id: "w101-wasm-adapter-e2e".into(),
             external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                blob_id: "wasm.w101_minigame".into(),
-                relative_path: "sidecars/w101_minigame_adapter.wat".into(),
+                blob_id: "wasm.w101_fetch_quest".into(),
+                relative_path: "sidecars/w101_fetch_quest_planner.wat".into(),
                 license_spdx: "MIT".into(),
             }],
             ..Default::default()
@@ -361,144 +361,46 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     )
     .expect("compile w101 with wat sidecar");
 
-    let mc_mpck = tmp.join("mc_wasm.mpck");
-    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
-        &games_dir,
-        "minecraft",
-        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
-            pack_id: "mc-wasm-adapter-e2e".into(),
-            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                blob_id: "wasm.mc_redstone".into(),
-                relative_path: "sidecars/mc_redstone_adapter.wat".into(),
-                license_spdx: "MIT".into(),
-            }],
-            ..Default::default()
-        },
-        &mc_mpck,
-    )
-    .expect("compile mc with wat sidecar");
+    let invoke = |payload: &str, at: u64, host: &mut RustJobDeckHost| {
+        host.handle_command(
+            &serde_json::json!({
+                "command": "mpck-invoke-wasm",
+                "mpck_path": w101_mpck.to_string_lossy(),
+                "workspace_dir": w101_dir.to_string_lossy(),
+                "blob_id": "wasm.w101_fetch_quest",
+                "payload": payload,
+            })
+            .to_string(),
+            at,
+        )
+    };
+    let unfocused = invoke(r#"{"window_focused":false}"#, 3_020, &mut host);
+    assert!(unfocused.contains(r#""ok":true"#), "{unfocused}");
+    assert!(unfocused.contains("FocusLost"), "{unfocused}");
+    let malformed = invoke("not json", 3_025, &mut host);
+    assert!(malformed.contains("InvalidJsonPayload"), "{malformed}");
 
-    let w101_exit_resp = host.handle_command(
-        &serde_json::json!({
-            "command": "mpck-invoke-wasm",
-            "mpck_path": w101_mpck.to_string_lossy(),
-            "workspace_dir": w101_dir.to_string_lossy(),
-            "blob_id": "wasm.w101_minigame",
-            "payload": "4",
-        })
-        .to_string(),
-        3_020,
-    );
-    assert!(w101_exit_resp.contains(r#""ok":true"#));
-    assert!(w101_exit_resp.contains("ExitAfterMaxXp"));
-
-    let w101_cont_resp = host.handle_command(
-        &serde_json::json!({
-            "command": "mpck-invoke-wasm",
-            "mpck_path": w101_mpck.to_string_lossy(),
-            "workspace_dir": w101_dir.to_string_lossy(),
-            "blob_id": "wasm.w101_minigame",
-            "payload": "2",
-        })
-        .to_string(),
-        3_025,
-    );
-    assert!(w101_cont_resp.contains("ContinueWinning"));
-
-    // Observe-only MCP must deny `mpck_invoke_wasm` (Propose ceiling); Propose MCP must execute Minecraft WASM!
+    // Observe-only MCP must deny `mpck_invoke_wasm` (Propose ceiling); Propose MCP must execute it.
     let denied_mcp = mcp.mpck_invoke_wasm_sync(
-        &mc_mpck.to_string_lossy(),
-        &games_dir.join("minecraft").to_string_lossy(),
-        "wasm.mc_redstone",
-        "1",
+        &w101_mpck.to_string_lossy(),
+        &w101_dir.to_string_lossy(),
+        "wasm.w101_fetch_quest",
+        r#"{"window_focused":false}"#,
         50_000,
     );
     assert!(denied_mcp.contains("privilege_denied"));
 
-    let propose_mcp = MaelstromMcpServer::with_privilege_ceiling(
-        vec![],
-        None,
-        None,
-        McpToolPrivilege::Propose,
-    );
-    let mc_ok = propose_mcp.mpck_invoke_wasm_sync(
-        &mc_mpck.to_string_lossy(),
-        &games_dir.join("minecraft").to_string_lossy(),
-        "wasm.mc_redstone",
-        "1",
-        50_000,
-    );
-    assert!(mc_ok.contains(r#""ok":true"#));
-    assert!(mc_ok.contains("FlushWater"));
-
-    // Verify all 3 real game packs (incl. W101 gardening + Dodge survival lane WASM sidecars)
-    // execute end-to-end strictly through `.mpck` + `WasmAdapterHost` with zero W101 crate deps.
-    let w101_garden_mpck = tmp.join("w101_garden_wasm.mpck");
-    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
-        &games_dir,
-        "w101",
-        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
-            pack_id: "w101-garden-wasm-e2e".into(),
-            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                blob_id: "wasm.w101_gardening".into(),
-                relative_path: "sidecars/w101_gardening_adapter.wat".into(),
-                license_spdx: "MIT".into(),
-            }],
-            ..Default::default()
-        },
-        &w101_garden_mpck,
-    )
-    .expect("compile w101 garden wat");
-    let g_cast = propose_mcp.mpck_invoke_wasm_sync(
-        &w101_garden_mpck.to_string_lossy(),
+    let propose_mcp =
+        MaelstromMcpServer::with_privilege_ceiling(vec![], None, None, McpToolPrivilege::Propose);
+    let ok = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_mpck.to_string_lossy(),
         &w101_dir.to_string_lossy(),
-        "wasm.w101_gardening",
-        "5",
+        "wasm.w101_fetch_quest",
+        r#"{"window_focused":false}"#,
         50_000,
     );
-    assert!(g_cast.contains("CastGardenAoE"));
-    let g_hold = propose_mcp.mpck_invoke_wasm_sync(
-        &w101_garden_mpck.to_string_lossy(),
-        &w101_dir.to_string_lossy(),
-        "wasm.w101_gardening",
-        "1",
-        50_000,
-    );
-    assert!(g_hold.contains("HoldInsufficientEnergy"));
-
-    let dodge_dir = games_dir.join("dodge");
-    let dodge_mpck = tmp.join("dodge_wasm.mpck");
-    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
-        &games_dir,
-        "dodge",
-        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
-            pack_id: "dodge-wasm-e2e".into(),
-            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                blob_id: "wasm.dodge_lane".into(),
-                relative_path: "sidecars/dodge_lane_adapter.wat".into(),
-                license_spdx: "MIT".into(),
-            }],
-            ..Default::default()
-        },
-        &dodge_mpck,
-    )
-    .expect("compile dodge wat");
-    let d_right = propose_mcp.mpck_invoke_wasm_sync(
-        &dodge_mpck.to_string_lossy(),
-        &dodge_dir.to_string_lossy(),
-        "wasm.dodge_lane",
-        "L",
-        50_000,
-    );
-    assert!(d_right.contains("MoveRight"));
-    let d_left = propose_mcp.mpck_invoke_wasm_sync(
-        &dodge_mpck.to_string_lossy(),
-        &dodge_dir.to_string_lossy(),
-        "wasm.dodge_lane",
-        "R",
-        50_000,
-    );
-    assert!(d_left.contains("MoveLeft"));
+    assert!(ok.contains(r#""ok":true"#), "{ok}");
+    assert!(ok.contains("FocusLost"), "{ok}");
 }
 
 #[test]
@@ -514,7 +416,8 @@ fn full_game_neutral_rust_operations_e2e_chain() {
         .expect("repo root");
     let games_dir = repo_root.join("games");
 
-    let mut host = RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 128).expect("open host");
+    let mut host =
+        RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 128).expect("open host");
 
     // 1. Capabilities + hardware profile probe
     let caps = host.handle_command(r#"{"command":"capabilities"}"#, 10);
@@ -524,22 +427,22 @@ fn full_game_neutral_rust_operations_e2e_chain() {
     assert!(hw.contains(r#""ok":true"#));
 
     // 2. Pack & verify all 3 real games (w101, minecraft, dodge) + inspect routines + invoke WASM
-    let w101_combat_mpck = tmp.path().join("w101_combat.mpck");
+    let w101_planner_mpck = tmp.path().join("w101_planner.mpck");
     maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
         &games_dir,
         "w101",
         &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
-            pack_id: "w101-combat-e2e".into(),
+            pack_id: "w101-planner-e2e".into(),
             external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                blob_id: "wasm.w101_combat".into(),
-                relative_path: "sidecars/w101_combat_scorer.wat".into(),
+                blob_id: "wasm.w101_fetch_quest".into(),
+                relative_path: "sidecars/w101_fetch_quest_planner.wat".into(),
                 license_spdx: "MIT".into(),
             }],
             ..Default::default()
         },
-        &w101_combat_mpck,
+        &w101_planner_mpck,
     )
-    .expect("compile w101 combat mpck");
+    .expect("compile w101 planner mpck");
 
     for slug in ["w101", "minecraft", "dodge"] {
         let out_mpck = tmp.path().join(format!("{slug}.mpck"));
@@ -551,7 +454,10 @@ fn full_game_neutral_rust_operations_e2e_chain() {
         })
         .to_string();
         let pack_resp = host.handle_command(&pack_req, 30);
-        assert!(pack_resp.contains(r#""ok":true"#), "pack {slug}: {pack_resp}");
+        assert!(
+            pack_resp.contains(r#""ok":true"#),
+            "pack {slug}: {pack_resp}"
+        );
 
         let ver_req = serde_json::json!({
             "command": "mpck-verify",
@@ -559,7 +465,10 @@ fn full_game_neutral_rust_operations_e2e_chain() {
         })
         .to_string();
         let ver_resp = host.handle_command(&ver_req, 35);
-        assert!(ver_resp.contains(r#""ok":true"#), "verify {slug}: {ver_resp}");
+        assert!(
+            ver_resp.contains(r#""ok":true"#),
+            "verify {slug}: {ver_resp}"
+        );
 
         let routines_req = serde_json::json!({
             "command": "mpck-inspect-routines",
@@ -567,32 +476,23 @@ fn full_game_neutral_rust_operations_e2e_chain() {
         })
         .to_string();
         let routines_resp = host.handle_command(&routines_req, 40);
-        assert!(routines_resp.contains(r#""ok":true"#), "routines {slug}: {routines_resp}");
+        assert!(
+            routines_resp.contains(r#""ok":true"#),
+            "routines {slug}: {routines_resp}"
+        );
     }
 
-    // 3. Invoke W101 combat scorer WASM sidecar through pipe & MCP
-    let propose_mcp = MaelstromMcpServer::with_privilege_ceiling(
-        vec![],
-        None,
-        None,
-        McpToolPrivilege::Propose,
-    );
-    let heal = propose_mcp.mpck_invoke_wasm_sync(
-        &w101_combat_mpck.to_string_lossy(),
+    // 3. Invoke the W101 fetch-quest planner WASM sidecar through MCP
+    let propose_mcp =
+        MaelstromMcpServer::with_privilege_ceiling(vec![], None, None, McpToolPrivilege::Propose);
+    let halted = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_planner_mpck.to_string_lossy(),
         &games_dir.join("w101").to_string_lossy(),
-        "wasm.w101_combat",
-        "L",
+        "wasm.w101_fetch_quest",
+        r#"{"window_focused":false}"#,
         50_000,
     );
-    assert!(heal.contains("CastHeal"));
-    let aoe = propose_mcp.mpck_invoke_wasm_sync(
-        &w101_combat_mpck.to_string_lossy(),
-        &games_dir.join("w101").to_string_lossy(),
-        "wasm.w101_combat",
-        "5",
-        50_000,
-    );
-    assert!(aoe.contains("CastAoe"));
+    assert!(halted.contains("FocusLost"), "{halted}");
 
     // 4. Bounded host-tick + multi-game closed-loop DST + scorecard parity over pipe & MCP
     let tick_resp = host.handle_command(r#"{"command":"host-tick"}"#, 100);
@@ -602,11 +502,17 @@ fn full_game_neutral_rust_operations_e2e_chain() {
         r#"{"command":"dst-multi-game","seed":2026,"ticks_per_game":120}"#,
         110,
     );
-    assert!(dst_pipe.contains(r#""ok":true"#), "dst-multi-game pipe: {dst_pipe}");
+    assert!(
+        dst_pipe.contains(r#""ok":true"#),
+        "dst-multi-game pipe: {dst_pipe}"
+    );
     assert!(dst_pipe.contains(r#""total_ticks":360"#));
 
     let dst_mcp = propose_mcp.run_multi_game_dst_sync(2026, 120);
-    assert!(dst_mcp.contains(r#""ok":true"#), "dst-multi-game mcp: {dst_mcp}");
+    assert!(
+        dst_mcp.contains(r#""ok":true"#),
+        "dst-multi-game mcp: {dst_mcp}"
+    );
 
     let baseline_json = std::fs::read_to_string(
         repo_root

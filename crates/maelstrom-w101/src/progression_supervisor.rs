@@ -191,13 +191,25 @@ pub struct ProgressionConfig {
     pub enable_milestone_detours: bool,
 }
 
+/// One `progression_policy` value from the W101 pack (`games/w101/vitals_policy.json`), or
+/// `closed` if the embedded file ever fails to parse: vitals floors of 1.0 hold for recovery,
+/// and ratios of 2.0 are never reached, so no cleanup or gold sink starts on a guessed number.
+fn pack_progression(key: &str, closed: f64) -> f64 {
+    maelstrom_core::policy_tables::PackPolicy::parse(
+        crate::vitals_recovery_manager::PACK_VITALS_POLICY,
+        "/progression_policy",
+    )
+    .and_then(|p| p.number(key))
+    .unwrap_or(closed)
+}
+
 impl Default for ProgressionConfig {
     fn default() -> Self {
         Self {
-            min_safe_health_ratio: 0.30,
-            min_safe_mana_ratio: 0.12,
-            backpack_cleanup_ratio: 0.85,
-            gold_sink_ratio: 0.95,
+            min_safe_health_ratio: pack_progression("min_safe_health_ratio", 1.0),
+            min_safe_mana_ratio: pack_progression("min_safe_mana_ratio", 1.0),
+            backpack_cleanup_ratio: pack_progression("backpack_cleanup_ratio", 2.0),
+            gold_sink_ratio: pack_progression("gold_sink_ratio", 2.0),
             enable_milestone_detours: true,
         }
     }

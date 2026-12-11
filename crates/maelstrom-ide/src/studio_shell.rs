@@ -485,8 +485,8 @@ impl Default for PackWorkshopState {
     fn default() -> Self {
         Self {
             diff_target_path_input: "dist/w101.mpck".to_string(),
-            wasm_blob_id_input: "w101_minigame_adapter".to_string(),
-            wasm_payload_input: "4".to_string(),
+            wasm_blob_id_input: "w101_fetch_quest_planner".to_string(),
+            wasm_payload_input: r#"{"window_focused":false}"#.to_string(),
             last_diff_summary: None,
             draft_pack_path_input: "tools/fixtures/game_packs/pet-dance/pack.json".to_string(),
             draft_session_path_input: "tools/fixtures/game_packs/session.json".to_string(),
@@ -3448,8 +3448,8 @@ mod tests {
             &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
                 pack_id: "studio-w101".into(),
                 external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
-                    blob_id: "wasm.w101_minigame".into(),
-                    relative_path: "sidecars/w101_minigame_adapter.wat".into(),
+                    blob_id: "wasm.w101_fetch_quest".into(),
+                    relative_path: "sidecars/w101_fetch_quest_planner.wat".into(),
                     license_spdx: "MIT".into(),
                 }],
                 ..Default::default()
@@ -3465,11 +3465,11 @@ mod tests {
             .invoke_mpck_wasm_offline(
                 &w101_mpck.to_string_lossy(),
                 &games_dir.join("w101").to_string_lossy(),
-                "wasm.w101_minigame",
-                "4",
+                "wasm.w101_fetch_quest",
+                r#"{"window_focused":false}"#,
             )
             .expect("invoke w101 wasm from Studio");
-        assert!(wasm_out.contains("ExitAfterMaxXp"));
+        assert!(wasm_out.contains("FocusLost"), "{wasm_out}");
         let _ = std::fs::remove_dir_all(&studio_tmp);
     }
 

@@ -575,8 +575,8 @@ pub struct MultiGameDstReport {
     pub seed: u64,
     /// Total simulated ticks across all 3 games.
     pub total_ticks: u32,
-    /// Total WASM sidecar capability invocations executed across all 3 games.
-    pub wasm_decisions: u32,
+    /// Total rung-program scans that requested a card, across all 3 games.
+    pub program_decisions: u32,
     /// Total single-tick faults injected: safety veto (focus loss), unverified identity, stale
     /// frame. Loading screens and dropped clicks are counted separately below.
     pub faults_injected: u32,
@@ -644,12 +644,14 @@ pub struct MultiGameDstReport {
 /// Synthetic offline state machine for W101 Pet Dance round progression (`O2.1` DST).
 ///
 /// NOTE: Synthetic offline test model only — step thresholds (`W101_STEPS_PER_ROUND = 3`,
-/// `W101_MAX_XP_ROUNDS = 4`) model the `w101_minigame_adapter.wat` contract (`>= '4'` triggers
-/// `ExitAfterMaxXp`) and do NOT claim live W101 timing calibration.
+/// `W101_MAX_XP_ROUNDS = 4`, the pack's `pet_dance_policy.max_xp_rounds_won`) feed the
+/// `goal_count_exit` rung program, which asks to leave at the pack's target and do NOT claim live W101 timing calibration.
 #[derive(Debug, Clone, Default)]
 struct W101PetDanceMockWorld {
     rounds_won: u8,
     step_progress: u8,
+    /// Set on the step that wins a round; read once as the `obs.activity.succeeded` pulse.
+    round_won_pulse: bool,
     visits_completed: u32,
     early_exits: u32,
 }
@@ -658,8 +660,9 @@ const W101_STEPS_PER_ROUND: u8 = 3;
 const W101_MAX_XP_ROUNDS: u8 = 4;
 
 impl W101PetDanceMockWorld {
-    fn sidecar_request_byte(&self) -> [u8; 1] {
-        [b'0' + self.rounds_won.min(9)]
+    /// Whether the last step won a round; clears it, so each win is one rising edge.
+    fn take_round_won_pulse(&mut self) -> bool {
+        core::mem::take(&mut self.round_won_pulse)
     }
 
     fn apply_continue_step(&mut self) {
@@ -668,6 +671,7 @@ impl W101PetDanceMockWorld {
             if self.step_progress >= W101_STEPS_PER_ROUND {
                 self.step_progress = 0;
                 self.rounds_won = self.rounds_won.saturating_add(1);
+                self.round_won_pulse = true;
             }
         }
     }
@@ -686,7 +690,7 @@ impl W101PetDanceMockWorld {
 /// Synthetic offline state machine for Minecraft Redstone Farm growth/flush cycles (`O2.1` DST).
 ///
 /// NOTE: Synthetic offline test model only — crop stage `0..=7` models the
-/// `mc_redstone_adapter.wat` contract (`'1'` triggers `FlushWater`, `'0'` returns `WaitGrowth`)
+/// `stage_ready` rung program (harvest at the pack's `redstone_policy.ready_growth_stage`)
 /// and does NOT claim live Minecraft tick-rate calibration.
 #[derive(Debug, Clone, Default)]
 struct MinecraftRedstoneMockWorld {
@@ -702,14 +706,6 @@ impl MinecraftRedstoneMockWorld {
         self.crop_growth_stage >= MC_MATURE_CROP_STAGE
     }
 
-    fn sidecar_request_byte(&self) -> [u8; 1] {
-        if self.is_flush_ready() {
-            *b"1"
-        } else {
-            *b"0"
-        }
-    }
-
     fn step_growth(&mut self) {
         if self.crop_growth_stage < MC_MATURE_CROP_STAGE {
             self.crop_growth_stage = self.crop_growth_stage.saturating_add(1);
@@ -723,6 +719,91 @@ impl MinecraftRedstoneMockWorld {
         } else {
             self.premature_flushes = self.premature_flushes.saturating_add(1);
         }
+    }
+}
+
+/// The library rung program a game's pack declares (`lexicon.json` `rung_programs`), the
+/// pack's `card_bindings` for its coils, its `/policy/<domain>` tags from the pack's policy
+/// mounts, and the JSON pinned in the DST cartridge.
+struct DstRungProgram {
+    use_: maelstrom_core::rung_library::RungProgramUse,
+    bindings: std::collections::BTreeMap<String, maelstrom_core::card_router::CardBindingSpec>,
+    policy: Vec<(String, f64)>,
+    program_json: Vec<u8>,
+}
+
+impl DstRungProgram {
+    fn load(slug: &str, program_id: &str) -> Result<Self, String> {
+        let lexicon = match slug {
+            "w101" => include_str!("../../../games/w101/lexicon.json"),
+            "minecraft" => include_str!("../../../games/minecraft/lexicon.json"),
+            "dodge" => include_str!("../../../games/dodge/lexicon.json"),
+            other => return Err(format!("no DST pack '{other}'")),
+        };
+        let pack = maelstrom_core::native_lexicon::GameLexiconPack::from_json(lexicon)
+            .map_err(|e| format!("{slug} lexicon: {e}"))?;
+        let use_ = pack
+            .rung_programs
+            .iter()
+            .find(|u| u.program == program_id)
+            .cloned()
+            .ok_or_else(|| format!("{slug} declares no rung program '{program_id}'"))?;
+        let domain = use_.params.get("domain").cloned().unwrap_or_default();
+        let mut policy = Vec::new();
+        for mount in pack.policy_mounts.iter().filter(|m| m.domain == domain) {
+            // Only the policy files these mock activities read are embedded.
+            let source = match (slug, mount.source.as_str()) {
+                ("w101", "activity_policy.json") => {
+                    include_str!("../../../games/w101/activity_policy.json")
+                }
+                ("minecraft", "redstone_policy.json") => {
+                    include_str!("../../../games/minecraft/redstone_policy.json")
+                }
+                (_, other) => return Err(format!("{slug}: DST does not embed '{other}'")),
+            };
+            let doc: serde_json::Value = serde_json::from_str(source)
+                .map_err(|e| format!("{slug} {}: {e}", mount.source))?;
+            policy.extend(maelstrom_core::policy_tables::policy_tags(mount, &doc)?);
+        }
+        let program = use_.build()?;
+        let coils = maelstrom_core::card_router::program_coils(core::slice::from_ref(&program));
+        let mut bindings: std::collections::BTreeMap<_, _> = pack
+            .card_bindings
+            .into_iter()
+            .filter(|(coil, _)| coils.contains(coil))
+            .collect();
+        // The mock pet-dance world defines its own inputs for the two coils the W101 pack
+        // leaves unbound (the real minigame has no manifest function yet). DST only.
+        if slug == "w101" {
+            for (coil, function) in [
+                ("card.pet_dance.continue", "CastOrCatch"),
+                ("card.pet_dance.exit", "DismissModal"),
+            ] {
+                bindings.insert(
+                    coil.to_string(),
+                    maelstrom_core::card_router::CardBindingSpec {
+                        function: Some(function.to_string()),
+                        unbound: None,
+                    },
+                );
+            }
+        }
+        let program_json =
+            serde_json::to_vec(&program).map_err(|e| format!("{slug} program json: {e}"))?;
+        Ok(Self {
+            use_,
+            bindings,
+            policy,
+            program_json,
+        })
+    }
+
+    /// A fresh router (new counters and latches) over this program and its bindings.
+    fn router(&self) -> Result<maelstrom_core::card_router::PackCardRouter, String> {
+        maelstrom_core::card_router::PackCardRouter::new(
+            core::slice::from_ref(&self.use_),
+            self.bindings.clone(),
+        )
     }
 }
 
@@ -763,8 +844,8 @@ fn pack_and_verify_dst_mpck(
         capability_flags: 0,
         qualification_state: MpckQualificationState::Verified,
         runtime_tier: MpckRuntimeTier::Observe,
-        requested_capabilities: vec![String::from("wasm_sidecar")],
-        granted_capabilities: vec![String::from("wasm_sidecar")],
+        requested_capabilities: vec![String::from("rung_program")],
+        granted_capabilities: vec![String::from("rung_program")],
         external_blobs: vec![MpckExternalBlobRef {
             blob_id: blob_id.to_string(),
             relative_path: relative_path.to_string(),
@@ -861,15 +942,16 @@ fn pack_and_verify_dst_mpck(
 }
 
 /// Executes a deterministic multi-game closed-loop fault-injection simulation (`O2.1`) across
-/// `w101`, `minecraft`, and `dodge`, exercising `.mpck` container verification + SHA-256 sidecar
-/// pinning, `WorkspacePortfolioScheduler`, sandboxed `.wat` WASM sidecars,
+/// `w101`, `minecraft`, and `dodge`, exercising `.mpck` container verification + SHA-256 pinning of
+/// each game's rung program, `WorkspacePortfolioScheduler`, the pack-declared library rung
+/// programs (`maelstrom_core::rung_library`) deciding from skeleton tags,
 /// `crate::leaf_executor::execute_leaf_intent` (`ReceiptOutcome::Simulated`),
 /// `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
 ///
 /// Scope: All three games run closed loop offline. Dodge uses `crate::dodge_world` (calibrated
 /// against 200 recorded deaths). W101 (`W101PetDanceMockWorld`) and Minecraft
-/// (`MinecraftRedstoneMockWorld`) are synthetic offline state machines matching their `.wat`
-/// sidecar contracts (not calibrated against live captures). Verifies `.mpck` integrity/schema,
+/// (`MinecraftRedstoneMockWorld`) are synthetic offline state machines matching their packs'
+/// rung programs and policies (not calibrated against live captures). Verifies `.mpck` integrity/schema,
 /// scheduler rejection of every safety-vetoed and unverified-identity tick, `LeafExecutor`
 /// dry-run actuation + fail-closed rejection on unpinned manifests, stale-frame skipping,
 /// loading-screen pauses, dropped clicks, and zero stuck keys or mouse buttons.
@@ -886,13 +968,9 @@ pub fn run_closed_loop_multi_game_dst(
         UniversalGoal, WorkspacePortfolioScheduler,
     };
 
-    let wasm_host = crate::wasm_adapter::WasmAdapterHost::new(20_000)?;
     let w101_manifest_json = include_str!("../../../games/w101/manifest.json");
     let mc_manifest_json = include_str!("../../../games/minecraft/manifest.json");
     let dodge_manifest_json = include_str!("../../../games/dodge/manifest.json");
-    let w101_wat = include_bytes!("../../../games/w101/sidecars/w101_minigame_adapter.wat");
-    let mc_wat = include_bytes!("../../../games/minecraft/sidecars/mc_redstone_adapter.wat");
-    let dodge_wat = include_bytes!("../../../games/dodge/sidecars/dodge_lane_adapter.wat");
 
     let store = crate::replay_index::ReplayIndexStore::open(Path::new(":memory:"))
         .map_err(|e| format!("open replay index: {e}"))?;
@@ -909,7 +987,7 @@ pub fn run_closed_loop_multi_game_dst(
     };
 
     let mut total_ticks = 0u32;
-    let mut wasm_decisions = 0u32;
+    let mut program_decisions = 0u32;
     let mut faults_injected = 0u32;
     let mut identity_faults_injected = 0u32;
     let mut identity_mismatch_rejections = 0u32;
@@ -924,28 +1002,11 @@ pub fn run_closed_loop_multi_game_dst(
     let mut mc_harvest_cycles_completed = 0u32;
     let mut mc_premature_flushes = 0u32;
 
-    let games: [(&str, &str, &str, &str, &[u8]); 3] = [
-        (
-            "w101",
-            w101_manifest_json,
-            "w101_minigame_adapter",
-            "sidecars/w101_minigame_adapter.wat",
-            w101_wat,
-        ),
-        (
-            "minecraft",
-            mc_manifest_json,
-            "mc_redstone_adapter",
-            "sidecars/mc_redstone_adapter.wat",
-            mc_wat,
-        ),
-        (
-            "dodge",
-            dodge_manifest_json,
-            "dodge_lane_adapter",
-            "sidecars/dodge_lane_adapter.wat",
-            dodge_wat,
-        ),
+    // Each game runs the library rung program its pack declares for the mock activity.
+    let games: [(&str, &str, &str); 3] = [
+        ("w101", w101_manifest_json, "goal_count_exit"),
+        ("minecraft", mc_manifest_json, "stage_ready"),
+        ("dodge", dodge_manifest_json, "evade_lane"),
     ];
 
     // Loading screens and dropped clicks draw from their own stream so the single-tick fault
@@ -969,7 +1030,9 @@ pub fn run_closed_loop_multi_game_dst(
             .wrapping_add(u64::from(life) + 1)
     };
 
-    for (slug, manifest_json, blob_id, rel_path, wat) in games {
+    for (slug, manifest_json, program_id) in games {
+        let dst = DstRungProgram::load(slug, program_id)?;
+        let mut router = dst.router()?;
         let mut manifest = AdapterManifest::from_json(manifest_json)
             .map_err(|e| format!("parse {slug} manifest: {e:?}"))?;
         let (actuator, mock_backend) =
@@ -1018,8 +1081,13 @@ pub fn run_closed_loop_multi_game_dst(
             manifest.game_build_fingerprint = Some(format!("{slug}-dst-sim-pin"));
         }
 
-        // Pack and verify an actual `.mpck` container + pinned sidecar SHA-256 for this game.
-        pack_and_verify_dst_mpck(&manifest, blob_id, rel_path, wat)?;
+        // Pack and verify an actual `.mpck` container pinning this game's rung program.
+        pack_and_verify_dst_mpck(
+            &manifest,
+            &format!("rung.{program_id}"),
+            &format!("programs/{program_id}.json"),
+            &dst.program_json,
+        )?;
         mpck_cartridges_verified += 1;
 
         let expected_entity = format!("{slug}-dst-profile");
@@ -1084,7 +1152,7 @@ pub fn run_closed_loop_multi_game_dst(
                     scope: GoalScope::Activity,
                     verb_steps: vec![CapabilityStep {
                         verb: CapabilityVerb::Manipulate,
-                        adapter_capability_id: String::from("wasm_step"),
+                        adapter_capability_id: String::from("rung_step"),
                         target_label: Some(String::from("dst_target")),
                     }],
                     exact_identity: Some(ExactIdentityRef {
@@ -1157,48 +1225,39 @@ pub fn run_closed_loop_multi_game_dst(
             // Only a stale frame (roll 2) is skipped by the harness; veto and identity faults
             // reach actuation unless the scheduler itself refuses them.
             if roll != 2 && eval.selected_goal_id.is_some() {
-                let req_byte: [u8; 1] = if let Some(w) = w101_world.as_ref() {
-                    w.sidecar_request_byte()
+                // The mock world's state becomes skeleton tags, and the pack's own rung program
+                // decides; the pack's card bindings route its card to a manifest action.
+                let mut tags = dst.policy.clone();
+                if let Some(w) = w101_world.as_mut() {
+                    tags.push((
+                        String::from("/ui/minigame#obs.activity.succeeded"),
+                        if w.take_round_won_pulse() { 1.0 } else { 0.0 },
+                    ));
                 } else if let Some(mc) = mc_world.as_ref() {
-                    mc.sidecar_request_byte()
+                    tags.push((
+                        String::from("/world/active_zone/affordances#obs.affordance.stage"),
+                        f64::from(mc.crop_growth_stage),
+                    ));
                 } else if let Some(dw) = dodge_world.as_ref() {
-                    match dw.nearest_threat_side() {
-                        -1 => *b"L",
-                        1 => *b"R",
-                        _ => *b"C",
-                    }
-                } else {
-                    *b"0"
-                };
-                let out = wasm_host.invoke_capability_bytes(wat, &req_byte)?;
-                if !out.is_empty() {
-                    wasm_decisions += 1;
-                    let text = String::from_utf8_lossy(&out);
-                    let action_id: Option<(&str, i8)> = if w101_world.is_some() {
-                        if text.contains("ExitAfterMaxXp") {
-                            Some(("DismissModal", 0))
-                        } else if text.contains("ContinueWinning") {
-                            Some(("CastOrCatch", 0))
-                        } else {
-                            None
-                        }
-                    } else if mc_world.is_some() {
-                        if text.contains("FlushWater") {
-                            Some(("Interact", 0))
-                        } else {
-                            None
-                        }
-                    } else if dodge_world.is_some() {
-                        if text.contains("MoveRight") {
-                            Some(("MoveRight", 1))
-                        } else if text.contains("MoveLeft") {
-                            Some(("MoveLeft", -1))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
+                    tags.push((
+                        String::from("/world/arena_2d/hazards#obs.hazard.lane_offset"),
+                        f64::from(dw.nearest_threat_side()),
+                    ));
+                }
+                let mut db = maelstrom_core::tag_db::TagDatabase::new();
+                db.sync_skeleton_tags(tags);
+                let scan = router.scan(&db, 16.0);
+                if !scan.routed.is_empty() || !scan.unbound.is_empty() {
+                    program_decisions += 1;
+                    // The pack's binding names the action; unbound cards (hold, wait) need none.
+                    let action_id: Option<(&str, i8)> = scan.routed.first().map(|c| {
+                        let dx = match c.function.as_str() {
+                            "MoveRight" => 1,
+                            "MoveLeft" => -1,
+                            _ => 0,
+                        };
+                        (c.function.as_str(), dx)
+                    });
 
                     if let Some((intent_action, dx)) = action_id {
                         let rcpt = crate::leaf_executor::execute_leaf_intent(
@@ -1222,6 +1281,8 @@ pub fn run_closed_loop_multi_game_dst(
                                 if let Some(w) = w101_world.as_mut() {
                                     if intent_action == "DismissModal" {
                                         w.apply_exit();
+                                        // A finished visit starts the next with a fresh count.
+                                        router = dst.router()?;
                                     } else {
                                         w.apply_continue_step();
                                     }
@@ -1325,7 +1386,7 @@ pub fn run_closed_loop_multi_game_dst(
         && unsafe_selections == 0
         && identity_faults_injected > 0
         && identity_mismatch_rejections == identity_faults_injected
-        && wasm_decisions > 0
+        && program_decisions > 0
         && mpck_cartridges_verified == 3
         && leaf_receipts_simulated > 0
         && leaf_unexpected_rejections == 0
@@ -1336,7 +1397,7 @@ pub fn run_closed_loop_multi_game_dst(
     Ok(MultiGameDstReport {
         seed,
         total_ticks,
-        wasm_decisions,
+        program_decisions,
         faults_injected,
         loading_ticks,
         dropped_clicks,
@@ -1441,7 +1502,7 @@ mod tests {
         let rep = run_closed_loop_multi_game_dst(0xD570_2026, 360).expect("multi game dst");
         assert!(rep.passed, "multi-game dst failed: {rep:?}");
         assert_eq!(rep.total_ticks, 1_080);
-        assert!(rep.wasm_decisions >= 500);
+        assert!(rep.program_decisions >= 500);
         assert!(rep.identity_mismatch_rejections >= 10);
         assert_eq!(
             rep.identity_mismatch_rejections,
@@ -1513,7 +1574,9 @@ mod tests {
         for _ in 0..(W101_STEPS_PER_ROUND * W101_MAX_XP_ROUNDS) {
             w101.apply_continue_step();
         }
-        assert_eq!(w101.sidecar_request_byte(), *b"4");
+        assert_eq!(w101.rounds_won, W101_MAX_XP_ROUNDS);
+        assert!(w101.take_round_won_pulse(), "the winning step pulses");
+        assert!(!w101.take_round_won_pulse(), "once");
         w101.apply_exit();
         assert_eq!(w101.visits_completed, 1);
         assert_eq!(w101.rounds_won, 0);
@@ -1527,7 +1590,7 @@ mod tests {
         for _ in 0..MC_MATURE_CROP_STAGE {
             mc.step_growth();
         }
-        assert_eq!(mc.sidecar_request_byte(), *b"1");
+        assert!(mc.is_flush_ready());
         mc.apply_flush();
         assert_eq!(mc.harvest_cycles_completed, 1);
         assert_eq!(mc.crop_growth_stage, 0);

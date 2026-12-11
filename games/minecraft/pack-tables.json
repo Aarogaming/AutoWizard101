@@ -13,7 +13,8 @@
     "blocks.json",
     "farming.json",
     "world_observations.json",
-    "decks.json"
+    "decks.json",
+    "redstone_policy.json"
   ],
   "note": "Manifest-driven input list for .mpck digests; names must be plain .json basenames in the workspace root."
 }

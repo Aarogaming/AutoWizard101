@@ -75,10 +75,51 @@ use maelstrom_core::recording_env::{
 };
 use serde::{Deserialize, Serialize};
 
-const EMERGENCY_HEALTH_RATIO: f64 = 0.20;
+/// W101's combat policy, the pack file itself (`games/w101/combat_policy.json`): the one source
+/// of the health floors below and of the flee and autopilot floors, also mounted as
+/// `/policy/combat` and `/policy/autopilot` tags for the neutral `vitals_exit` and
+/// `vitals_ready` rung programs.
+pub const PACK_COMBAT_POLICY: &str = include_str!("../../../games/w101/combat_policy.json");
 
-fn pressured_health(ratio: f64, incoming_pressure: f64) -> bool {
-    ratio <= 0.40 && incoming_pressure >= 6.0
+/// Health floors the turn evaluator uses to rank heals (pack `/combat_policy`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CombatHealthPolicy {
+    /// At or under this health ratio a wizard is critical: heals outrank setup.
+    pub emergency_health_ratio: f64,
+    /// At or under this ratio, with incoming pressure at least
+    /// [`Self::pressured_incoming_pressure`], heals also outrank setup.
+    pub pressured_health_ratio: f64,
+    /// The evaluator's incoming-threat estimate that counts as pressure.
+    pub pressured_incoming_pressure: f64,
+}
+
+impl CombatHealthPolicy {
+    /// The floors read from a policy file's `/combat_policy`.
+    pub fn from_pack_policy(raw: &str) -> Result<Self, String> {
+        let p = maelstrom_core::policy_tables::PackPolicy::parse(raw, "/combat_policy")?;
+        Ok(Self {
+            emergency_health_ratio: p.number("emergency_health_ratio")?,
+            pressured_health_ratio: p.number("pressured_health_ratio")?,
+            pressured_incoming_pressure: p.number("pressured_incoming_pressure")?,
+        })
+    }
+
+    fn pressured(&self, ratio: f64, incoming_pressure: f64) -> bool {
+        ratio <= self.pressured_health_ratio
+            && incoming_pressure >= self.pressured_incoming_pressure
+    }
+}
+
+impl Default for CombatHealthPolicy {
+    /// The W101 pack's floors. If the embedded file ever fails to parse, every wizard below
+    /// full health counts as critical, so heals are never passed over on a guessed floor.
+    fn default() -> Self {
+        Self::from_pack_policy(PACK_COMBAT_POLICY).unwrap_or(Self {
+            emergency_health_ratio: 1.0,
+            pressured_health_ratio: 1.0,
+            pressured_incoming_pressure: 0.0,
+        })
+    }
 }
 
 /// Magic schools in Wizard101.
@@ -1051,6 +1092,9 @@ pub struct CombatTurnEvaluator {
     // Installed only by the bound profile or explicit offline comparison adapter.
     #[serde(skip)]
     pub(crate) sheet_totals: BTreeMap<MagicSchool, SchoolTotals>,
+    /// Health floors for heal ranking, from the pack.
+    #[serde(default)]
+    pub health_policy: CombatHealthPolicy,
 }
 
 /// Piecewise StatRebalance resistance curve extracted from `CombatResolver::ProcessEquipmentEffectWards` (`0x1420efb20`).
@@ -1135,6 +1179,7 @@ impl CombatTurnEvaluator {
             active_global_name: None,
             active_global_bonus: 0.0,
             sheet_totals: BTreeMap::new(),
+            health_policy: CombatHealthPolicy::default(),
         }
     }
 
@@ -2746,7 +2791,9 @@ impl CombatTurnEvaluator {
                 .map(|card| card.heal_amount.min(missing_hp) as u32)
                 .max();
             heals.retain(|card| Some(card.heal_amount.min(missing_hp) as u32) == best_heal);
-            let pressured = pressured_health(health_ratio, incoming_threat_pressure);
+            let pressured = self
+                .health_policy
+                .pressured(health_ratio, incoming_threat_pressure);
             for option in &mut options {
                 let CombatDecision::PlayCard {
                     slot_index,
@@ -2793,7 +2840,7 @@ impl CombatTurnEvaluator {
                 {
                     option.survival_priority = SurvivalPriority::ImmediateVictory;
                     option.rationale.push_str("; immediate hit can finish every opponent within the verified pre-cast damage bound");
-                } else if health_ratio <= EMERGENCY_HEALTH_RATIO
+                } else if health_ratio <= self.health_policy.emergency_health_ratio
                     && !forbid_healing
                     && heal > 0
                     && card.accuracy > 0.0
@@ -2886,10 +2933,12 @@ impl CombatTurnEvaluator {
                 .filter(|a| a.is_alive && a.current_health > 0.0 && a.current_health < a.max_health)
             {
                 let ratio = ally.health_ratio();
-                let critical = ratio <= EMERGENCY_HEALTH_RATIO;
+                let critical = ratio <= self.health_policy.emergency_health_ratio;
                 if setup.is_some()
                     && !critical
-                    && !pressured_health(ratio, incoming_threat_pressure)
+                    && !self
+                        .health_policy
+                        .pressured(ratio, incoming_threat_pressure)
                 {
                     continue;
                 }

@@ -6,5 +6,12 @@
     "min_safe_health_ratio": 0.25,
     "min_safe_secondary_ratio": 0.10,
     "recovery_cooldown_ms": 1200
+  },
+  "progression_policy": {
+    "note": "ProgressionSupervisor gates as ratios. Values carried over from the ProgressionConfig defaults, unqualified.",
+    "min_safe_health_ratio": 0.30,
+    "min_safe_mana_ratio": 0.12,
+    "backpack_cleanup_ratio": 0.85,
+    "gold_sink_ratio": 0.95
   }
 }

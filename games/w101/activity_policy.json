@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.policy.v1",
+  "garden_sweep_policy": {
+    "note": "Energy needed before a garden AoE sweep. Carried over from the w101_gardening_adapter sidecar, unqualified.",
+    "min_energy": 45
+  },
+  "pet_dance_policy": {
+    "note": "Rounds won before leaving a pet minigame. Carried over from the w101_minigame_adapter sidecar, unqualified.",
+    "max_xp_rounds_won": 4
+  }
+}

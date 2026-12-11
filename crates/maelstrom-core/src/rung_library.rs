@@ -61,6 +61,21 @@ pub const LIBRARY: &[(&str, &str)] = &[
         "resource_cap",
         include_str!("../programs/resource_cap.json"),
     ),
+    ("vitals_exit", include_str!("../programs/vitals_exit.json")),
+    (
+        "vitals_ready",
+        include_str!("../programs/vitals_ready.json"),
+    ),
+    (
+        "turn_priority",
+        include_str!("../programs/turn_priority.json"),
+    ),
+    (
+        "goal_count_exit",
+        include_str!("../programs/goal_count_exit.json"),
+    ),
+    ("stage_ready", include_str!("../programs/stage_ready.json")),
+    ("evade_lane", include_str!("../programs/evade_lane.json")),
 ];
 
 /// One library program a pack runs (`lexicon.json` `rung_programs`), with its template
@@ -205,6 +220,43 @@ pub fn unmet_inputs(
             } else {
                 !has_path(path)
             }
+        })
+        .collect()
+}
+
+/// The program's skeleton input tags (policy tags excluded) that no declared source in `pack`
+/// writes: neither a Surface `ui_mount` with a `sensor_ref` and that `obs_label` on that path,
+/// nor a Marionette process mount with that `backend_label` on that path. Such an input exists
+/// in the skeleton but stays absent at run time, so its contacts never close. A readiness
+/// report, not a pass/fail check: a pack may declare a program before its sensor exists.
+#[must_use]
+pub fn unfed_inputs(
+    p: &SkeletonLadderProgram,
+    pack: &crate::native_lexicon::GameLexiconPack,
+) -> Vec<String> {
+    input_tags(p)
+        .into_iter()
+        .filter(|tag| {
+            let mut parts = tag.splitn(2, SKELETON_TAG_SEP);
+            let path = parts.next().unwrap_or_default();
+            let label = parts.next().unwrap_or_default();
+            if path == POLICY_ROOT || path.starts_with(&format!("{POLICY_ROOT}/")) {
+                return false;
+            }
+            // A text or vector reading adds a suffix (`.present`, `.x`) to its label.
+            let names =
+                |l: &str| label == l || label.strip_prefix(l).is_some_and(|s| s.starts_with('.'));
+            let surface = pack.maelstrom_surface.ui_mounts.iter().any(|m| {
+                m.skeleton_path == path
+                    && m.sensor_ref.is_some()
+                    && m.obs_label.is_some_and(|l| names(l.as_str()))
+            });
+            let process = pack
+                .marionette_process
+                .backend_mounts
+                .iter()
+                .any(|m| m.skeleton_path == path && names(m.backend_label.as_str()));
+            !surface && !process
         })
         .collect()
 }

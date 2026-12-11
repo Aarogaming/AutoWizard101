@@ -177,6 +177,8 @@ pub const FROZEN_NATIVE_LEXICON: &[(&str, NativeNamespace)] = &[
     ("obs.res.progression_ratio", NativeNamespace::Obs),
     ("obs.res.special_ratio", NativeNamespace::Obs),
     ("obs.res.amount", NativeNamespace::Obs),
+    ("obs.hazard.lane_offset", NativeNamespace::Obs),
+    ("obs.affordance.stage", NativeNamespace::Obs),
     // 4. backend.* (11 keys — Marionette Process / Save plane)
     ("backend.vital.health_ratio", NativeNamespace::Backend),
     ("backend.vital.secondary_ratio", NativeNamespace::Backend),
@@ -601,6 +603,10 @@ pub struct GameLexiconPack {
     /// (`crate::rung_library`). The pack check builds each and requires its inputs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rung_programs: Vec<crate::rung_library::RungProgramUse>,
+    /// Which manifest function serves each card coil those programs energize, or why none
+    /// does (`crate::card_router`). The pack check requires an entry for every coil.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub card_bindings: BTreeMap<String, crate::card_router::CardBindingSpec>,
 }
 
 /// Artifact kinds a [`GameLexiconPack::deferred_mounts`] key may name.
@@ -726,6 +732,9 @@ impl GameLexiconPack {
 
     /// Validates schema, namespace rules, read-only Marionette invariants, and archetype bounds.
     pub fn validate(&self) -> Result<(), String> {
+        for (coil, binding) in &self.card_bindings {
+            binding.validate(coil)?;
+        }
         if self.schema_version != LEXICON_PACK_SCHEMA_VERSION {
             return Err(format!(
                 "unsupported lexicon schema_version {} (expected {LEXICON_PACK_SCHEMA_VERSION})",
@@ -1072,6 +1081,17 @@ impl GameLexiconPack {
                     "surface action_mount '{}' missing from manifest requires_functions/skeleton_slots",
                     act.binding_ref
                 ));
+            }
+        }
+        for (coil, binding) in &self.card_bindings {
+            if let Some(f) = &binding.function {
+                if !manifest.requires_functions.contains_key(f)
+                    && !manifest.skeleton_slots.contains_key(f)
+                {
+                    return Err(format!(
+                        "card_bindings '{coil}' function '{f}' missing from manifest requires_functions/skeleton_slots"
+                    ));
+                }
             }
         }
         for (verb, targets) in &self.verb_bindings {

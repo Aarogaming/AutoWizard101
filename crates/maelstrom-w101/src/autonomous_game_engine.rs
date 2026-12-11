@@ -326,10 +326,23 @@ pub struct AutonomousEngineConfig {
     pub gardening_config: GardeningConfig,
     pub housing_config: CastleHousingConfig,
     pub castle_magic_config: CastleMagicConfig,
-    /// Minimum health ratio below which free-roam navigation is blocked (default: 0.25).
+    /// Minimum health ratio below which free-roam navigation is blocked (pack
+    /// `vitals_policy.min_safe_health_ratio`).
     pub min_safe_health_ratio: f64,
-    /// Minimum mana ratio below which free-roam navigation is blocked (default: 0.10).
+    /// Minimum mana ratio below which free-roam navigation is blocked (pack
+    /// `vitals_policy.min_safe_secondary_ratio`).
     pub min_safe_mana_ratio: f64,
+}
+
+/// One vitals floor from the W101 pack (`games/w101/vitals_policy.json`). If the embedded file
+/// ever fails to parse it is 1.0, so free roam holds for recovery unless vitals are full.
+fn pack_vitals_floor(key: &str) -> f64 {
+    maelstrom_core::policy_tables::PackPolicy::parse(
+        crate::vitals_recovery_manager::PACK_VITALS_POLICY,
+        "/vitals_policy",
+    )
+    .and_then(|p| p.number(key))
+    .unwrap_or(1.0)
 }
 
 impl Default for AutonomousEngineConfig {
@@ -350,8 +363,8 @@ impl Default for AutonomousEngineConfig {
             gardening_config: GardeningConfig::default(),
             housing_config: CastleHousingConfig::default(),
             castle_magic_config: CastleMagicConfig::default(),
-            min_safe_health_ratio: 0.25,
-            min_safe_mana_ratio: 0.10,
+            min_safe_health_ratio: pack_vitals_floor("min_safe_health_ratio"),
+            min_safe_mana_ratio: pack_vitals_floor("min_safe_secondary_ratio"),
         }
     }
 }

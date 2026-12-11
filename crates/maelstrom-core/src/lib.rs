@@ -24,6 +24,7 @@ pub mod belief_state;
 pub mod binary_bus;
 pub mod capability_token;
 pub mod card_instance_tracker;
+pub mod card_router;
 pub mod card_stack;
 pub mod causal_dag;
 pub mod classic_ml;

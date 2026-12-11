@@ -216,11 +216,14 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
             .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
         let has_path = |path: &str| world.entity_by_path(path).is_some();
         let mut runs = Vec::new();
+        let mut programs = Vec::new();
+        let mut unfed = BTreeSet::new();
         for use_ in &lexicon.rung_programs {
             let program = use_
                 .build()
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
             let unmet = rung_library::unmet_inputs(&program, has_path, &policy);
+            unfed.extend(rung_library::unfed_inputs(&program, &lexicon));
             if !unmet.is_empty() {
                 return Err(format!(
                     "{}: rung program '{}' {:?} lacks inputs {unmet:?}",
@@ -234,10 +237,28 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
                 use_.program,
                 use_.params.values().collect::<Vec<_>>()
             ));
+            programs.push(program);
         }
         eprintln!(
             "rung-library: {} runs {runs:?}",
             ws.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+        );
+        // Every coil those programs energize has a card binding (a function or a reason).
+        maelstrom_core::card_router::check_bindings(&programs, &lexicon.card_bindings)
+            .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        eprintln!(
+            "rung-library: {} has no live source for {unfed:?}",
+            ws.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+        );
+        let bound = lexicon
+            .card_bindings
+            .values()
+            .filter(|b| b.function.is_some())
+            .count();
+        eprintln!(
+            "card-router: {} binds {bound} of {} coils to functions",
+            ws.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+            lexicon.card_bindings.len()
         );
         let unbound = activities.unbound_steps(&manifest);
         if !unbound.is_empty() {

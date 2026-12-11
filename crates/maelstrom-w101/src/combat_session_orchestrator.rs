@@ -122,7 +122,8 @@ pub struct RoundActionReceipt {
 /// Configuration parameters for the combat session orchestrator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatOrchestratorConfig {
-    /// Emergency flee health threshold (0.0 to 1.0). Set to 0.0 to disable auto-flee.
+    /// Emergency flee health threshold (0.0 to 1.0; pack `combat_policy.flee_health_ratio`). Set to
+    /// 0.0 to disable auto-flee.
     pub flee_health_threshold: f64,
     /// Delay in milliseconds before evaluating hand after combat UI appears (default: 500ms).
     pub turn_stabilization_ms: f64,
@@ -130,10 +131,21 @@ pub struct CombatOrchestratorConfig {
     pub default_cursor_pos: (f64, f64),
 }
 
+/// The pack's flee floor. If the embedded policy ever fails to parse it is 1.0: every turn below
+/// full health flees, so no fight continues on a guessed floor.
+fn pack_flee_health_ratio() -> f64 {
+    maelstrom_core::policy_tables::PackPolicy::parse(
+        crate::combat_turn_evaluator::PACK_COMBAT_POLICY,
+        "/combat_policy",
+    )
+    .and_then(|p| p.number("flee_health_ratio"))
+    .unwrap_or(1.0)
+}
+
 impl Default for CombatOrchestratorConfig {
     fn default() -> Self {
         Self {
-            flee_health_threshold: 0.15,
+            flee_health_threshold: pack_flee_health_ratio(),
             turn_stabilization_ms: 500.0,
             default_cursor_pos: (400.0, 300.0),
         }

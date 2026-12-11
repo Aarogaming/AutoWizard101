@@ -1,0 +1,36 @@
+{
+  "program_id": "turn_priority",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "health under the pack's heal floor: heal first",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "Less", "other": "/policy/{domain}#heal_health_ratio" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.heal" } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "healthy and enough action points for the pack's area move",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "GreaterEqual", "other": "/policy/{domain}#heal_health_ratio" } },
+        { "CompareTags": { "tag": "/ui/arena/action_points#obs.arena.action_points", "op": "GreaterEqual", "other": "/policy/{domain}#aoe_action_points" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.aoe" } } ]
+    },
+    {
+      "rung_index": 2,
+      "comment": "healthy but short of action points: the basic move",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "GreaterEqual", "other": "/policy/{domain}#heal_health_ratio" } },
+        { "CompareTags": { "tag": "/ui/arena/action_points#obs.arena.action_points", "op": "Less", "other": "/policy/{domain}#aoe_action_points" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.basic" } } ]
+    }
+  ],
+  "card_coils": [
+    { "coil_tag": "card.{domain}.heal", "card_id": "turn_heal", "fill_ins": {} },
+    { "coil_tag": "card.{domain}.aoe", "card_id": "turn_area_move", "fill_ins": { "action_points": { "kind": "tag", "tag": "/ui/arena/action_points#obs.arena.action_points" } } },
+    { "coil_tag": "card.{domain}.basic", "card_id": "turn_basic_move", "fill_ins": {} }
+  ]
+}

@@ -3,6 +3,16 @@
   "workspace_id": "minecraft",
   "pack_revision": "mc-starter-v0.2.0",
   "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
+  "rung_programs": [
+    { "program": "stage_ready", "params": { "domain": "redstone_farm" } }
+  ],
+  "card_bindings": {
+    "card.redstone_farm.harvest": { "function": "Interact" },
+    "card.redstone_farm.wait": { "unbound": "Waiting for the crop needs no input." }
+  },
+  "policy_mounts": [
+    { "mount_id": "mc.policy.redstone_farm", "source": "redstone_policy.json", "object": "/redstone_policy", "domain": "redstone_farm", "rename": { "ready_growth_stage": "ready_stage" }, "status": "Candidate" }
+  ],
   "presets": [
     "vital_hud",
     "spatial_3d_zone",

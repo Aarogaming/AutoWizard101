@@ -53,24 +53,41 @@ use crate::reagent_and_loot_collector::{
 };
 use crate::world_topology_pack::WorldTopologyPack;
 
+/// One `autopilot_policy` value from the W101 pack (`games/w101/combat_policy.json`), or
+/// `closed` if the embedded file ever fails to parse. Each `closed` value disables the gate it
+/// feeds rather than acting on a guessed number.
+fn pack_autopilot(key: &str, closed: f64) -> f64 {
+    maelstrom_core::policy_tables::PackPolicy::parse(
+        crate::combat_turn_evaluator::PACK_COMBAT_POLICY,
+        "/autopilot_policy",
+    )
+    .and_then(|p| p.number(key))
+    .unwrap_or(closed)
+}
+
+/// Closed: rest unless health is full.
 fn default_health_threshold() -> f64 {
-    0.60
+    pack_autopilot("low_health_ratio", 1.0)
 }
 
+/// Closed: rest unless mana is full.
 fn default_mana_threshold() -> f64 {
-    0.30
+    pack_autopilot("low_mana_ratio", 1.0)
 }
 
+/// Closed: no hostile is ever far enough for a reagent detour.
 fn default_mob_safety_buffer() -> f64 {
-    15.0
+    pack_autopilot("reagent_mob_safety_buffer", f64::MAX)
 }
 
+/// Closed: no cantrip chest is ever close enough.
 fn default_cantrip_radius() -> f64 {
-    150.0
+    pack_autopilot("cantrip_chest_max_distance", 0.0)
 }
 
+/// Closed: an energy ratio never reaches 2, so no side activity starts.
 fn default_energy_trigger() -> f64 {
-    0.85
+    pack_autopilot("side_activity_energy_ratio", 2.0)
 }
 
 fn default_max_energy() -> u32 {

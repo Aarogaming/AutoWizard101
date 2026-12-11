@@ -357,181 +357,30 @@ mod tests {
         );
     }
 
+    /// The linear-memory `alloc` + `invoke` ABI: the request is copied in, and the packed
+    /// `(ptr << 32) | len` result is read back. (The game decisions the retired sidecars made
+    /// are now rung programs, tested in `maelstrom-core` `rung_library_tests`.)
     #[test]
-    fn repo_wasm_sidecars_match_reference_rust_decisions_across_all_three_games() {
+    fn invoke_copies_the_request_in_and_reads_the_packed_response_back() {
         let host = WasmAdapterHost::new(20_000).expect("host");
-        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("crates")
-            .parent()
-            .expect("repo root");
-
-        let cases: &[(&str, i32, i32, &[u8], &str)] = &[
-            (
-                "games/w101/sidecars/w101_minigame_adapter.wat",
-                4,
-                1,
-                b"4",
-                "{\"decision\":\"ExitAfterMaxXp\"}",
-            ),
-            (
-                "games/w101/sidecars/w101_minigame_adapter.wat",
-                2,
-                0,
-                b"2",
-                "{\"decision\":\"ContinueWinning\"}",
-            ),
-            (
-                "games/w101/sidecars/w101_gardening_adapter.wat",
-                50,
-                1,
-                b"50",
-                "{\"action\":\"CastGardenAoE\"}",
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                4,
-                1,
-                b"L",
-                "{\"action\":\"CastHeal\"}",
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                4,
-                1,
-                b"5",
-                "{\"action\":\"CastAoe\"}",
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                2,
-                0,
-                b"2",
-                "{\"action\":\"CastBlade\"}",
-            ),
-            (
-                "games/minecraft/sidecars/mc_redstone_adapter.wat",
-                1,
-                1,
-                b"1",
-                "{\"phase\":\"FlushWater\"}",
-            ),
-            (
-                "games/dodge/sidecars/dodge_lane_adapter.wat",
-                -1,
-                1,
-                b"L",
-                "{\"lane\":\"MoveRight\"}",
-            ),
-            (
-                "games/dodge/sidecars/dodge_lane_adapter.wat",
-                1,
-                -1,
-                b"R",
-                "{\"lane\":\"MoveLeft\"}",
-            ),
-        ];
-
-        for (rel_path, tick_arg, expected_tick, invoke_req, expected_json) in cases {
-            let wat = std::fs::read(repo_root.join(rel_path)).expect("read sidecar wat");
-            assert_eq!(
-                host.run_evaluate_tick(&wat, *tick_arg).expect("eval tick"),
-                *expected_tick,
-                "tick parity failed for {rel_path}"
-            );
-            let out = host
-                .invoke_capability_bytes(&wat, invoke_req)
-                .expect("invoke bytes");
-            assert_eq!(
-                std::str::from_utf8(&out).expect("utf8"),
-                *expected_json,
-                "invoke parity failed for {rel_path}"
-            );
-        }
-    }
-
-    #[test]
-    fn upgraded_sidecars_evaluate_typed_json_objects_and_reject_malformed_json() {
-        let host = WasmAdapterHost::new(50_000).expect("host");
-        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("crates")
-            .parent()
-            .expect("repo root");
-
-        let json_cases: &[(&str, &[u8], &str)] = &[
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                br#"{"health_ratio":0.25,"pips":8}"#,
-                r#"{"action":"CastHeal"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                br#"{"health_ratio":0.95,"pips":10}"#,
-                r#"{"action":"CastAoe"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                br#"{"health_ratio":0.95,"pips":2}"#,
-                r#"{"action":"CastBlade"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_combat_scorer.wat",
-                br#"{"broken""#,
-                r#"{"error":"InvalidJsonPayload"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_gardening_adapter.wat",
-                br#"{"energy":100}"#,
-                r#"{"action":"CastGardenAoE"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_gardening_adapter.wat",
-                br#"{"energy":30}"#,
-                r#"{"action":"HoldInsufficientEnergy"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_gardening_adapter.wat",
-                br#"{"energy":}"#,
-                r#"{"error":"InvalidJsonPayload"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_minigame_adapter.wat",
-                br#"{"rounds_won":4}"#,
-                r#"{"decision":"ExitAfterMaxXp"}"#,
-            ),
-            (
-                "games/w101/sidecars/w101_minigame_adapter.wat",
-                br#"{"rounds_won":3}"#,
-                r#"{"decision":"ContinueWinning"}"#,
-            ),
-            (
-                "games/minecraft/sidecars/mc_redstone_adapter.wat",
-                br#"{"growth_stage":7,"ready":false}"#,
-                r#"{"phase":"FlushWater"}"#,
-            ),
-            (
-                "games/minecraft/sidecars/mc_redstone_adapter.wat",
-                br#"{"growth_stage":3,"ready":false}"#,
-                r#"{"phase":"WaitGrowth"}"#,
-            ),
-            (
-                "games/minecraft/sidecars/mc_redstone_adapter.wat",
-                br#"{"ready":true}"#,
-                r#"{"phase":"FlushWater"}"#,
-            ),
-        ];
-
-        for (rel_path, req, expected) in json_cases {
-            let wat = std::fs::read(repo_root.join(rel_path)).expect("read sidecar wat");
-            let out = host
-                .invoke_capability_bytes(&wat, req)
-                .expect("invoke json");
-            assert_eq!(
-                std::str::from_utf8(&out).expect("utf8"),
-                *expected,
-                "JSON invoke mismatch for {rel_path}"
-            );
-        }
+        // Answers "long" when the request is longer than 3 bytes, else "short".
+        let wat = br#"(module
+            (memory (export "memory") 1)
+            (data (i32.const 0) "long")
+            (data (i32.const 8) "short")
+            (func (export "alloc") (param $len i32) (result i32) i32.const 1024)
+            (func (export "invoke") (param $ptr i32) (param $len i32) (result i64)
+                (if (result i64) (i32.gt_s (local.get $len) (i32.const 3))
+                    (then (i64.const 4))
+                    (else (i64.or (i64.shl (i64.const 8) (i64.const 32)) (i64.const 5)))))
+        )"#;
+        assert_eq!(
+            host.invoke_capability_bytes(wat, b"abcd").expect("invoke"),
+            b"long"
+        );
+        assert_eq!(
+            host.invoke_capability_bytes(wat, b"ab").expect("invoke"),
+            b"short"
+        );
     }
 }
