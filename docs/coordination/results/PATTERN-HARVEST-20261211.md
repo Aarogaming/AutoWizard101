@@ -104,110 +104,143 @@ dependency that needs a four-vector verdict.
 
 Run 2 read the Claude AutoWizard101 corpus in full with three lenses: L3 repetition, L4
 frustration signals and L8 one-mention ideas. Pasted model text and prompts Claude wrote for its
-own subagents were removed first, leaving 322 of the owner's own messages. Each survivor below was
+own subagents were removed first, leaving 322 of the owner's own messages. Each survivor was
 checked by a second lens and against the code at `ab66589a`.
 
-### P7. Hold the last good value with a timer, between "fresh" and "unknown" (L3 found, L7 checked)
+**Correction (owner, same day).** The first write-up put each fix inside a module: a new sensor
+enum, a prior inside the screen classifier, a field on `card_stack`, a standalone search service.
+The owner: "you're looking at individual modules and scripts doing things, rather than the
+actual decision system doing them ... You create fragmentation." That was right. The decision
+system already exists. `skeleton_ladder.rs` scans rung programs over soft-path tags and fires
+`card.*` coils with fill-ins. The programs are game-neutral templates in
+`crates/maelstrom-core/programs/` (`retry_lockout.json` is the model), and packs instantiate them
+with their own `/policy/<domain>` numbers. Each survivor below is now written in that form:
+- a rung-program template in the library;
+- the pack data that fills it in;
+- the smallest game-neutral engine addition it needs, if any, named as such.
 
-The owner asked five times, in different words, for Maelstrom to ride out short interruptions
-instead of stopping: "the goal is persistence" (2026-11-22), recovery "even if I step in"
-(11-26), "why a 2 minute delay?" (12-08), "idk why you're treating it so finicky now" (12-09).
-On vitals specifically: "If it was full 3 seconds ago and the character hasn't noticeably taken
-damage ... track it over time and use deduction" (12-03). Five days later the owner also asked
-that a reading go stale when its reference is too old (12-08).
+No survivor adds a decision to a sensor, classifier, card or adapter.
 
-These two asks look like a contradiction, and they fit together as a Studio 5000 I/O module's
-comm-loss setting. The module holds its last state until the connection timeout, then goes to its
-fault value. The code has the second half only: `SensorFactValue` in `adapter_sensors.rs` is
-`Ratio | Text | Matched | Unknown`, and a stale reference becomes `Unknown("stale-reference:…")`
-at once. There is no held state, so one dropped frame of HP reads makes vitals unread, and
-unread vitals forbid combat.
+### P7. Hold the last good value: a `hold_last` program, not a sensor state (L3 found, L7 checked)
 
-Proposed: a `Held { value, age_ms, contrary_evidence }` reading, valid for a per-fact hold window
-(seconds for HP, longer for slow facts), that becomes `Unknown` when the window runs out or any
-contrary evidence appears (a damage flash, a fresh read that disagrees). Rules may treat `Held`
-as known for avoiding combat and continuing a route, never for starting combat. Test: a 1 s gap
-in HP reads with no damage cues keeps the fact `Held`, so the route continues. A damage flash
-during the gap, or a 6 s gap, gives `Unknown`.
+The owner asked five times for Maelstrom to ride out short interruptions: "the goal is
+persistence" (2026-11-22), recovery "even if I step in" (11-26), "why a 2 minute delay?" (12-08),
+"idk why you're treating it so finicky now" (12-09). On vitals: "If it was full 3 seconds ago
+and the character hasn't noticeably taken damage ... track it over time and use deduction"
+(12-03), and five days later that a reading should go stale when too old (12-08). Read together,
+this is a Studio 5000 I/O module's comm-loss setting: hold the last state until a timeout, then
+fault.
 
-### P8. Screen recognition needs memory of how it got there (L4 found, L10 checked)
+The data layer is already correct and should stay as it is. `TagDatabase::sync_skeleton_tags`
+removes a stale reading, so rungs see it as absent and never as a silently held value. The
+holding belongs in a program the pack tunes:
+- **`hold_last` template** (`{fact}`, `{domain}`):
+  - rung 0: the fact is present → copy it to `{domain}.last` and reset the gap timer;
+  - rung 1: the fact is absent → TON `{domain}.gap`;
+  - rung 2: absent, `{domain}.gap.ACC` below `/policy/{domain}#hold_ms`, and XIO
+    `{domain}.contrary` → OTE `{domain}.held`.
+- Rules that keep a route going or keep avoiding combat accept `{domain}.held`. Rules that start
+  combat require the live fact.
+- **Pack data:** `hold_ms` per fact, and which skeleton tag counts as contrary evidence (a damage
+  flash).
+- **Engine gap, game-neutral:** the instruction set has no MOV (copy a tag's value) and no
+  presence contact (a non-vital absent tag reads as 0.0). Both are standard ladder instructions,
+  added once to `ladder_logic.rs` for every program.
 
-The angriest message in the corpus (2026-11-26) is about a misread screen: "there's no way we're
-so insensitive that a button theme is going to make us think a whole game was going on. it
-retried doodle doug even after i closed the menu". The high-score screen broke runs twice more
-the same week. `ternary_hdc.rs` `classify_screen` is memoryless: it matches the nearest prototype
-above one cosine threshold. `engine_profiler.rs` records screen-to-screen transitions, but
-classification does not consult them.
+Test: on a recorded 1 s HP gap with no damage cue, `held` stays on and the route rung stays
+energized. A damage flash in the gap, or a gap past `hold_ms`, drops it.
 
-SFC is the analogy. A step becomes active only through a transition from the step before it, so
-"in game" cannot follow "menu closed" without passing "play pressed". The L10 check found a
-tension with `PROP-SCREEN-REENTRY-01`, which needs exactly that kind of jump when Maelstrom starts
-mid-screen. The fix is asymmetric evidence. Entering a screen along a recorded transition needs
-the normal threshold. Entering it any other way (re-entry, or a jump the graph has never seen)
-needs a higher threshold and a second, independent cue (text, a UI-tree node). Test: replaying
-the Doodle Doug close-menu frames never classifies "in game". Starting cold on the high-score
-screen still re-enters once text and the prototype agree.
+### P8. Screens as SFC steps in a program, not a smarter classifier (L4 found, L10 checked)
 
-### P9. Chain links should blend, like a robot's zone points (L1 found, L2 checked)
+The angriest message in the corpus (2026-11-26): "there's no way we're so insensitive that a
+button theme is going to make us think a whole game was going on. it retried doodle doug even
+after i closed the menu". `classify_screen` (`ternary_hdc.rs`) judges each frame alone. That is
+correct for a sensor; the bug is that its verdict drove the decision directly. Fix it in the
+program:
+- **`screen_steps` template**, instantiated once per edge of the pack's recorded screen graph
+  (`engine_profiler.rs` already records `from_screen --intent--> to_screen`): XIC
+  `screen.{from}.active` and the classifier's evidence for `{to}` at or above
+  `/policy/screens#enter` → OTL `screen.{to}.active`, OTU `screen.{from}.active`.
+- **Re-entry rung** (cold start, or a jump the graph has never seen): needs two independent
+  evidence tags, for example the prototype match plus a text read, each at or above
+  `/policy/screens#reenter`, which is higher than `enter`. This settles the L10 tension with
+  `PROP-SCREEN-REENTRY-01`. Re-entry stays possible but needs more evidence.
+- Cards that play a minigame XIC its step tag, so a button theme alone can never start one.
+- **Pack data:** the screen graph and both thresholds.
+- **Engine gap:** only that classifier matches are published as per-screen evidence tags, if
+  they are not already.
 
-Four times the owner objected to dead time between actions: fixed timers where "it should be
-making event/perceived triggers" (11-23), "it would start as soon as it gained focus if you just
-waited a second" (11-25), the 2-minute delay (12-08), and "so much delay, plus the Maelstrom
-banner between individual actions. actions should be bundled together as a chain, they don't end,
-they ever so slightly overlap" (12-10). Industrial robot languages already have this: a move ends
-at a `fine` point (stop, then continue) or in a zone (the next move starts blending in while the
-current one is within a radius of its target). Today every card in `card_stack.rs` ends at a
-`fine` point. No card, deck or rung carries a blend or overlap field.
+Test: the recorded Doodle Doug close-menu frames never latch the in-game step. A cold start on
+the high-score screen latches it once prototype and text agree.
 
-Proposed: each card's completion condition gets an optional zone. The next card may start when
-the current one is inside its zone, for example "within 0.5 blocks" or "swing animation 80%
-done", and the next card's preconditions already hold. The single input owner still serialises
-the actual key events. Test: walk-then-swing with a zone starts the swing before the walk card
-reports done, with no gap in held keys. The same chain with `fine` reproduces today's behaviour.
+### P9. Blended chain links: one rung condition on a progress tag (L1 found, L2 checked)
 
-### P10. One lookahead service, asked for in four games (L3 found, L6 checked)
+Four objections to dead time between actions: fixed timers instead of "event/perceived triggers"
+(11-23), "it would start as soon as it gained focus" (11-25), the 2-minute delay (12-08), and
+"actions should be bundled together as a chain, they don't end, they ever so slightly overlap"
+(12-10). A robot's zone point blends the next move in before the current one reaches its target.
+In the ladder that is just a contact:
+- The next card's rung reads XIC `card.{a}.active` and `card.{a}.progress` at or above
+  `/policy/{chain}#blend_at` → `card.{b}`.
+- A `fine` point is simply `blend_at = 1.0`.
+- **Pack data:** `blend_at` per chain.
+- **Engine gap, game-neutral:** the card executor publishes each running card's progress (0 to
+  1) as a `sys.card.*` tag. The single input owner still orders the key events.
 
-The same need came up in four games under four names. Combat: "6 cards, and a game plan with at
-least 5 moves of foresight, within 30 seconds" (11-22). Doodle Doug: "you can calculate what route
-the enemy will take" (11-26). Sorcery Stones: chains, "go from reacting in panic ... to being able
-to predict" (11-27). Everything: the "prediction matrix" (12-11). The L6 check found no shared
-code under any of the names. `gamer_cognition.rs` "lookahead" is aim lead in milliseconds,
-`card_stack.rs` `max_depth` is stack nesting, and each minigame bridge reacts frame by frame.
+Test: walk-then-swing with `blend_at = 0.8` requests the swing before the walk reports done, with
+no gap in held keys. With 1.0 it behaves as today.
 
-Proposed: one game-neutral bounded search (state, legal moves, a transition model from the pack,
-a scoring rung, a depth and a time budget) whose guesses are written to the prediction ledger
-before the outcome arrives. Each game supplies only data: moves, a transition model, a score. This
-is the "current and future" half the owner said was missing (12-11), and it gives the prediction
-ledger a producer. Test: on recorded Sorcery Stones boards, depth-2 search finds a two-step chain
-that greedy play misses, and both predictions are graded in the ledger.
+### P10. Lookahead as an add-on instruction the rungs call (L3 found, L6 checked)
 
-### P11. Read the manual before learning by trial (L4 found, L8 checked)
+The same need came up in four games under four names. Combat: "5 moves of foresight, within 30
+seconds" (11-22). Doodle Doug: "calculate what route the enemy will take" (11-26). Sorcery
+Stones: chains, "from reacting in panic ... to being able to predict" (11-27). Everything: the
+prediction matrix (12-11). No shared code exists under any of the names.
+
+Search is computation, not a decision, so it takes the form Studio 5000 gives heavy
+computation: an Add-On Instruction that a rung invokes.
+- One game-neutral search AOI. Its inputs are tags (state, depth, time budget), its legal moves
+  and transition model are pack data, and its score is a rung program.
+- Its outputs are tags: `search.best.*`, `search.predicted.*`, and done and error bits.
+- A rung decides whether to act on `search.best`. The predictions go to Codex's prediction
+  ledger (`PROP-PREDICTION-LEDGER-01`) before the outcome is observed.
+- The AOI never dispatches and never chooses.
+
+Test: on recorded Sorcery Stones boards, the rung acting on a depth-2 `search.best` clears a
+two-step chain that greedy play misses, and both guesses are graded in the ledger.
+
+### P11. Read the manual: a rung and a deck, no new module (L4 found, L8 checked)
 
 "the instruction screen for each of them said as much already ...." and "did you try reading the
-instructions?" (both 2026-11-26), "review online gameplay of it for reference of controls" and
-"can you import demos from youtube videos?" (same day). Each W101 minigame opens on a help page,
-and nothing in `crates/` or `games/` reads it. Proposed: minigame onboarding OCRs the help page
-and records each control and rule as a `Provisional` pack fact with the frame as evidence, before
-any trial input. Calibrate then confirms or rejects them. This keeps to the rule against invented
-game facts, because the source is the game's own text. Test: the onboarding record for a minigame
-lists its help-page controls as Provisional facts that cite the frame hash.
+instructions?" (11-26). Each W101 minigame opens on a help page, and nothing reads it.
+- **Rung:** XIC `screen.{game}_help.active` and XIO `{game}.onboarded` → `card.read_screen_text`,
+  with the text region filled in from the pack, then OTL `{game}.onboarded`.
+- The read text lands as `Provisional` pack facts citing the frame hash, never as invented ones.
+  Calibrate then confirms or rejects them through the same tally as any binding.
+- **Pack data:** the help-screen step and its text region.
+- **Engine gap, game-neutral:** no card reads screen text today. The library's cards are
+  `attempt_activity`, `exit_activity`, `recover_vitals` and the like. `read_screen_text` would be
+  one new card over the OCR readers the reader scorecard already grades, usable by any pack.
 
-### P12. "Use the main loop" was said seven times; the fix is lower friction, not another reminder (L3 found, L9 checked)
+Test: a minigame's onboarding record lists its help-page controls as Provisional facts with the
+frame hash, written before its first trial input.
+
+### P12. "Use the main loop," said seven times: online edits to the rung program (L3 found, L9 checked)
 
 2026-11-23 cards "rather than each task having to be its own mini-program"; 11-26 "you're making
 new programs running individual routines, rather than using the actual Maelstrom system"; 11-27
 "less of their own programs"; 12-09 "rather than just working around maelstrom"; 12-10 "you went
 ad-hoc on me", "use the existing main loop for EVERYTHING", "you need to have the program do the
-chasing". Agents kept writing scripts because, mid-session, a script was the quickest way to try
-something live. The L9 check found the owner in the teacher role each time, wanting the system to
-learn from the trial. A script teaches it nothing.
+chasing". Agents kept writing scripts because a script was the quickest way to try something
+live. The owner was teaching each time, and a script teaches the system nothing.
 
-The Studio 5000 parallel is the test edit. You try a rung change inside the running controller,
-then accept or cancel it. You don't write a second program. Maelstrom has pieces of this: the
-`run-card` verb runs one card once, the Calibrate tier grades trials, and `verify-glassbox` blocks
-new examples that drive input. Missing is "swap this rung or card fill-in into the running loop
-for N ticks, keep receipts, then accept or cancel". With that, the main loop is also the easiest
-place to try things. Recorded as guidance `RG-MAINLOOP-01` and proposal `PROP-TEST-EDIT-01`.
+Studio 5000's answer is the test edit, made in the running controller's program. Here that means
+a test-edit slot in `skeleton_ladder.rs`:
+- load a candidate program, or a changed fill-in, beside the live one;
+- scan it in place of the live one for N scans, with receipts that carry the edit ID;
+- accept it into the program library, or cancel it byte for byte.
+
+Trying something live then becomes a rung change, the same artifact that ships.
 
 ## Register queue
 
