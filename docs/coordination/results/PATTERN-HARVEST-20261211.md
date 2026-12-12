@@ -293,6 +293,56 @@ offline tooling and decides nothing. Codex had already taken all eight as propos
 acceptance tests (`PROPOSED_CHANGES.md`, "Reconciliation with the committed December harvest"), and the
 rows cite them.
 
+## Run 4 survivors
+
+Cells: `aw101.codex` × L6 (vocabulary drift) and L7 (contradictions). Messages about naming, labels,
+vocabulary and terms were read in full; cross-checked with L3 (repetition) and L10 (adversarial),
+and against the code at `052b128c`.
+
+### P14. Goals name their targets in private words
+
+**Vocabulary drift.** The owner asked twice for W101's quest format to be the universal intent:
+11-27 ("use the same vocabulary as they use for doing quests in W101, so that when it's time to do
+questing, the navigation system already works on it") and 12-05 ("use the W101 quest format … for
+intent in games without a questing system"). At HEAD four objective vocabularies coexist:
+
+- `universal_goal.rs`: `UniversalGoal` with 12 `CapabilityVerb`s, released (Codex
+  `PROP-UNIVERSAL-GOAL-01`). Its `target_predicates` are free strings, and
+  `intent_decomposer.rs` writes game words into them: `amber_inventory_increased`,
+  `garden_needs_cleared`, `potions_full`.
+- `native_lexicon.rs` `NormalizedObjectiveKind` (6 kinds): no caller outside its own file, and it
+  has no "talk to" or "explore", the commonest W101 objectives.
+- `quest_interpreter.rs` `QuestArchetype` (7 kinds) and `quest_intent.rs`
+  `W101QuestIntentAction`, mapped onto each other in the W101 crate.
+
+**Rung form.** A W101 objective is already the universal triple: verb, count, target ("Defeat 3
+Lost Souls", "Collect 5 Amber", "Talk to Gamma"). The target becomes a universal name
+(`universal_name.rs`), and completion becomes a count tag that the existing `goal_count_exit`
+program compares against the pack's number. No engine decides it. Engine gaps: a typed goal target
+(verb, universal name, count) in place of the free predicate string. The unused
+`NormalizedObjectiveKind` retires rather than becoming a fifth vocabulary.
+
+**L10 cross-check.** The triple fits counted goals: W101 quests and Minecraft advancements. It does not
+fit an open goal like "build a farm", which needs a predicate over a structure. So the free predicate
+stays as an escape hatch, named as such, rather than as the default.
+
+Recorded as `PROP-GOAL-NAMES-01`.
+
+### P13 refined by L7
+
+The owner on 11-27: "any movement command automatically removes idle". The fact is recorded in
+`TEACHING-RELEASE-40.md`. So a keep-alive movement pulse leaves native Idle, which contradicts
+"return W101 to native Idle between tests" unless the same rung re-parks afterwards.
+`PROP-SESSION-KEEPALIVE-01` now pulses, then fires `CompletionAction::HoldIdleOnGlass`.
+
+### Dropped this run
+
+- REAL and REDUCED capture streams (11-21) already exist: `ViewFidelity` in `viewport_grid.rs`,
+  consumed by `pane_subscription.rs` and `frame_ring.rs`.
+- The 3×3 sector grid (11-23) is already `PROP-SECTOR-PROFILES-01`.
+- "Pull combatants from the server side" (11-27) is settled by the owner's passive client-side
+  decoding boundary in AGENTS.md.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
