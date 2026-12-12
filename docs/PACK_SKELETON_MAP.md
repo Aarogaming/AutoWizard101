@@ -135,3 +135,26 @@ Field expressions are `a.b`, `list[].name` and `x,y,z`. The xtask decodes every 
 These facts are kept in a store instead of skeleton nodes. W101 alone has 509 records, and the live skeleton is capped at 512 entities and projected every tick. Facts are looked up, not ticked.
 
 Files that are not facts are deferred with the reader that uses them today: calibration, ROI layouts, decks and fonts. Goals and intents mount as activities (section 5 item 6). File proposals are never automated, because a file's record shape belongs to the game.
+
+## 9. Universal names (`names.json`)
+
+Every game thing gets one game-neutral name, written from broad to narrow:
+`subject[@host]`, each part `class.term[.term...]`. For example, W101's Bazaar is
+`service.auction@building.auctionhouse`: the auction service at the auction-house building. The
+first segment of each part is one of the frozen classes in
+`crates/maelstrom-core/src/universal_name.rs` (`world`, `zone`, `building`, `room`, `station`,
+`service`, `activity`, `character`, `creature`, `player`, `item`, `currency`, `screen`). Later
+terms are free. When two things share their terms, the narrowest term names the instance
+(`zone.hub.commons@world.wizard_city`).
+
+A pack's `names.json` binds each name to a knowledge record that the pack already mounts. Game
+names come from that record and are not copied: its display name, its aliases and its id all
+resolve to the universal name. "Bazaar", "The Bazaar" and the client path
+`WC_OldeTown_AuctionHouse` all reach `service.auction@building.auctionhouse`. A shorthand that two
+names share is ambiguous and resolves to nothing. A prefix selects a branch:
+`service.auction` finds every auction service in any game.
+
+`cargo xtask skeleton-coverage` builds every pack's name book and fails on a binding to a record
+that no mount loads. W101 has four names so far. Minecraft has none yet: its knowledge mounts
+cover recipes and blocks, not places.
+

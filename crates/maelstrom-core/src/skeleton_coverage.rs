@@ -68,8 +68,13 @@ pub const REGISTRY: ModuleRegistry = ModuleRegistry {
 /// `skeleton_slots` kind that names a pressable control (other kinds are planner intents).
 const CONTROL_SLOT_KIND: &str = "control_binding";
 /// Pack files the skeleton is built from rather than mounted on: never audited as artifacts.
-pub const SKELETON_INPUT_FILES: &[&str] =
-    &["manifest.json", "lexicon.json", "memory-bindings.json"];
+/// `names.json` binds universal names to records other mounts load (`crate::universal_name`).
+pub const SKELETON_INPUT_FILES: &[&str] = &[
+    "manifest.json",
+    "lexicon.json",
+    "memory-bindings.json",
+    "names.json",
+];
 /// Pack metadata about the pack itself, not game data: `pack-tables.json` only lists which
 /// files the `.mpck` digest covers (`maelstrom_platform::mpck_tools`). Never audited.
 pub const PACK_META_FILES: &[&str] = &["pack-tables.json"];

@@ -18,6 +18,7 @@ use maelstrom_core::replay_scorecard::{
 use maelstrom_core::rung_library;
 use maelstrom_core::skeleton_coverage::{apply, audit, CoverageReport, PackListing};
 use maelstrom_core::universal_goal::BuildSpec;
+use maelstrom_core::universal_name::{NameBook, PackNames};
 
 pub fn verify_packs(root: &Path) -> Result<usize, String> {
     let games_dir = root.join("games");
@@ -181,6 +182,14 @@ pub fn skeleton_coverage(root: &Path, write: bool) -> Result<Vec<CoverageReport>
             store
                 .load(k, &doc)
                 .map_err(|e| format!("{}: {e}", lexicon_path.display()))?;
+        }
+        // Every universal name binds to a record a knowledge mount loaded, and no name repeats.
+        let names_path = ws.join("names.json");
+        if names_path.exists() {
+            let names = PackNames::from_json(&read(&names_path)?)
+                .map_err(|e| format!("{}: {e}", names_path.display()))?;
+            NameBook::build(&names, &store)
+                .map_err(|e| format!("{}: {e}", names_path.display()))?;
         }
         // Every activity mount decodes, and no step asks for a capability the manifest lacks.
         let mut activities = ActivityStore::default();
