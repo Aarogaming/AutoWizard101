@@ -123,6 +123,7 @@ pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod ui_transaction;
 pub mod universal_goal;
+pub mod memory_carry;
 pub mod screen_carry;
 pub mod universal_name;
 pub mod viewport_grid;

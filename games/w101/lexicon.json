@@ -504,6 +504,7 @@
     "Verify": ["hud.prompt_text", "quest.objective"]
   },
   "deferred_mounts": {
+    "file:memory-carry.json": "Build carry-over checks for memory bindings, read by the host after the screen is admitted; admission evidence, not game facts.",
     "file:screen-carry.json": "Build carry-over canaries read by the onboarding host when the executable changes; screen-admission evidence, not game facts.",
     "roi:characterSelect.footer": "Footer text under the character list; no neutral reader uses it yet.",
     "file:calib.json": "Calibration read by the adapter sensors, not facts.",

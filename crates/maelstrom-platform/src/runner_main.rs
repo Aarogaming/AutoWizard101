@@ -1762,6 +1762,93 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // Memory carry-over on the running client: sample the pack's memory bindings read-only
+    // (PROCESS_VM_READ only; no hooks, writes or input) on a screen-trusted build and judge them
+    // against memory-carry.json, writing a memory_read admission on a carry.
+    if args.iter().any(|a| a == "--memory-carry") {
+        #[cfg(windows)]
+        {
+            use maelstrom_platform::client_probe::ClientProcessProbe;
+            let get_arg = |flag: &str| -> Option<String> {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let slug = get_arg("--slug").ok_or("Missing --slug for --memory-carry")?;
+            let hwnd: u64 = get_arg("--hwnd")
+                .ok_or("Missing --hwnd for --memory-carry")?
+                .parse()
+                .map_err(|e| format!("--hwnd: {e}"))?;
+            let games =
+                std::path::PathBuf::from(get_arg("--games-dir").unwrap_or_else(|| "games".into()));
+            let data = get_arg("--data-dir").map(std::path::PathBuf::from);
+            let ws = games.join(&slug);
+            let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+                &std::fs::read_to_string(ws.join("manifest.json"))?,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            let pin = manifest.game_build_fingerprint.unwrap_or_default();
+            let sample = maelstrom_platform::client_probe::WindowsClientProcessProbe
+                .sample_hwnd(hwnd)
+                .ok_or("no readable process owns that window")?;
+            let scanner = maelstrom_platform::memory_scan::ProcessScanner::open(sample.process_id)?;
+            let (base, size) = scanner
+                .main_module()
+                .ok_or("main module range unavailable")?;
+            let mut reader =
+                maelstrom_platform::client_memory::Win32ReadOnlyMemoryReader::open_pid(
+                    sample.process_id,
+                )?;
+            let started = std::time::Instant::now();
+            let observed = sample.image_hash.clone();
+            let report = maelstrom_platform::memory_carry_host::carry_memory(
+                &ws,
+                data.as_deref(),
+                &observed,
+                &pin,
+                size,
+                |profile| {
+                    // Every binding names its module; the main executable is the only one mapped.
+                    let modules = profile
+                        .bindings
+                        .values()
+                        .map(|b| {
+                            (
+                                b.module.clone(),
+                                maelstrom_core::memory_plane::ModuleRegion {
+                                    base_addr: base,
+                                    image_size: size,
+                                },
+                            )
+                        })
+                        .collect();
+                    let ctx = maelstrom_core::memory_plane::MemoryEvaluationContext {
+                        observed_image_sha256: observed.clone(),
+                        modules,
+                        require_verified_status: false,
+                        timestamp_ns: started.elapsed().as_nanos().min(u64::MAX as u128) as u64 + 1,
+                        epoch_generation: 1,
+                    };
+                    maelstrom_core::memory_plane::evaluate_memory_profile(
+                        profile,
+                        &ctx,
+                        &mut reader,
+                    )
+                },
+                |ms| std::thread::sleep(std::time::Duration::from_millis(u64::from(ms))),
+            )
+            .map_err(std::io::Error::other)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if report["ok"] != true {
+                std::process::exit(2);
+            }
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        return Err("--memory-carry reads a live Windows client".into());
+    }
+
     // Screen carry-over for a changed executable: judge one saved frame against the pack's
     // screen-carry.json, writing a screen-only admission on a carry (`--record` instead prints a
     // new policy from a reference-build frame). Reads files only; no window, input or memory.
