@@ -1762,6 +1762,83 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // Screen carry-over for a changed executable: judge one saved frame against the pack's
+    // screen-carry.json, writing a screen-only admission on a carry (`--record` instead prints a
+    // new policy from a reference-build frame). Reads files only; no window, input or memory.
+    if args.iter().any(|a| a == "--screen-carry") {
+        let get_arg = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let slug = get_arg("--slug").ok_or("Missing --slug for --screen-carry")?;
+        let games =
+            std::path::PathBuf::from(get_arg("--games-dir").unwrap_or_else(|| "games".into()));
+        let sha = get_arg("--observed").ok_or("Missing --observed <SHA256> for --screen-carry")?;
+        let frame = std::path::PathBuf::from(get_arg("--frame").ok_or("Missing --frame <BGRA>")?);
+        let dim = |f: &str| -> Result<u32, String> {
+            get_arg(f)
+                .ok_or(format!("Missing {f}"))?
+                .parse()
+                .map_err(|e| format!("{f}: {e}"))
+        };
+        let (w, h) = (dim("--width")?, dim("--height")?);
+        let ws = games.join(&slug);
+        if let Some(rois) = get_arg("--record") {
+            let rois: Vec<String> = rois.split(',').map(str::to_string).collect();
+            // --frames <list>: one "path width height" per line, averaged; else the one --frame.
+            let mut frames = vec![maelstrom_platform::screen_carry_host::ReferenceFrame {
+                path: frame.clone(),
+                width: w,
+                height: h,
+            }];
+            if let Some(list) = get_arg("--frames") {
+                for line in std::fs::read_to_string(&list)?
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                {
+                    let mut parts = line.rsplitn(3, char::is_whitespace);
+                    let (hh, ww, p) = (parts.next(), parts.next(), parts.next());
+                    let (Some(hh), Some(ww), Some(p)) = (hh, ww, p) else {
+                        return Err(format!("--frames line needs path width height: {line}").into());
+                    };
+                    frames.push(maelstrom_platform::screen_carry_host::ReferenceFrame {
+                        path: p.trim().into(),
+                        width: ww.parse().map_err(|e| format!("{line}: {e}"))?,
+                        height: hh.parse().map_err(|e| format!("{line}: {e}"))?,
+                    });
+                }
+            }
+            let min_match = get_arg("--min-match")
+                .map(|m| m.parse::<f32>())
+                .transpose()
+                .map_err(|e| format!("--min-match: {e}"))?
+                .unwrap_or(0.5);
+            let policy = maelstrom_platform::screen_carry_host::record_policy(
+                &ws, &sha, &frames, &rois, min_match,
+            )
+            .map_err(std::io::Error::other)?;
+            println!("{}", serde_json::to_string_pretty(&policy)?);
+            return Ok(());
+        }
+        let data = get_arg("--data-dir").map(std::path::PathBuf::from);
+        let report = maelstrom_platform::screen_carry_host::carry_frame(
+            &ws,
+            data.as_deref(),
+            &sha,
+            &frame,
+            w,
+            h,
+        )
+        .map_err(std::io::Error::other)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if report["ok"] != true {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
+
     if args.iter().any(|a| a == "--layout-candidate") {
         #[cfg(feature = "w101-builtin")]
         {

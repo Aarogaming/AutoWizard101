@@ -120,6 +120,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::subsystem::REGISTRY,
     &crate::trace_context::REGISTRY,
     &crate::universal_goal::REGISTRY,
+    &crate::screen_carry::REGISTRY,
     &crate::universal_name::REGISTRY,
     &crate::viewport_grid::REGISTRY,
     &crate::vlm_som_compositor::REGISTRY,

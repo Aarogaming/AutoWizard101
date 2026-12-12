@@ -89,6 +89,7 @@ pub mod resident_data_plane;
 pub mod rust_installer;
 pub mod safe_input_actuator;
 pub mod scoped_hook;
+pub mod screen_carry_host;
 pub mod session_lifecycle;
 pub mod soak_harness;
 pub mod steward_provider;

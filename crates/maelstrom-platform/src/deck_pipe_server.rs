@@ -14034,7 +14034,7 @@ mod tests {
             maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw).expect("parse");
         assert_eq!(
             manifest.game_build_fingerprint.as_deref(),
-            Some("12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960")
+            Some("10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4")
         );
         assert!(
             manifest.validate_live_qualification_ready().is_ok(),

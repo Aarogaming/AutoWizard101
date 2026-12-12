@@ -92,6 +92,7 @@ pub const STACK: &[&ModuleRegistry] = &[
     &crate::visual_invariant::REGISTRY,
     &crate::ocr_words::REGISTRY,
     &crate::hud_scale::REGISTRY,
+    &crate::screen_carry_host::REGISTRY,
     &crate::icon_gauge::REGISTRY,
     &crate::human_pace::REGISTRY,
     &crate::nav_controller::REGISTRY,
