@@ -666,6 +666,60 @@ also the condition for shrinking P22's baseline.
 - Owner/borrower and provider/consumer from Rust (11-27): the input lease and the data service
   carry it. Chess for combat: `PROP-LOOKAHEAD-01` (P10).
 
+## Run 11: aw101.gemini, L6 and L7
+
+Same slice as runs 9 and 10. Checked at HEAD `c51ebc5a`.
+
+### P25. "Deck" and "card" each name two things
+
+**L6.** 11-25: "we have to clarify whether we're building the job card deck, or the wizard's
+combat deck." The owner's framing (11-11) made the job routine a card game, so W101's own spell
+deck and Maelstrom's job deck share both words.
+
+**Cross-check at HEAD.** Both meanings ship. Job deck: `Deck`, `DeckCatalog`, `run_deck`
+(`maelstrom-fallback/src/lib.rs`) and `DeckRehearsal`. Spell deck: `DeckDefinition`,
+`DeckEncoder` (`deck_encoder.rs`), `DeckProfile`, `DeckCardEntry` (`deck_profile_manager.rs`) and
+`CombatDeckBuilder`. A search for "deck" returns both, and "card" splits the same way.
+
+**L2, across games.** The spell deck is a W101 case of an equipped action set. Minecraft's is the
+hotbar (`/ui/hud/hotbar` in its lexicon). `RG-UNIVERSAL-NAMES-01` asks for a universal name for a
+game thing, and none exists for this one: `names.json` and `universal_name.rs` have no loadout.
+
+**Rung form.** "Deck" and "card" stay Maelstrom's job words. The game concept gets the universal
+name `loadout`, which each pack fills: W101's spell deck, Minecraft's hotbar. Renaming the W101
+types waits for files other agents are not editing.
+
+### P26. The kernel compiles game achievement trees
+
+**L7.** 11-30: "I want as little as possible to actually stay in the game adapters, while using
+maelstrom capabilities as the basis. adapters should be exclusively game-specific". 12-02:
+"distill out everything that shouldn't be in maelstrom that's game specific". The rule cuts both
+ways: game facts belong in packs, not in engine crates.
+
+**Cross-check at HEAD.** `achievement_constellation.rs` in `maelstrom-core` (a `kernel` crate)
+builds its tree in `build_canonical_nodes`, outside tests. That tree holds W101 tracks
+(`w101.sight.shadow_ecs_sync.t1`, `w101.aegis.idle_cleanup.t2`, `w101.domain.commons_route.t2`,
+24 sub-goals) and Minecraft tracks beside the neutral ones. No `games/*/` file holds achievements.
+Elsewhere in the engine crates most W101 mentions are tests or feature-gated
+(`w101-builtin` in `maelstrom-platform`), so this is the clearest case, not the only one:
+`data_server.rs` seeds were P20.
+
+**L10.** Keeping trees in code makes them type-checked. A pack file loses that unless the loader
+validates ids against the capability registry, which the constellation already does for
+gates.
+
+**Rung form.** Core keeps the schema, the DFS and the gate check. Each pack ships its own
+`achievements.json` track list, loaded through admission like its other data.
+
+### Dropped this run
+
+- 11-27 "make ui-tree, hooks, injections, server reads ... the default": contradicts the rules,
+  but later owner decisions settled it (server reads excluded; W101 exception of 11-10).
+- 11-27 "maximum data availability the default" against bounded resources: Codex's three-tier
+  recording funnel in `PROPOSED_CHANGES.md` already reconciles the two.
+- 11-27 input/output grouping of crates (data and vision in, navigation and actions out): the
+  data service and the lease already split it; no drift found.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -679,6 +733,7 @@ Run 7: P18 as `PROP-OWNER-ASK-01`.
 Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
 Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D row.
 Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
+Run 11: P25 as `RG-LOADOUT-NAME-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
 
 ## Next runs
 

@@ -143,6 +143,16 @@ ETA tag; the cadences move to `/policy/cadence`. Engine gap: the data supply hon
 quiet coil and due time. Acceptance: in replay, a full pool is not sampled until its due time
 or an event on its tag, and an unexpected refill still wakes it.
 
+### PROP-PACK-ACHIEVEMENTS-01: achievement tracks come from packs, not the kernel
+
+Status: proposed (pattern P26). `build_canonical_nodes` in `maelstrom-core/src/achievement_constellation.rs`
+hard-codes W101 and Minecraft tracks (24 W101 sub-goals) in a `kernel` crate, against the owner's
+11-30 and 12-02 direction that game-specific facts leave the engine. Proposal: core keeps the
+schema, DFS and gate validation; each pack ships `achievements.json`, admitted like its other
+data; the loader rejects ids missing from the capability registry. Acceptance: no `w101.` or
+`minecraft.` id in `achievement_constellation.rs` outside tests, and the same tree loads from
+the two pack files.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -160,6 +170,7 @@ or an event on its tag, and an unexpected refill still wakes it.
 | `RG-RULE-SOURCE-01` | Each rule in `AGENTS.md` names its source: the owner and a date, or "agent-proposed" with the date the owner adopted it. An agent citing a rule as the owner's constraint checks that tag first. Untagged rules are read as working practice the owner may overrule, not as the owner's word | Pattern P21: on 12-02 the owner disowned a rule an agent cited ("I did not make it or apply it"); 4 of 52 AGENTS.md bullets name the owner at HEAD. AGENTS.md has another agent's uncommitted edits, so no tags yet | Runtime twin: a pack fact carries its source and status (`catalog_provenance.rs`) |
 | `RG-SCRIPT-RATCHET-01` | Gate new non-Rust files the way GlassBox gates unwrap counts: a baseline of tracked `.py`, `.ps1` and `.cs` files that may only shrink, checked by `xtask`. Launcher `.cmd` files stay outside it | Pattern P22: the owner raised a new non-Rust file four times (11-12 to 12-07); two `.ps1` files landed on 12-05 because the rule names only C# and Python | none |
 | `RG-FREEZE-BEFORE-RETIRE-01` | Before deleting old code that the Rust replacement copies, record its answers on a seeded corpus as a fixture and add a Rust test against it. Name each deliberate difference in the test. Only then delete. If a removal cannot do this, say so in its retirement note and list what was lost | Pattern P24: owner, 11-17 ("they become teachers rather than dead weight"). Done for the Python autofill tool (`autofill_python_parity.rs`); not for the C# removal on 12-05, which lost four pack cards | Runtime twin: a skill or binding is promoted only after repeated passes (`PROP-CONTEXT-PROMOTION-01`) |
+| `RG-LOADOUT-NAME-01` | "Deck" and "card" mean Maelstrom's job routine. A game's equipped action set (W101's spell deck, Minecraft's hotbar) is a `loadout`, named so in universal names and filled by each pack. New types follow this; W101's `DeckDefinition`, `DeckProfile` and `CombatDeckBuilder` rename when their files are free | Pattern P25: owner, 11-25 ("clarify whether we're building the job card deck, or the wizard's combat deck"); both meanings ship at HEAD | extends `RG-UNIVERSAL-NAMES-01` |
 
 ## C. Code that contradicts a written rule
 
@@ -197,3 +208,4 @@ or an event on its tag, and an unexpected refill still wakes it.
 | 2026-12-12 | — | Pattern run 8 (aw101.opencode L2+L6+L10) added `PROP-LOCATE-NOT-CHAIN-01` and `PROP-ONE-MEMORY-TRUST-01`. Against `PROPOSED_CHANGES.md`: Codex calls `VersionedBindingRegistry` the canonical Rust rollback model (line 61), but at HEAD it has no production caller. This conflicts with the second proposal until one of us wires it or retires it. `PROP-BUILD-CARRY-01` (mine) missed `MemoryMapRegistry`; the second proposal closes that gap. |
 | 2026-12-12 | — | Pattern run 9 (aw101.gemini L3+L4) added `RG-RULE-SOURCE-01` and `RG-SCRIPT-RATCHET-01`. No match in `PROPOSED_CHANGES.md`: its "provenance" entries (`PROP-EXTERNAL-PRIOR-TRUST-01`, the skeleton recorder) concern game facts, not rules. The first rule's runtime twin is that game-fact provenance. No duplicates. |
 | 2026-12-12 | — | Pattern run 10 (aw101.gemini L1+L2) added `PROP-QUIET-MONITOR-01` and `RG-FREEZE-BEFORE-RETIRE-01`. Against `PROPOSED_CHANGES.md`: the second generalizes the evidence gate of Codex's `PROP-RUST-UI-01` (C#/Rust parity tests before retiring `ProjectMaelstrom.exe`), which the 12-05 removal skipped. Complementary pair. The first has no match there; the closest is the `BoundedJitterPoller` cadence guard, which bounds jitter and does not skip sampling. No duplicates. |
+| 2026-12-12 | — | Pattern run 11 (aw101.gemini L6+L7) added `PROP-PACK-ACHIEVEMENTS-01` and `RG-LOADOUT-NAME-01`. Against `PROPOSED_CHANGES.md`: the first complements Codex's `PROP-MC-ACHIEVEMENT-OPERATIONS-01`, which builds Minecraft achievement operations; their track ids are what would move into `games/minecraft/achievements.json`. No match for the second. No duplicates. |
