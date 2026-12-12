@@ -187,6 +187,89 @@ pub fn authorize_remote_gateway_command(
     Ok(required)
 }
 
+/// One local agent client authorised to use the host-side MCP bridge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentBridgeAgent {
+    /// Human-readable agent identity (e.g. `codex`).
+    pub agent_id: String,
+    /// Lowercase 64-hex SHA-256 digest of the bearer secret. The secret itself is never stored.
+    pub token_sha256_hex: String,
+    /// Maximum MCP privilege granted to this agent.
+    pub privilege: RemotePrivilegeCeiling,
+}
+
+/// Configuration for the host-side authenticated loopback MCP bridge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentBridgeConfig {
+    pub schema_version: u32,
+    /// Must validate as loopback-only: agents must not reach a public listener.
+    pub bind_ip: String,
+    pub port: u16,
+    #[serde(default)]
+    pub workspaces: Vec<String>,
+    #[serde(default)]
+    pub games_dir: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub replay_db: Option<std::path::PathBuf>,
+    pub agents: Vec<AgentBridgeAgent>,
+}
+
+/// Parses and validates a bridge config. Fails closed on public/wildcard binds, unknown schema,
+/// zero port, blank/duplicate agent ids and malformed token digests.
+pub fn parse_agent_bridge_config(json: &str) -> Result<AgentBridgeConfig, String> {
+    let config: AgentBridgeConfig =
+        serde_json::from_str(json).map_err(|e| format!("agent bridge config JSON: {e}"))?;
+    if config.schema_version != 1 {
+        return Err(format!(
+            "unsupported agent bridge schema_version {}",
+            config.schema_version
+        ));
+    }
+    if config.port == 0 {
+        return Err(String::from("agent bridge port must not be zero"));
+    }
+    validate_gateway_bind_address(&config.bind_ip, false)?;
+    if config.agents.is_empty() {
+        return Err(String::from("agent bridge requires at least one agent"));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for agent in &config.agents {
+        if agent.agent_id.trim().is_empty() {
+            return Err(String::from("agent_id must not be blank"));
+        }
+        if !ids.insert(agent.agent_id.as_str()) {
+            return Err(format!("duplicate agent_id '{}'", agent.agent_id));
+        }
+        let digest = agent.token_sha256_hex.trim();
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "agent '{}' requires a 64-hex token_sha256_hex",
+                agent.agent_id
+            ));
+        }
+    }
+    Ok(config)
+}
+
+/// Authenticates one bearer token and returns that agent's privilege ceiling. The token itself is
+/// hashed at the boundary; only the digest is compared, and the comparison is constant-time.
+pub fn authorize_agent(
+    config: &AgentBridgeConfig,
+    agent_id: &str,
+    token: &str,
+) -> Result<RemotePrivilegeCeiling, String> {
+    let agent = config
+        .agents
+        .iter()
+        .find(|a| a.agent_id == agent_id)
+        .ok_or_else(|| format!("unknown agent '{agent_id}'"))?;
+    let actual = maelstrom_core::virtual_patch::sha256_hex(token.as_bytes());
+    if !constant_time_hex_eq(agent.token_sha256_hex.trim(), &actual) {
+        return Err(format!("token rejected for agent '{agent_id}'"));
+    }
+    Ok(agent.privilege)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
