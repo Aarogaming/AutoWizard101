@@ -25,6 +25,7 @@ maelstrom-ide/round_table
 maelstrom-ide/spellbook_painter
 maelstrom-ide/studio_shell
 maelstrom-platform/bin/maelstrom-agent-bridge
+maelstrom-platform/bin/maelstrom-agent-token
 maelstrom-platform/bin/maelstrom-startup
 maelstrom-platform/bin/maelstrom-tray-supervisor
 maelstrom-platform/cli_session

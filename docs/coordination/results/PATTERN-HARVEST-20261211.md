@@ -403,6 +403,50 @@ time or screen-classified scene), and the move of `PROMOTE_AFTER_PASSES` into pa
 - A faux W101 server (12-04): it would emulate game traffic, which the boundary excludes. The offline
   need is met by replay and `digital_twin.rs`.
 
+## Run 6: aw101.opencode, L4 and L7
+
+This is the same slice as run 5 (238 short owner messages), read through the frustration and
+contradiction lenses. Cross-checked with L10 and against HEAD.
+
+### P17. The owner keeps correcting the agents' picture of the project
+
+**L4.** Seven times the frustration is not about a bug. It is about an agent working from an
+outdated picture of the project:
+- "you're behind on the times, we just ported everything to rust" (11-30)
+- "i see you doing a lot of python work" (12-05)
+- "Maelstrom is not Aaroneous" (12-02)
+- "you said past was minecraft ... 90% of the history is Wizard101" (12-01)
+- "the who what when where why and how are for maelstrom, not you" (11-27)
+- "you're the local agent in this relationship" (11-29)
+- "what's ... marked as owner-gated? I've never told anything anyone" (12-02)
+
+Each correction cost a turn. Each one came from a dated document or another agent's summary, read
+as if it were current.
+
+**L7 cross-check: the same failure, the other way round.** On 12-09 the owner said "gemini told me
+earlier it eliminated SQlite" and "we ditched it as an inefficiency". At HEAD, `rusqlite` 0.43
+(bundled) is a dependency of `maelstrom-platform`. `knowledge_db.rs` and a read-only query in
+`deck_pipe_server.rs` use it, and Codex's register lists it as wired. So an agent's false
+"eliminated" claim went the other way, and changed the owner's own picture. The "owner-gated"
+wording, by contrast, is gone: 0 matches in `PROPOSED_CHANGES.md` today.
+
+**L2 inversion.** This is the agent-side twin of P16 and `PROP-HELD-READING-01`. At runtime a
+reading carries a timestamp and an epoch, and a stale one is refused. A claim about the project
+("ported", "eliminated", "wired") carries neither. The cure has the same shape: a claim names the
+HEAD it was checked at and the command that shows it (`git grep`, `Cargo.lock`), and a claim with
+neither is treated as stale.
+
+Recorded as `RG-CLAIM-AT-HEAD-01`. Nothing here decides at runtime, so there is no rung.
+
+### Dropped this run
+
+- Invented owner gates (12-02): the wording is gone from both registers, and AGENTS.md's authority
+  model settles it.
+- "Windows Task Scheduler for now" (12-12) against the AGENTS.md ban: `11c9ad64` implemented the
+  ask with a Startup-folder launcher, and the rule held without losing the ask.
+- "Surface level" reports (11-29, 12-01): one-off depth complaints that changed nothing; RG-REPEAT-01
+  already covers what to do when an ask repeats.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -411,6 +455,7 @@ P2 as `PROP-LEASE-SUCCESSION-01`, P3 as `PROP-DEFERRED-INVESTIGATION-01`, and P1
 Run 2: P7 as `PROP-HELD-READING-01`, P8 as `PROP-SCREEN-PRIOR-01`, P9 as `PROP-CHAIN-BLEND-01`,
 P10 as `PROP-LOOKAHEAD-01`, P11 as `PROP-READ-THE-MANUAL-01`, P12 as `PROP-TEST-EDIT-01` and `RG-MAINLOOP-01`.
 Run 5: P15 as `PROP-BUILD-ADMIT-RUNG-01`, P16 as `PROP-CONTEXT-PROMOTION-01`.
+Run 6: P17 as `RG-CLAIM-AT-HEAD-01`.
 
 ## Next runs
 
