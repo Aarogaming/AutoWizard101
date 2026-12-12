@@ -5612,6 +5612,12 @@
     { "mount_id": "mc.recipes.crafting", "source": "crafting.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",
       "fields": { "category": "knowledge.prop.category" } },
     { "mount_id": "mc.blocks", "source": "blocks.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/blocks", "status": "Candidate",
-      "fields": { "category": "knowledge.prop.category" } }
+      "fields": { "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.dimensions", "source": "places.json", "records": "/dimensions", "id_fields": ["id"], "path": "/knowledge/places/dimensions", "status": "Candidate",
+      "fields": { "display_name": "knowledge.prop.display_name", "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.structures", "source": "places.json", "records": "/structures", "id_fields": ["id"], "path": "/knowledge/places/structures", "status": "Candidate",
+      "fields": { "display_name": "knowledge.prop.display_name", "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.biomes", "source": "places.json", "records": "/biomes", "id_fields": ["id"], "path": "/knowledge/places/biomes", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category", "dimension": "knowledge.rel.part_of" } }
   ]
 }

@@ -155,6 +155,18 @@ names share is ambiguous and resolves to nothing. A prefix selects a branch:
 `service.auction` finds every auction service in any game.
 
 `cargo xtask skeleton-coverage` builds every pack's name book and fails on a binding to a record
-that no mount loads. W101 has four names so far. Minecraft has none yet: its knowledge mounts
-cover recipes and blocks, not places.
+that no mount loads. W101 has four names so far.
+
+Minecraft maps differently. It has no fixed places, so its names stand for kinds: any village, the
+Nether. A village you find is an observation of `zone.village`, not a pack record.
+`bedrock_codex::compile_into_workspace` compiles `games/minecraft/places.json` read-only from the
+installed game:
+
+- dimensions from `en_US.lang` (`dimension.dimensionName0-2`);
+- the 17 locatable structures from its `feature.*` names;
+- each biome's dimension from that biome's tags in the stacked `biomes.brarchive` packs.
+
+A biome without exactly one dimension tag gets no dimension rather than a guess. Minecraft's
+`names.json` names the three dimensions and the 17 structures. For example, "Netherworld" resolves to
+`world.nether` and "Ancient City" to `zone.ancient_city`.
 

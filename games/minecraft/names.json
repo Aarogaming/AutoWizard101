@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "names": [
+    { "name": "world.overworld", "record": "/knowledge/places/dimensions/overworld" },
+    { "name": "world.nether", "record": "/knowledge/places/dimensions/nether", "shorthands": ["netherworld"] },
+    { "name": "world.the_end", "record": "/knowledge/places/dimensions/the_end", "shorthands": ["end"] },
+    { "name": "zone.village", "record": "/knowledge/places/structures/village" },
+    { "name": "zone.ancient_city", "record": "/knowledge/places/structures/ancient_city" },
+    { "name": "zone.end_city", "record": "/knowledge/places/structures/end_city" },
+    { "name": "zone.mineshaft", "record": "/knowledge/places/structures/mineshaft" },
+    { "name": "zone.ruins.ocean", "record": "/knowledge/places/structures/ruins" },
+    { "name": "zone.ruins.trail", "record": "/knowledge/places/structures/trail_ruins" },
+    { "name": "building.fortress", "record": "/knowledge/places/structures/fortress" },
+    { "name": "building.bastion_remnant", "record": "/knowledge/places/structures/bastion_remnant", "shorthands": ["bastion"] },
+    { "name": "building.mansion", "record": "/knowledge/places/structures/mansion" },
+    { "name": "building.stronghold", "record": "/knowledge/places/structures/stronghold" },
+    { "name": "building.trial_chambers", "record": "/knowledge/places/structures/trial_chambers" },
+    { "name": "building.pillager_outpost", "record": "/knowledge/places/structures/pillager_outpost" },
+    { "name": "building.monument", "record": "/knowledge/places/structures/monument" },
+    { "name": "building.shipwreck", "record": "/knowledge/places/structures/shipwreck" },
+    { "name": "building.temple", "record": "/knowledge/places/structures/temple" },
+    { "name": "building.ruined_portal", "record": "/knowledge/places/structures/ruined_portal" },
+    { "name": "item.treasure.buried", "record": "/knowledge/places/structures/buried_treasure" }
+  ]
+}

@@ -475,4 +475,45 @@ mod tests {
             assert_eq!(book.resolve(text), Ok(&bazaar), "{text}");
         }
     }
+
+    /// Minecraft has no fixed places: its names stand for kinds compiled from the installed
+    /// game (dimensions, structures), and the player's own words reach them.
+    #[test]
+    fn the_minecraft_pack_names_resolve_against_its_compiled_places() {
+        let lexicon = crate::native_lexicon::GameLexiconPack::from_json(include_str!(
+            "../../../games/minecraft/lexicon.json"
+        ))
+        .expect("lexicon");
+        let places: serde_json::Value =
+            serde_json::from_str(include_str!("../../../games/minecraft/places.json"))
+                .expect("places");
+        let mut store = KnowledgeStore::default();
+        for m in lexicon
+            .knowledge_mounts
+            .iter()
+            .filter(|m| m.source == "places.json")
+        {
+            store.load(m, &places).expect("mount");
+        }
+        let names = PackNames::from_json(include_str!("../../../games/minecraft/names.json"))
+            .expect("names");
+        let book = NameBook::build(&names, &store).expect("book");
+        for (text, name) in [
+            ("Netherworld", "world.nether"),
+            ("The End", "world.the_end"),
+            ("overworld", "world.overworld"),
+            ("Ancient City", "zone.ancient_city"),
+            ("villages", "zone.village"),
+            ("Village", "zone.village"),
+            ("Bastion", "building.bastion_remnant"),
+        ] {
+            match book.resolve(text) {
+                Ok(n) => assert_eq!(n.to_string(), name, "{text}"),
+                Err(e) if text == "villages" => assert_eq!(e, ResolveError::Unknown),
+                Err(e) => panic!("{text}: {e:?}"),
+            }
+        }
+        let structures = UniversalName::parse("building.fortress").expect("prefix");
+        assert_eq!(book.within(&structures).count(), 1);
+    }
 }

@@ -1,5 +1,6 @@
 //! `bedrock_codex`: compiles Minecraft Bedrock's own mob definitions, read from the installed
-//! game's vanilla behaviour packs, into the pack's entity codex (`games/minecraft/entities.json`).
+//! game's vanilla behaviour packs, into the pack's entity codex (`games/minecraft/entities.json`),
+//! and the game's soft map (dimensions, structures, biomes) into `games/minecraft/places.json`.
 //!
 //! Why: the codex is how Maelstrom knows, before meeting a mob, whether it attacks on sight,
 //! only when hit, or never; what it targets, how hard it hits and how; what it flees from; what
@@ -648,6 +649,132 @@ pub fn compile_codex_from_install(
     Ok((codex, source))
 }
 
+/// Dimension tags Bedrock's own biome definitions carry, matched to the dimension names in
+/// `en_US.lang` (`dimension.dimensionName0..2`) by snake-casing the name.
+const DIMENSION_TAGS: &[&str] = &["overworld", "nether", "the_end"];
+
+/// `"The End"` -> `"the_end"`.
+fn snake(name: &str) -> String {
+    name.split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+/// Compiles the game's soft map from its own files: dimensions and locatable structures from
+/// `en_US.lang`, and each biome's dimension from its tags in the stacked `biomes.brarchive`
+/// packs. Minecraft has no fixed places, so these are kinds (any village, the Nether), not
+/// instances; a found village is an observation of the kind. A biome without exactly one
+/// dimension tag keeps no dimension rather than a guessed one. `feature.missingno` is the
+/// game's own "Unknown Feature" and is left out.
+pub fn compile_places(biome_packs: &[(String, Vec<u8>)], lang: &str) -> Result<Value, String> {
+    let mut dimensions = Vec::new();
+    let mut structures = Vec::new();
+    for line in lang.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let name = value.split('\t').next().unwrap_or("").trim();
+        if key.starts_with("dimension.dimensionName") {
+            dimensions.push(serde_json::json!({
+                "id": snake(name), "display_name": name, "category": "dimension" }));
+        } else if let Some(id) = key.strip_prefix("feature.") {
+            if id != "missingno" {
+                structures.push(serde_json::json!({
+                    "id": id, "display_name": name, "category": "structure" }));
+            }
+        }
+    }
+    if dimensions.is_empty() || structures.is_empty() {
+        return Err("en_US.lang names no dimensions or no features".into());
+    }
+    let mut ordered: Vec<(Vec<u32>, &str, &[u8])> = biome_packs
+        .iter()
+        .filter_map(|(n, b)| Some((vanilla_pack_version(n)?, n.as_str(), b.as_slice())))
+        .collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut by_file: BTreeMap<String, (&str, &[u8])> = BTreeMap::new();
+    for (_, pack, bytes) in ordered {
+        for (name, body) in parse_brarchive(bytes).map_err(|e| format!("{pack}: {e}"))? {
+            by_file.insert(name, (pack, body));
+        }
+    }
+    let known: BTreeSet<String> = dimensions
+        .iter()
+        .filter_map(|d| d["id"].as_str().map(str::to_string))
+        .collect();
+    let mut biomes = BTreeMap::new();
+    for (file, (pack, body)) in by_file {
+        let json: Value =
+            serde_json::from_slice(body).map_err(|e| format!("{pack}/{file}: not JSON: {e}"))?;
+        let biome = &json["minecraft:biome"];
+        let Some(id) = biome["description"]["identifier"].as_str() else {
+            continue;
+        };
+        let components = biome["components"].as_object();
+        let mut tags: BTreeSet<&str> = components
+            .map(|c| {
+                c.keys()
+                    .filter(|k| !k.starts_with("minecraft:"))
+                    .map(String::as_str)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(t) = biome["components"]["minecraft:tags"]["tags"].as_array() {
+            tags.extend(t.iter().filter_map(Value::as_str));
+        }
+        let dims: Vec<&str> = DIMENSION_TAGS
+            .iter()
+            .copied()
+            .filter(|d| tags.contains(d) && known.contains(*d))
+            .collect();
+        let mut entry = serde_json::json!({ "id": id, "category": "biome" });
+        if let [one] = dims.as_slice() {
+            entry["dimension"] = Value::from(*one);
+        }
+        biomes.insert(id.to_string(), entry);
+    }
+    Ok(serde_json::json!({
+        "dimensions": dimensions,
+        "structures": structures,
+        "biomes": biomes.into_values().collect::<Vec<_>>(),
+    }))
+}
+
+/// Reads every vanilla pack's `biomes.brarchive` and `en_US.lang` under `data_root`
+/// (read-only) and compiles [`compile_places`], with the source hashes.
+pub fn compile_places_from_install(data_root: &std::path::Path) -> Result<Value, String> {
+    let bp = data_root.join("behavior_packs");
+    let mut packs = Vec::new();
+    for dir in std::fs::read_dir(&bp).map_err(|e| format!("{}: {e}", bp.display()))? {
+        let dir = dir.map_err(|e| e.to_string())?;
+        let name = dir.file_name().to_string_lossy().to_string();
+        if vanilla_pack_version(&name).is_none() {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(dir.path().join("__brarchive").join("biomes.brarchive")) {
+            packs.push((name, bytes));
+        }
+    }
+    let lang_path = data_root.join("resource_packs/vanilla/texts/en_US.lang");
+    let lang =
+        std::fs::read_to_string(&lang_path).map_err(|e| format!("{}: {e}", lang_path.display()))?;
+    let mut places = compile_places(&packs, &lang)?;
+    packs.sort_by_key(|(n, _)| vanilla_pack_version(n));
+    places["schema_version"] = Value::from(1);
+    places["kind"] = Value::from("minecraft.places.v1");
+    places["status"] = Value::from("Candidate");
+    places["provenance"] = serde_json::json!({
+        "via": "bedrock_codex::compile_places_from_install",
+        "lang": lang_path.display().to_string(),
+        "lang_sha256": crate::client_preflight::sha256_hex(lang.as_bytes()),
+        "biome_packs": packs.iter()
+            .map(|(n, b)| (n.clone(), crate::client_preflight::sha256_hex(b)))
+            .collect::<Vec<_>>(),
+    });
+    Ok(places)
+}
+
 /// A number from a Bedrock value that is a number, a `[min, max]` pair or a
 /// `{range_min, range_max}` object: the largest stated (the worst case for damage, the fastest
 /// for speed).
@@ -693,7 +820,7 @@ impl EntityCodexEntry {
 }
 
 /// Finds the install (from `data_root`, else from the window `hwnd`'s own executable),
-/// compiles the codex, writes `<ws_dir>/entities.json`, and hangs the same facts on
+/// compiles the codex and the soft map, writes `<ws_dir>/entities.json` and `places.json`, and hangs the same facts on
 /// `<ws_dir>/lexicon.json` as Candidate archetypes (hand-seeded archetypes kept). Returns a
 /// JSON summary. Read-only toward the game; writes only the two workspace files.
 pub fn compile_into_workspace(
@@ -732,6 +859,10 @@ pub fn compile_into_workspace(
             "block_properties": "Bedrock compiles vanilla block hardness and tool rules into the executable; no data file states them.",
         },
     });
+    let places = compile_places_from_install(&data_root)?;
+    let places_path = ws_dir.join("places.json");
+    let text = serde_json::to_string_pretty(&places).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&places_path, text).map_err(|e| format!("{}: {e}", places_path.display()))?;
     let entities_path = ws_dir.join("entities.json");
     let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
     std::fs::write(&entities_path, text)
@@ -753,6 +884,12 @@ pub fn compile_into_workspace(
         "archetypes_added": added,
         "archetypes_kept_hand_seeded": kept,
         "entities_path": entities_path.display().to_string(),
+        "places_path": places_path.display().to_string(),
+        "places": {
+            "dimensions": places["dimensions"].as_array().map_or(0, Vec::len),
+            "structures": places["structures"].as_array().map_or(0, Vec::len),
+            "biomes": places["biomes"].as_array().map_or(0, Vec::len),
+        },
         "lexicon_path": lexicon_path.display().to_string(),
     }))
 }
@@ -885,5 +1022,53 @@ mod tests {
             Some(vec![1, 21, 10])
         );
         assert_eq!(vanilla_pack_version("experimental_poi"), None);
+    }
+
+    #[test]
+    fn places_come_from_the_lang_file_and_biome_tags() {
+        let lang = "dimension.dimensionName0=Overworld\ndimension.dimensionName1=Nether\n\
+                    dimension.dimensionName2=The End\nfeature.village=Village\n\
+                    feature.ancient_city=Ancient City\nfeature.missingno=Unknown Feature\n";
+        let hell = r#"{"minecraft:biome":{"description":{"identifier":"minecraft:hell"},
+            "components":{"nether":{},"spawn_ghast":{}}}}"#;
+        let plains = r#"{"minecraft:biome":{"description":{"identifier":"minecraft:plains"},
+            "components":{"minecraft:tags":{"tags":["overworld","animal"]}}}}"#;
+        let odd = r#"{"minecraft:biome":{"description":{"identifier":"minecraft:odd"},
+            "components":{"overworld":{},"nether":{}}}}"#;
+        let packs = vec![(
+            "vanilla".to_string(),
+            archive(&[
+                ("hell.json", hell),
+                ("plains.json", plains),
+                ("odd.json", odd),
+            ]),
+        )];
+        let places = compile_places(&packs, lang).expect("places");
+        let ids = |k: &str| -> Vec<String> {
+            places[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(ids("dimensions"), ["overworld", "nether", "the_end"]);
+        assert_eq!(ids("structures"), ["village", "ancient_city"]);
+        let biome = |id: &str| {
+            places["biomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["id"] == id)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(biome("minecraft:hell")["dimension"], "nether");
+        assert_eq!(biome("minecraft:plains")["dimension"], "overworld");
+        assert!(
+            biome("minecraft:odd").get("dimension").is_none(),
+            "two tags: no guess"
+        );
+        assert!(compile_places(&packs, "feature.village=Village\n").is_err());
     }
 }
