@@ -239,6 +239,105 @@ pub fn stage_verified_shadow_runner(
     }
 }
 
+/// Filename of the per-user Startup-folder launcher. Deliberately not a scheduled task:
+/// Windows Task Scheduler is a hard owner boundary (`AGENTS.md`, `OPERATIONS_GUIDE.md:11`).
+pub const STARTUP_SCRIPT_NAME: &str = "maelstrom-rust-tray.cmd";
+
+/// Inputs required to render the logon launcher. Paths are injected; no environment is read here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupLaunchSpec<'a> {
+    pub runner_exe: &'a std::path::Path,
+    pub data_root: &'a std::path::Path,
+    pub games_dir: &'a std::path::Path,
+    pub stop_file: &'a std::path::Path,
+    /// Whether the host should attach the low-level input hooks at startup.
+    pub with_ll_hooks: bool,
+}
+
+/// Quotes one path for a `.cmd` launcher and rejects characters the command interpreter would
+/// interpret (`"`, `%`, `!`, CR/LF). Fails closed rather than emitting an injectable command.
+fn checked_startup_path(path: &std::path::Path, label: &str) -> Result<String, String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| format!("{label} must be UTF-8"))?;
+    if text.is_empty() {
+        return Err(format!("{label} must not be empty"));
+    }
+    if text
+        .chars()
+        .any(|c| matches!(c, '"' | '%' | '!' | '\r' | '\n'))
+    {
+        return Err(format!(
+            "{label} contains command-interpreter metacharacters"
+        ));
+    }
+    Ok(text.to_string())
+}
+
+/// Renders the logon command. `start "" /min` keeps the host in the owner's interactive
+/// `WinSta0\Default` session without opening a visible console window.
+#[must_use]
+pub fn render_startup_script(spec: &StartupLaunchSpec<'_>) -> Result<String, String> {
+    let exe = checked_startup_path(spec.runner_exe, "runner_exe")?;
+    let data = checked_startup_path(spec.data_root, "data_root")?;
+    let games = checked_startup_path(spec.games_dir, "games_dir")?;
+    let stop = checked_startup_path(spec.stop_file, "stop_file")?;
+    let hooks = if spec.with_ll_hooks {
+        " --with-ll-hooks"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "@echo off\r\nstart \"\" /min \"{exe}\" --serve-pipe \"{data}\" --games-dir \"{games}\" --stop-file \"{stop}\"{hooks}\r\n"
+    ))
+}
+
+/// Canonical Startup-folder script path for a supplied startup directory.
+#[must_use]
+pub fn startup_script_path(startup_dir: &std::path::Path) -> std::path::PathBuf {
+    startup_dir.join(STARTUP_SCRIPT_NAME)
+}
+
+/// True only when the installed script is byte-identical to the rendered spec.
+#[must_use]
+pub fn startup_script_matches(path: &std::path::Path, expected: &str) -> bool {
+    std::fs::read_to_string(path).map_or(false, |actual| actual == expected)
+}
+
+/// Result of installing the logon launcher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupInstallOutcome {
+    Installed,
+    AlreadyIdentical,
+}
+
+/// Writes the Startup-folder launcher. A differing existing script is refused unless
+/// `replace_mismatch` is explicitly set, so another agent's launcher is never silently replaced.
+pub fn install_startup_script(
+    startup_dir: &std::path::Path,
+    spec: &StartupLaunchSpec<'_>,
+    replace_mismatch: bool,
+) -> Result<(std::path::PathBuf, StartupInstallOutcome), String> {
+    let expected = render_startup_script(spec)?;
+    std::fs::create_dir_all(startup_dir)
+        .map_err(|e| format!("create startup dir '{}': {e}", startup_dir.display()))?;
+    let path = startup_script_path(startup_dir);
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        if existing == expected {
+            return Ok((path, StartupInstallOutcome::AlreadyIdentical));
+        }
+        if !replace_mismatch {
+            return Err(format!(
+                "refusing to replace differing startup script '{}'; pass --replace explicitly",
+                path.display()
+            ));
+        }
+    }
+    std::fs::write(&path, &expected)
+        .map_err(|e| format!("write startup script '{}': {e}", path.display()))?;
+    Ok((path, StartupInstallOutcome::Installed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
