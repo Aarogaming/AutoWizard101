@@ -78,7 +78,7 @@ gates. This file holds what Claude's conversation and pattern reviews turn up:
 
 **Live result, 2026-12-11, 10cf5895, PID 61668:** hold. `world.player.pose_xyz` refused with `non-canonical-user-addr:0xB920FE0266B920D6` at the shipped root `0x032A8F10`. The root search tried 65,536 slots in 6 s and none passed. Finding: that root and its tails came in bulk commit 56676159 (2026-12-06), and no result doc shows them measured on any build. Measured pose reads (trial 141) came through the player hook. So W101 has no proven static memory binding to carry yet; memory stays off, correctly.
 
-**Open, memory bindings to carry:** discover a static pointer path for the pose passively with `memory_scan` (`first_scan`/`next_scan`/`assemble_paths`) while the owner moves, and record it as Candidate. After that, `--memory-carry` keeps it alive across builds without an agent.
+**Landed, pose discovery (2026-12-11):** `maelstrom-runner --discover-record --slug w101 --record player_body --hwnd <h>` matches the pack's `record-signatures.json` (archived ActorBody layout) in the heap, waits until one record moves while the owner walks, and traces it back to the executable. On 10cf5895 one body of 21 moved (8853 units in 10 s) and 61 paths led to it. The shortest, `0x0332DCF8 → 0xD30 → +0x58` (pose) / `+0x6C` (yaw), is now the Candidate binding, and `--memory-carry` carried both live. The old `0x032A8F10` chain was never measured; the zone path stays on it as `Unbound`, which the evaluator and carry both skip, until a discovery run finds it.
 
 **Open, UI tree:** `w101_ui_tree_facts` accepts the caller's pin. Pass the observed build when it is screen-admitted, because node paths are build-stable. A missing or ambiguous node already yields no fact.
 

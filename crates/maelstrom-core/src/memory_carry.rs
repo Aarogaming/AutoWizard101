@@ -12,7 +12,8 @@
 //! (profile pin rebased to the observed build by [`rebase_profile`]; the existing evaluator still
 //! applies bounds, equality fences and pointer checks). This module judges those samples against
 //! the pack's `memory-carry.json`:
-//! - every binding has at least one check: an unchecked binding is never carried;
+//! - every binding the evaluator reads (Candidate or Verified) has at least one check: an
+//!   unchecked binding is never carried, and at least one binding must be judged;
 //! - every binding decodes in every sample (any refusal holds);
 //! - each [`ValueCheck`] passes: a zone path still looks like a path and stays put, a pose is
 //!   non-zero and moves continuously, and so on.
@@ -34,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::data_service::{CallSpec, ModuleRegistry};
 use crate::logical_contract::LogicalValue;
 use crate::memory_plane::{MemoryPlaneProfile, MemoryPlaneReadReport};
+use crate::mimicry::BindingStatus;
 
 /// Memory carry-over judgement offered to the onboarding host.
 pub const REGISTRY: ModuleRegistry = ModuleRegistry {
@@ -161,11 +163,12 @@ pub fn rebase_profile(profile: &MemoryPlaneProfile, observed_sha256: &str) -> Me
     out
 }
 
-/// Distinct module RVAs the profile's chains start from.
+/// Distinct module RVAs the profile's readable (Candidate or Verified) chains start from.
 pub fn roots(profile: &MemoryPlaneProfile) -> Result<alloc::collections::BTreeSet<u64>, String> {
     profile
         .bindings
         .values()
+        .filter(|b| matches!(b.status, BindingStatus::Candidate | BindingStatus::Verified))
         .map(|b| {
             b.offsets
                 .first()
@@ -281,7 +284,15 @@ pub fn judge(
         ));
     }
     let mut carried = Vec::new();
-    for key in profile.bindings.keys() {
+    // Only bindings the evaluator reads (Candidate, Verified) are judged; it refuses the rest
+    // (Unbound, Provisional, RolledBack) on every build, so they can neither carry nor block.
+    for (key, spec) in &profile.bindings {
+        if !matches!(
+            spec.status,
+            BindingStatus::Candidate | BindingStatus::Verified
+        ) {
+            continue;
+        }
         let key = key.as_str();
         let Some(checks) = policy.checks.get(key) else {
             return hold(format!("binding '{key}' has no carry check"));
@@ -302,6 +313,9 @@ pub fn judge(
             }
         }
         carried.push(key.to_string());
+    }
+    if carried.is_empty() {
+        return hold("no Candidate or Verified binding to carry".into());
     }
     MemoryCarryVerdict::Carry { carried }
 }
@@ -425,7 +439,13 @@ mod tests {
         let MemoryCarryVerdict::Carry { carried } = &v else {
             panic!("{v:?}")
         };
-        assert_eq!(carried.len(), profile().bindings.len());
+        let bound = profile()
+            .bindings
+            .values()
+            .filter(|b| matches!(b.status, BindingStatus::Candidate | BindingStatus::Verified))
+            .count();
+        assert!(bound > 0);
+        assert_eq!(carried.len(), bound);
         let admission = MemoryAdmission::from_verdict(&profile(), NEW, 10, &v).unwrap();
         let raw = serde_json::to_string(&admission).unwrap();
         assert!(MemoryAdmission::admits(&raw, NEW));
@@ -434,10 +454,10 @@ mod tests {
 
     #[test]
     fn moved_offsets_hold() {
-        // Garbage text where a zone path was.
+        // An Unbound binding (the zone chain) is never read, so its value cannot block.
         assert!(matches!(
-            run(|_| sample(100.0, "\u{1}\u{2}junk")),
-            MemoryCarryVerdict::Hold { .. }
+            run(|i| sample(100.0 + i as f64, "\u{1}\u{2}junk")),
+            MemoryCarryVerdict::Carry { .. }
         ));
         // A zeroed block where the pose was.
         let zeroed = |_| {
@@ -457,9 +477,9 @@ mod tests {
                 let mut s = sample(100.0, "WizardCity/WC_Hub");
                 if i == 3 {
                     s.refusals
-                        .insert("world.zone.path".into(), "unreadable".into());
+                        .insert("world.player.pose_xyz".into(), "unreadable".into());
                     s.observations
-                        .retain(|o| o.key.as_str() != "world.zone.path");
+                        .retain(|o| o.key.as_str() != "world.player.pose_xyz");
                 }
                 s
             }),

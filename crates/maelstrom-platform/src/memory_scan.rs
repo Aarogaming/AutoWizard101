@@ -102,6 +102,127 @@ pub fn refine(
         .collect()
 }
 
+/// One rule a record's bytes must satisfy, at a byte offset from the record start. Packs
+/// declare these (`record-signatures.json`) from a sourced layout; the engine knows no game.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FieldRule {
+    /// Little-endian `u32` equal to `value`.
+    U32Eq { at: u64, value: u32 },
+    /// An 8-byte-aligned user-space pointer.
+    Pointer { at: u64 },
+    /// `count` consecutive `f32`s, each zero or normal (finite, not subnormal) and at most
+    /// `max_abs` in magnitude.
+    F32Finite { at: u64, count: u32, max_abs: f32 },
+    /// One `f32` within `[min, max]`.
+    F32Range { at: u64, min: f32, max: f32 },
+}
+
+impl FieldRule {
+    fn end(&self) -> u64 {
+        match self {
+            FieldRule::U32Eq { at, .. } | FieldRule::F32Range { at, .. } => at + 4,
+            FieldRule::Pointer { at } => at + 8,
+            FieldRule::F32Finite { at, count, .. } => at + 4 * u64::from(*count),
+        }
+    }
+}
+
+/// A record kind found by structure: every rule must hold. `value_at` is where the value a
+/// binding reads starts (e.g. a pose triple).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordSignature {
+    /// Record start alignment in bytes.
+    pub align: u64,
+    /// Rules, cheapest and most selective first.
+    pub fields: Vec<FieldRule>,
+    /// Offset of the bound value inside the record.
+    pub value_at: u64,
+}
+
+/// Largest record span a signature may cover; bounds the chunk overlap.
+pub const MAX_RECORD_SPAN: u64 = 0x2000;
+
+impl RecordSignature {
+    /// Bytes from the record start to the end of its last rule.
+    pub fn span(&self) -> u64 {
+        self.fields.iter().map(FieldRule::end).max().unwrap_or(0)
+    }
+
+    /// Checks the signature is usable: aligned, non-empty, within [`MAX_RECORD_SPAN`].
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.align, 1 | 2 | 4 | 8 | 16) || self.fields.is_empty() {
+            return Err("record signature needs align 1/2/4/8/16 and at least one rule".into());
+        }
+        if self.span() > MAX_RECORD_SPAN || self.value_at >= MAX_RECORD_SPAN {
+            return Err(format!(
+                "record signature spans more than 0x{MAX_RECORD_SPAN:X} bytes"
+            ));
+        }
+        Ok(())
+    }
+
+    /// True when `rec` (bytes from the record start, at least [`Self::span`] long) matches.
+    /// hot_path
+    pub fn matches(&self, rec: &[u8]) -> bool {
+        let f32_at = |at: u64| -> Option<f32> {
+            let at = at as usize;
+            rec.get(at..at + 4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        self.fields.iter().all(|rule| match *rule {
+            FieldRule::U32Eq { at, value } => {
+                let at = at as usize;
+                rec.get(at..at + 4)
+                    .is_some_and(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == value)
+            }
+            FieldRule::Pointer { at } => {
+                let at = at as usize;
+                rec.get(at..at + 8).is_some_and(|b| {
+                    let mut q = [0u8; 8];
+                    q.copy_from_slice(b);
+                    let v = u64::from_le_bytes(q);
+                    // Windows x64 user space; below 64 KiB is never mapped.
+                    (0x1_0000..0x8000_0000_0000).contains(&v) && v % 8 == 0
+                })
+            }
+            FieldRule::F32Finite { at, count, max_abs } => (0..u64::from(count)).all(|i| {
+                f32_at(at + 4 * i).is_some_and(|v| {
+                    // Subnormals are pointer halves and padding, never game coordinates.
+                    (v == 0.0 || v.is_normal()) && v.abs() <= max_abs
+                })
+            }),
+            FieldRule::F32Range { at, min, max } => {
+                f32_at(at).is_some_and(|v| v >= min && v <= max)
+            }
+        })
+    }
+}
+
+/// Appends the address of every aligned record start in `buf[..scan_len]` (mapped at `base`)
+/// whose bytes match `sig`; `buf` must hold `span` bytes past `scan_len` where readable.
+/// Stops at `cap` entries.
+/// hot_path
+pub fn match_records(
+    buf: &[u8],
+    base: u64,
+    scan_len: usize,
+    sig: &RecordSignature,
+    cap: usize,
+    out: &mut Vec<u64>,
+) {
+    let span = sig.span() as usize;
+    let align = sig.align as usize;
+    let mut at = (align - (base % sig.align) as usize) % align;
+    while at < scan_len && at + span <= buf.len() && out.len() < cap {
+        if sig.matches(&buf[at..at + span]) {
+            out.push(base + at as u64);
+        }
+        at += align;
+    }
+}
+
 /// Furthest a field may sit from the start of the object a pointer leads to, when searching
 /// pointer paths backwards (game objects are a few KB; 4 KB covers a component's fields).
 pub const MAX_FIELD_OFFSET: u64 = 0x1000;
@@ -586,6 +707,35 @@ impl ProcessScanner {
         ))
     }
 
+    /// Every record in heap memory matching `sig`, at most `cap`. Chunks overlap by the
+    /// signature span so a record straddling a chunk edge is still seen whole; a chunk whose
+    /// overlap is unreadable falls back to the chunk alone. Same byte budget as the other scans.
+    pub fn find_records(&self, sig: &RecordSignature, cap: usize) -> Vec<u64> {
+        let span = sig.span() as usize;
+        let mut out = Vec::new();
+        let mut scanned = 0u64;
+        let mut buf = vec![0u8; SCAN_CHUNK_BYTES + span];
+        'outer: for (base, size) in self.heap_regions() {
+            let mut off = 0u64;
+            while off < size {
+                if scanned >= SCAN_BUDGET_BYTES || out.len() >= cap {
+                    break 'outer;
+                }
+                let n = (size - off).min(SCAN_CHUNK_BYTES as u64) as usize;
+                let with_tail = (size - off).min((SCAN_CHUNK_BYTES + span) as u64) as usize;
+                let addr = base + off;
+                if self.read_into(addr, &mut buf[..with_tail]) {
+                    match_records(&buf[..with_tail], addr, n, sig, cap, &mut out);
+                } else if self.read_into(addr, &mut buf[..n]) {
+                    match_records(&buf[..n], addr, n, sig, cap, &mut out);
+                }
+                scanned += n as u64;
+                off += n as u64;
+            }
+        }
+        out
+    }
+
     /// One backward level: every pointer in writable memory to at most `max_off` below an
     /// address in `targets`. Same bounds as [`Self::first_scan`].
     pub fn pointers_to(&self, targets: &[u64], max_off: u64) -> Vec<PointerHit> {
@@ -725,6 +875,44 @@ pub fn install_entries(exe: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_are_found_by_every_rule_and_across_a_chunk_edge() {
+        let sig: RecordSignature = serde_json::from_str(
+            r#"{"align":8,"value_at":8,"fields":[
+                {"kind":"u32_eq","at":28,"value":8},
+                {"kind":"pointer","at":0},
+                {"kind":"f32_finite","at":8,"count":3,"max_abs":1000.0},
+                {"kind":"f32_range","at":20,"min":0.01,"max":100.0}]}"#,
+        )
+        .unwrap();
+        sig.validate().unwrap();
+        assert_eq!(sig.span(), 32);
+        let record = |buf: &mut [u8], at: usize, marker: u32| {
+            buf[at..at + 8].copy_from_slice(&0x7FF6_1234_5678u64.to_le_bytes());
+            put(buf, at + 8, [1.0, 2.0, 3.0]);
+            buf[at + 20..at + 24].copy_from_slice(&1.0f32.to_le_bytes());
+            buf[at + 28..at + 32].copy_from_slice(&marker.to_le_bytes());
+        };
+        let mut buf = vec![0u8; 256];
+        record(&mut buf, 16, 8); // match
+        record(&mut buf, 64, 7); // wrong marker
+        record(&mut buf, 112, 8);
+        buf[112..120].copy_from_slice(&3u64.to_le_bytes()); // not a pointer
+        record(&mut buf, 160, 8);
+        buf[172..176].copy_from_slice(&1.0e-40f32.to_le_bytes()); // subnormal: rejected
+        record(&mut buf, 200, 8); // starts before scan_len, ends in the overlap
+        let mut out = Vec::new();
+        match_records(&buf, 0x1000, 208, &sig, 10, &mut out);
+        assert_eq!(out, vec![0x1010, 0x10C8]);
+        out.clear();
+        match_records(&buf, 0x1000, 200, &sig, 10, &mut out);
+        assert_eq!(
+            out,
+            vec![0x1010],
+            "a record starting at scan_len belongs to the next chunk"
+        );
+    }
 
     fn put(buf: &mut [u8], at: usize, v: [f32; 3]) {
         for (i, f) in v.iter().enumerate() {

@@ -1762,6 +1762,190 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // Passive record discovery: find records matching a pack signature
+    // (record-signatures.json) in the client's heap, keep the ones whose value moves while
+    // the owner plays, and trace each back to a static pointer path in the executable.
+    // PROCESS_VM_READ only; no hooks, writes or input. The result is a Candidate binding.
+    if args.iter().any(|a| a == "--discover-record") {
+        #[cfg(windows)]
+        {
+            use maelstrom_platform::client_probe::ClientProcessProbe;
+            use maelstrom_platform::memory_scan as ms;
+            let get_arg = |flag: &str| -> Option<String> {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let num = |flag: &str, default: u64| -> Result<u64, String> {
+                get_arg(flag).map_or(Ok(default), |v| {
+                    v.parse().map_err(|e| format!("{flag}: {e}"))
+                })
+            };
+            let slug = get_arg("--slug").ok_or("Missing --slug for --discover-record")?;
+            let record = get_arg("--record").ok_or("Missing --record <name>")?;
+            let hwnd = num("--hwnd", 0)?;
+            let samples = num("--samples", 20)?.clamp(2, 200);
+            let interval = num("--interval-ms", 500)?.clamp(50, 5000);
+            let levels = num("--levels", 3)?.clamp(1, 4) as usize;
+            let games =
+                std::path::PathBuf::from(get_arg("--games-dir").unwrap_or_else(|| "games".into()));
+            let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+                games.join(&slug).join("record-signatures.json"),
+            )?)?;
+            let sig: ms::RecordSignature = serde_json::from_value(doc["records"][&record].clone())
+                .map_err(|e| format!("record '{record}': {e}"))?;
+            sig.validate()?;
+            let sample = maelstrom_platform::client_probe::WindowsClientProcessProbe
+                .sample_hwnd(hwnd)
+                .ok_or("no readable process owns that window")?;
+            let scanner = ms::ProcessScanner::open(sample.process_id)?;
+            let module = scanner
+                .main_module()
+                .ok_or("main module range unavailable")?;
+            let started = std::time::Instant::now();
+            let found = scanner.find_records(&sig, 4096);
+            eprintln!(
+                "discover: {} records match '{record}' ({} ms); sampling {samples} x {interval} ms, keep moving",
+                found.len(),
+                started.elapsed().as_millis()
+            );
+            // Waits for motion instead of a fixed window: the owner walks whenever they like.
+            // Sampling runs up to --wait-s (default 180 s); once any record has travelled more
+            // than 5 units it keeps going for 20 more samples, then stops. A heartbeat every
+            // 10 s says how long is left.
+            let wait_s = num("--wait-s", 180)?.clamp(10, 900);
+            let max_samples = (wait_s * 1000 / interval).max(samples);
+            let dist = |a: [f32; 3], b: [f32; 3]| {
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            };
+            eprintln!(
+                "discover: watching for movement for up to {wait_s} s - walk whenever you like"
+            );
+            let mut tracks: Vec<Vec<Option<[f32; 3]>>> = vec![Vec::new(); found.len()];
+            let mut travel = vec![0f32; found.len()];
+            let mut motion_at: Option<u64> = None;
+            let sampling_started = std::time::Instant::now();
+            for i in 0..max_samples {
+                if i > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(interval));
+                }
+                for ((t, d), &addr) in tracks.iter_mut().zip(travel.iter_mut()).zip(&found) {
+                    let now = scanner.read_triple(addr + sig.value_at);
+                    if let (Some(Some(prev)), Some(cur)) = (t.last(), now) {
+                        *d += dist(*prev, cur);
+                    }
+                    t.push(now);
+                }
+                if motion_at.is_none() && travel.iter().any(|d| *d > 5.0) {
+                    motion_at = Some(i);
+                    eprintln!(
+                        "discover: movement seen at {:.1} s - keep walking ~10 s more",
+                        sampling_started.elapsed().as_secs_f32()
+                    );
+                }
+                if motion_at.is_some_and(|m| i >= m + 20) {
+                    break;
+                }
+                if i > 0 && i % (10_000 / interval).max(1) == 0 && motion_at.is_none() {
+                    eprintln!(
+                        "discover: no movement yet, {} s left",
+                        wait_s.saturating_sub(sampling_started.elapsed().as_secs())
+                    );
+                }
+            }
+            eprintln!(
+                "discover: stopped sampling after {:.1} s; you can stop walking",
+                sampling_started.elapsed().as_secs_f32()
+            );
+            let summary: Vec<serde_json::Value> = found
+                .iter()
+                .zip(&tracks)
+                .map(|(&addr, t)| {
+                    let ok: Vec<[f32; 3]> = t.iter().flatten().copied().collect();
+                    let travel: f32 = ok.windows(2).map(|w| dist(w[0], w[1])).sum();
+                    serde_json::json!({
+                        "addr": format!("0x{addr:X}"),
+                        "readable": ok.len(),
+                        "first": ok.first(),
+                        "last": ok.last(),
+                        "travel": travel,
+                    })
+                })
+                .collect();
+            let moving: Vec<u64> = found
+                .iter()
+                .zip(&tracks)
+                .filter(|(_, t)| {
+                    t.iter().all(Option::is_some) && {
+                        let ok: Vec<[f32; 3]> = t.iter().flatten().copied().collect();
+                        ok.windows(2).map(|w| dist(w[0], w[1])).sum::<f32>() > 1.0
+                    }
+                })
+                .map(|(&a, _)| a)
+                .take(64)
+                .collect();
+            eprintln!(
+                "discover: done sampling, you can stop; {} moved; tracing pointer paths",
+                moving.len()
+            );
+            let mut level_hits = Vec::new();
+            let mut paths_out = Vec::new();
+            if !moving.is_empty() {
+                let mut sorted = moving.clone();
+                sorted.sort_unstable();
+                let mut lv: Vec<Vec<ms::PointerHit>> = Vec::new();
+                let mut targets = sorted.clone();
+                for _ in 0..levels {
+                    let hits = scanner.pointers_to(&targets, ms::MAX_FIELD_OFFSET);
+                    level_hits.push(hits.len());
+                    targets = hits.iter().map(|h| h.at).collect();
+                    lv.push(hits);
+                    if targets.is_empty() {
+                        break;
+                    }
+                }
+                for path in ms::assemble_paths(&lv, module, 64) {
+                    let Some(lands) = scanner.follow(module.0, &path) else {
+                        continue;
+                    };
+                    if sorted.binary_search(&lands).is_err() {
+                        continue;
+                    }
+                    // memory-bindings.json form: [rva, displacements..., last + value_at].
+                    let mut chain = vec![format!("0x{:08X}", path.rva)];
+                    let n = path.offsets.len();
+                    for (i, o) in path.offsets.iter().enumerate() {
+                        let o = if i + 1 == n { o + sig.value_at } else { *o };
+                        chain.push(format!("0x{o:X}"));
+                    }
+                    paths_out.push(serde_json::json!({
+                        "rva": format!("0x{:X}", path.rva),
+                        "offsets": path.offsets.iter().map(|o| format!("0x{o:X}")).collect::<Vec<_>>(),
+                        "lands": format!("0x{lands:X}"),
+                        "binding_offsets": chain,
+                    }));
+                }
+            }
+            let report = serde_json::json!({
+                "ok": !paths_out.is_empty(),
+                "pid": sample.process_id,
+                "image_sha256": sample.image_hash,
+                "module_base": format!("0x{:X}", module.0),
+                "record": record,
+                "records_found": found.len(),
+                "moving": moving.iter().map(|a| format!("0x{a:X}")).collect::<Vec<_>>(),
+                "level_hits": level_hits,
+                "paths": paths_out,
+                "records": summary,
+            });
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        return Err("--discover-record reads a live Windows client".into());
+    }
+
     // Memory carry-over on the running client: sample the pack's memory bindings read-only
     // (PROCESS_VM_READ only; no hooks, writes or input) on a screen-trusted build and judge them
     // against memory-carry.json, writing a memory_read admission on a carry.

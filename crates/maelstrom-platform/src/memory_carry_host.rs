@@ -243,7 +243,8 @@ mod tests {
     };
 
     const PIN: &str = "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960";
-    const NEW: &str = "10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4";
+    /// A build that is not the shipped profile pin, so carrying exercises the rebase.
+    const NEW: &str = "5e5e58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4";
 
     fn ws(tmp: &Path) -> PathBuf {
         let ws = tmp.join("w101");
@@ -315,11 +316,11 @@ mod tests {
         let carried = carried_profile(&ws, &data, NEW).unwrap().unwrap();
         assert_eq!(carried.expected_exe_sha256().unwrap(), NEW);
 
-        // Garbage zone text holds and writes nothing for another build.
+        // A zeroed pose holds and writes nothing for another build.
         let other = NEW.replace('1', "2");
         let bad = |p: &MemoryPlaneProfile| {
             let mut r = good(&rebase_profile(p, NEW))?;
-            r.observations[2].value = LogicalValue::Text("\u{7}\u{1}".into());
+            r.observations[0].value = LogicalValue::Vec3([0.0; 3]);
             Ok(r)
         };
         let out = carry_memory(&ws, Some(&data), &other, &other, 0x0400_0000, bad, |_| {}).unwrap();
