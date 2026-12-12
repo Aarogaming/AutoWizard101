@@ -36,6 +36,28 @@ fn server(config: &AgentBridgeConfig, ceiling: McpToolPrivilege) -> MaelstromMcp
     )
 }
 
+/// Reloads the bridge config so a newly onboarded agent is usable without restarting the
+/// listener. A malformed config fails this connection closed; the previous config is never reused.
+fn reload_bridge(
+    config_path: &str,
+) -> Result<
+    (
+        AgentBridgeConfig,
+        MaelstromMcpServer,
+        MaelstromMcpServer,
+        MaelstromMcpServer,
+    ),
+    String,
+> {
+    let text = std::fs::read_to_string(config_path)
+        .map_err(|e| format!("read bridge config '{config_path}': {e}"))?;
+    let config = parse_agent_bridge_config(&text)?;
+    let observe = server(&config, McpToolPrivilege::Observe);
+    let propose = server(&config, McpToolPrivilege::Propose);
+    let actuate = server(&config, McpToolPrivilege::Actuate);
+    Ok((config, observe, propose, actuate))
+}
+
 fn handle_line(
     line: &str,
     config: &AgentBridgeConfig,
@@ -117,9 +139,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let observe = server(&config, McpToolPrivilege::Observe);
-    let propose = server(&config, McpToolPrivilege::Propose);
-    let actuate = server(&config, McpToolPrivilege::Actuate);
     eprintln!(
         "maelstrom-agent-bridge listening on {}:{} (loopback, no scheduler)",
         config.bind_ip, config.port
@@ -136,7 +155,14 @@ fn main() {
         let mut line = String::new();
         let reply = match reader.read_line(&mut line) {
             Ok(0) => continue,
-            Ok(_) => handle_line(line.trim(), &config, &observe, &propose, &actuate),
+            Ok(_) => match reload_bridge(&args[1]) {
+                Ok((current, observe, propose, actuate)) => {
+                    handle_line(line.trim(), &current, &observe, &propose, &actuate)
+                }
+                Err(err) => {
+                    json!({"schema_version":1,"ok":false,"error":{"code":-32004,"message":err}})
+                }
+            },
             Err(err) => {
                 json!({"schema_version":1,"ok":false,"error":{"code":-32003,"message":format!("read request: {err}")}})
             }
