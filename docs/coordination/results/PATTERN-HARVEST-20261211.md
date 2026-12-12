@@ -603,6 +603,69 @@ of in the owner's next review.
   clippy's `module_name_repetitions` lints items, not file names. Left for the owner's rename call
   under `RG-NAMING-01`.
 
+## Run 10: aw101.gemini, L1 and L2
+
+Same slice as run 9 (392 short owner messages read in full). Analogies found: a card game (job
+cards, a looping deck, auto-play cards), PLC scan times and clock tiers, Rust ownership as an
+operating standard, chess for combat, an achievement system like Skyrim's, Bevy ECS ("you almost
+have to write a game, to map a game") and old projects as "teachers rather than dead weight".
+Checked at HEAD `e13af490`.
+
+### P23. A satisfied monitor should go quiet until its due time
+
+**L1.** 11-27: "The tiered latency should also be the pre-offered clock cycle intervals, and
+different checks can run based on those, and triggers. Like if energy reaches 100%, the regen
+monitor for it can go quiet."
+
+**L2, the PLC way round.** A PLC does not rescan a full tank every scan. It runs a timer to the
+moment the answer can change, or waits for an event. Here the moment is the regen ETA.
+
+**Cross-check at HEAD.** `W101TimerAndRegenMonitor` already computes `energy_eta_full_sec`,
+`health_eta_full_sec` and `mana_eta_full_sec`. The only reader of the snapshot is a
+`println!` at the end of `runner_main.rs` (line 2798); nothing schedules by it. The loop has
+one cadence for everything, `recommended_tick_ms` in `platform_runner.rs:1035`: 15 ms when a route,
+recovery or combat is active, otherwise 100 ms. That is a decision made in a module, with two
+bare numbers.
+
+**L10.** A quiet monitor misses a change it did not predict (a potion, a level-up refill). The
+due time must be an upper bound: an event on the same tag wakes it early.
+
+**Rung form.** A `sense_cadence` program: a contact `CompareTags` amount ≥ max sets the coil
+`sense.{pool}.quiet`, and a `TON` preset from the published ETA tag clears it. The numbers move to
+`/policy/cadence#active_ms` and `#idle_ms`. Engine gap, game-neutral: the continuous data supply
+honours a per-tag quiet coil and due time. Today it samples every tag on the one loop tick.
+
+### P24. Freeze a teacher's answers before retiring it
+
+**L1.** 11-17: "if we can fix their single functions, they become teachers rather than dead
+weight". 11-11: "make sure as we port over, that we're not overwriting the old". 11-12: "we're
+just making a duplicate in our language of choice".
+
+**L2, a differential test.** An old implementation is a test oracle. Record its answers on a
+seeded corpus, then compare the new code to the recording; the old code can go once they agree.
+
+**Cross-check at HEAD.** The repository has done this once: `autofill_python_parity.rs` replays
+`fixtures/autofill-python-oracle.jsonl`, frozen from the Python tool before its removal on 12-02.
+The C# removal on 12-05 did not: `CSHARP_RETIREMENT_20261205.md` says "This is a removal, not a
+completed port". The pack cards `w101.travel`, `w101.autopilot`, `w101.interact` and
+`w101.fishing` are listed with no source, and their behaviour survives only in git history
+(`ad62e004`). Codex's `PROP-RUST-UI-01` gate asked for C#/Rust parity tests before retirement; the
+removal skipped that gate. Of the 367 tracked `.py` files, each retirement faces the same choice.
+
+**L10.** A recording freezes bugs as well. The autofill test handles this by naming its two
+deliberate differences in `canonicalize_python`; any frozen oracle needs the same named list.
+
+**Rung form.** Not a runtime decision; repository guidance (`RG-FREEZE-BEFORE-RETIRE-01`). It is
+also the condition for shrinking P22's baseline.
+
+### Dropped this run
+
+- Auto-play cards that return to the deck, and event-triggered cards (11-27): built. Rung
+  programs fire cards through `card_coils` on observed tags, and `card_stack.rs` has triggers.
+- Achievement system (12-07): `achievement_constellation.rs` and `mc_achievement_ops.rs` exist.
+- Owner/borrower and provider/consumer from Rust (11-27): the input lease and the data service
+  carry it. Chess for combat: `PROP-LOOKAHEAD-01` (P10).
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -615,6 +678,7 @@ Run 6: P17 as `RG-CLAIM-AT-HEAD-01`.
 Run 7: P18 as `PROP-OWNER-ASK-01`.
 Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
 Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D row.
+Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
 
 ## Next runs
 
