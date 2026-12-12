@@ -488,6 +488,61 @@ shows a request.
   `card_stack.rs`.
 - The architect, employer and contractor framing (12-02) is the authority model in AGENTS.md.
 
+## Run 8: aw101.opencode, L2, L6 and L10
+
+This is the same slice as runs 5–7, read through the inversion, vocabulary and adversarial lenses.
+That completes the aw101.opencode row.
+
+### P19. "Remap memory once per patch" assumes addresses only move on patches
+
+**L10.** On 11-25 the owner asked for all backend data in a registry, "keeping it so that we only
+have to update the memory to registry between updates/patches". The analogy is a datasheet: the
+layout is fixed until the next revision. Tonight showed where it misleads. The W101 player body
+moved within one build: a chain that passed 10 of 10 samples read ASCII text after one zone change,
+and two discovery runs on the same build shared no path.
+
+**L2 inversion: what survives a patch is how to find the value, not where it is.** HEAD already does
+this for collections. `CollectionLocate::ContentNearAnchor` in `memory_plane.rs` "survives restarts,
+since no heap address is remembered". A single binding has only a static chain. The record signature
+and the motion test from `--discover-record` are the same idea for one record. The pack would store
+`locate: { kind: "record_signature", record: "player_body" }` rather than a chain.
+
+**Rung form: a `rebind` program.** When `/world#context_id` changes (P16), it marks the
+binding stale. While stale, it runs the locate card. It readmits through the P16 count. The pack
+holds the signature and the numbers. Engine gaps: a `record_signature` locate kind for single
+bindings, and a locate card wrapping `ProcessScanner::find_records`.
+
+### P20. Three homes for whether a W101 memory read can be trusted
+
+**L6.** The owner's word was "registry" (risk, action, backend, proposed changes). At HEAD nine
+types end in `Registry`, and three of them answer one question: may this memory read be trusted on
+this build?
+- `memory-bindings.json` `status` plus admission receipts, read by `memory_plane` and
+  `memory_carry`. These are real chains, now `Unbound`.
+- `MemoryMapRegistry` in `maelstrom_vm.rs`, wired through `MaelstromDataServer` into
+  `platform_runner`. `new_w101_default` seeds it with six placeholder descriptors, for example
+  `w101.client_pose` at offset `0x10` and `w101.combat_hand` at `0x30`. These are not addresses.
+  On any hash mismatch, `validate_fresh_run` marks every block unreadable: the strict-pin behaviour
+  the owner replaced with build carry on 12-11.
+- `VersionedBindingRegistry` in `mimicry.rs`, a rollback history. Its only callers are its own
+  file, a re-export and `cross_game_mimicry_tests.rs`. It is named, not wired.
+
+**L10 cross-check, on my own work.** I landed `PROP-BUILD-CARRY-01` without finding
+`MemoryMapRegistry`, so build change now has two wired answers that disagree. That is
+`RG-CLAIM-AT-HEAD-01` applied to its own author.
+
+**Rung form.** The `build_carry` program of `PROP-BUILD-ADMIT-RUNG-01` is the one place a build is
+admitted. `validate_fresh_run` reads its admission coil instead of comparing hashes. Its blocks come
+from the pack's `memory-bindings.json`, not from seeds in platform code (W101 facts belong in the
+pack). `VersionedBindingRegistry` becomes that file's status history, or retires.
+
+### Dropped this run
+
+- "Facial recognition for enemies" (11-26) and the "10,000-bit image" (12-01): both already lead to
+  detectors and trackers that exist (`target_tracker.rs`); no misleading use found.
+- "Human impulse gravitation" (11-26): the analogy's known failure, losing the goal, is guarded by
+  `goal_deviation_limit` in `influence.rs`.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -498,6 +553,7 @@ P10 as `PROP-LOOKAHEAD-01`, P11 as `PROP-READ-THE-MANUAL-01`, P12 as `PROP-TEST-
 Run 5: P15 as `PROP-BUILD-ADMIT-RUNG-01`, P16 as `PROP-CONTEXT-PROMOTION-01`.
 Run 6: P17 as `RG-CLAIM-AT-HEAD-01`.
 Run 7: P18 as `PROP-OWNER-ASK-01`.
+Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
 
 ## Next runs
 

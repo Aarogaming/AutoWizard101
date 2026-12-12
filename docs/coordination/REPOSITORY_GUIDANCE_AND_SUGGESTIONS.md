@@ -111,6 +111,26 @@ Evidence: 3 owner complaints (11-17, 11-25) and 2 tonight (a fixed sampling wind
 a battle). Acceptance: on a replayed session with a battle, no request shows during combat, and a
 walk request completes on measured travel.
 
+### PROP-LOCATE-NOT-CHAIN-01: single memory bindings locate by signature, not by a stored chain
+
+Status: proposed (pattern P19). Add a `record_signature` locate kind for single bindings, the
+counterpart of `CollectionLocate::ContentNearAnchor`, backed by the pack's
+`record-signatures.json` and `ProcessScanner::find_records`. A `rebind` rung program marks the
+binding stale when `/world#context_id` changes, runs the locate card, and readmits through
+`PROP-CONTEXT-PROMOTION-01`. Evidence: on 10cf5895 the W101 player body moved within one build
+(6cb4fe1a, 780335d5). Acceptance: across a zone change and a restart, the pose is found again with
+no chain in the pack.
+
+### PROP-ONE-MEMORY-TRUST-01: one home for whether a memory read can be trusted
+
+Status: proposed (pattern P20). Three homes answer it today: `memory-bindings.json` status with
+admission receipts; `MemoryMapRegistry`, seeded by `MaelstromDataServer::new_w101_default` with six
+placeholder W101 descriptors and strict on any hash change; and `VersionedBindingRegistry`, which has
+no production caller. `validate_fresh_run` should read the `build_carry` admission coil
+(`PROP-BUILD-ADMIT-RUNG-01`), its blocks should come from the pack's bindings, and the seeds should
+leave platform code. Acceptance: one source decides; an admitted build keeps its readable blocks; no
+W101 offset is left in `crates/maelstrom-platform`.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -158,3 +178,4 @@ walk request completes on measured travel.
 | 2026-12-11 | — | Pattern run 5 (aw101.opencode L3+L8) added `PROP-BUILD-ADMIT-RUNG-01` and `PROP-CONTEXT-PROMOTION-01`. Against `PROPOSED_CHANGES.md`: the second complements Codex's Calibrate graduation (`CalibrationTally`, `PROMOTE_AFTER_PASSES`), which counts input-binding passes in a row; this one counts memory-binding passes across contexts. Both rest on `PROP-POLICY-SINGLE-SOURCE-01` for the number. No duplicates. |
 | 2026-12-12 | — | Pattern run 6 (aw101.opencode L4+L7) added `RG-CLAIM-AT-HEAD-01`. Against `PROPOSED_CHANGES.md`: Codex lists `rusqlite` as wired (Group A, `ReplayIndexStore`), which matches HEAD and contradicts the 12-09 "eliminated" claim. No owner-gated wording remains there. No duplicates. |
 | 2026-12-12 | — | Pattern run 7 (aw101.opencode L1+L9) added `PROP-OWNER-ASK-01`. No match in `PROPOSED_CHANGES.md`. Its nearest rule is AGENTS.md's NORMAL-mode auto-resume (pause on focus loss or mouse movement, resume after quiet): that keeps Maelstrom from acting while the owner plays, and this keeps it from asking. Complementary, not a duplicate. |
+| 2026-12-12 | — | Pattern run 8 (aw101.opencode L2+L6+L10) added `PROP-LOCATE-NOT-CHAIN-01` and `PROP-ONE-MEMORY-TRUST-01`. Against `PROPOSED_CHANGES.md`: Codex calls `VersionedBindingRegistry` the canonical Rust rollback model (line 61), but at HEAD it has no production caller. This conflicts with the second proposal until one of us wires it or retires it. `PROP-BUILD-CARRY-01` (mine) missed `MemoryMapRegistry`; the second proposal closes that gap. |
