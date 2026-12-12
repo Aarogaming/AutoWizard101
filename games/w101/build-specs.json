@@ -1,0 +1,106 @@
+[
+  {
+    "spec_id": "w101.stacked_garden_69.v1",
+    "schema_version": 1,
+    "workspace_id": "w101",
+    "title": "W101 69-Plot Stacked Garden Maintenance",
+    "materials": [
+      { "item_id": "w101:energy", "quantity": 45 }
+    ],
+    "tools": [
+      "gardening_rank_15",
+      "plant_all_aoe",
+      "water_all_aoe",
+      "music_all_aoe",
+      "pest_all_aoe"
+    ],
+    "phases": [
+      {
+        "phase_id": "observe_energy",
+        "description": "Verify wizard identity and sufficient energy before traveling to house",
+        "steps": [
+          {
+            "verb": "Observe",
+            "adapter_capability_id": "vital.energy_ratio",
+            "target_label": "energy_bar"
+          }
+        ],
+        "postconditions": ["energy_above_45"]
+      },
+      {
+        "phase_id": "sweep_needs",
+        "description": "Travel to Red Barn Farm and cast AoE gardening spells over stacked center",
+        "steps": [
+          {
+            "verb": "Navigate",
+            "adapter_capability_id": "MoveForward",
+            "target_label": "Red Barn Farm"
+          },
+          {
+            "verb": "Manipulate",
+            "adapter_capability_id": "Interact",
+            "target_label": "stacked_69_plot"
+          },
+          {
+            "verb": "Verify",
+            "adapter_capability_id": "hud.prompt_text",
+            "target_label": "stacked_69_plot"
+          }
+        ],
+        "postconditions": ["garden_needs_cleared"]
+      }
+    ],
+    "acceptance_predicates": ["garden_needs_cleared"],
+    "failure_modes": [
+      {
+        "trigger_predicate": "energy_exhausted",
+        "recovery_verb": "Escalate",
+        "rationale": "Never spend Crowns for Energy Elixir; yield cleanly when energy is depleted"
+      }
+    ]
+  },
+  {
+    "spec_id": "w101.amber_collect_circuit.v1",
+    "schema_version": 1,
+    "workspace_id": "w101",
+    "title": "W101 Profile-Gated Amber Collection Circuit",
+    "materials": [
+      { "item_id": "w101:potions", "quantity": 2 }
+    ],
+    "tools": [
+      "mob_aoe_deck"
+    ],
+    "phases": [
+      {
+        "phase_id": "route_and_collect",
+        "description": "Navigate to profile-qualified Amber tier and run bounded collection card",
+        "steps": [
+          {
+            "verb": "Navigate",
+            "adapter_capability_id": "MoveForward",
+            "target_label": "amber_zone"
+          },
+          {
+            "verb": "Acquire",
+            "adapter_capability_id": "Interact",
+            "target_label": "amber"
+          },
+          {
+            "verb": "Verify",
+            "adapter_capability_id": "quest.objective",
+            "target_label": "amber"
+          }
+        ],
+        "postconditions": ["amber_inventory_increased"]
+      }
+    ],
+    "acceptance_predicates": ["amber_inventory_increased"],
+    "failure_modes": [
+      {
+        "trigger_predicate": "health_low_and_no_potions",
+        "recovery_verb": "Secure",
+        "rationale": "Divert to Commons potion refill before resuming farming"
+      }
+    ]
+  }
+]

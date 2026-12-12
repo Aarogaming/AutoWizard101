@@ -1,0 +1,36 @@
+{
+  "crates": {
+    "maelstrom-core": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 129
+    },
+    "maelstrom-fallback": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 17
+    },
+    "maelstrom-ide": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 11
+    },
+    "maelstrom-navigation": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 24
+    },
+    "maelstrom-platform": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 100
+    },
+    "maelstrom-reflex": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 13
+    },
+    "maelstrom-w101": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 24
+    },
+    "xtask": {
+      "missing_module_header": 0,
+      "undocumented_pub_types": 0
+    }
+  }
+}

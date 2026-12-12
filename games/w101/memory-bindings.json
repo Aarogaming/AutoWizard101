@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "game_id": "w101",
+  "pinned_build_fingerprint": "w101-sha256:10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4",
+  "pointer_width_bytes": 8,
+  "bindings": {
+    "world.player.pose_xyz": {
+      "module": "WizardGraphicalClient.exe",
+      "offsets": ["0x0332DCF8", "0xD30", "0x58"],
+      "value_type": { "kind": "vec3_f32_le" },
+      "status": "Unbound",
+      "bounds": { "min": -250000.0, "max": 250000.0 },
+      "equality_fence": true
+    },
+    "world.player.yaw_rad": {
+      "module": "WizardGraphicalClient.exe",
+      "offsets": ["0x0332DCF8", "0xD30", "0x6C"],
+      "value_type": { "kind": "f32_le" },
+      "status": "Unbound",
+      "bounds": { "min": -6.5, "max": 6.5 },
+      "equality_fence": true
+    },
+    "world.zone.path": {
+      "module": "WizardGraphicalClient.exe",
+      "offsets": ["0x032A8F10", "0x38", "0x80"],
+      "value_type": { "kind": "msvc_utf8_string", "max_bytes": 128 },
+      "status": "Unbound",
+      "equality_fence": true
+    }
+  }
+}

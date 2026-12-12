@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "game_id": "minecraft",
+  "graduate_after": 3,
+  "stall_after": 5,
+  "stages": [
+    {
+      "stage_id": "stage1_look_yaw",
+      "description": "Calibrate reversible horizontal mouse look without player translation",
+      "trials": [
+        {
+          "trial_id": "yaw_right_100",
+          "relative_look": { "dx": 100, "dy": 0, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "yaw_left_100",
+          "relative_look": { "dx": -100, "dy": 0, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage2_guarded_walk",
+      "description": "W and S pulses graded by the game's own coordinates (two agreeing readers per frame); forward only after the drop-ahead check",
+      "trials": [
+        {
+          "trial_id": "move_forward_pulse",
+          "action_id": "MoveForward",
+          "hold_ms": 350,
+          "settle_ms": 600,
+          "require_drop_ahead_safe": true,
+          "grader": "position_moved"
+        },
+        {
+          "trial_id": "move_backward_pulse",
+          "action_id": "MoveBackward",
+          "hold_ms": 350,
+          "settle_ms": 600,
+          "grader": "position_moved"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage3_strafe",
+      "description": "A and D pulses graded by the game's own coordinates; direction is not checked",
+      "trials": [
+        {
+          "trial_id": "strafe_left_pulse",
+          "action_id": "MoveLeft",
+          "hold_ms": 350,
+          "settle_ms": 600,
+          "grader": "position_moved"
+        },
+        {
+          "trial_id": "strafe_right_pulse",
+          "action_id": "MoveRight",
+          "hold_ms": 350,
+          "settle_ms": 600,
+          "grader": "position_moved"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage4_inventory_toggle",
+      "description": "Open the inventory screen, then close it; each must change the frame",
+      "trials": [
+        {
+          "trial_id": "inventory_open",
+          "action_id": "OpenInventory",
+          "hold_ms": 60,
+          "settle_ms": 400,
+          "grader": "any_frame_change"
+        },
+        {
+          "trial_id": "inventory_close",
+          "action_id": "CloseScreen",
+          "hold_ms": 60,
+          "settle_ms": 400,
+          "grader": "any_frame_change"
+        }
+      ]
+    },
+    {
+      "stage_id": "stage5_pitch_and_jump",
+      "description": "Vertical look down and back up, then a jump graded by the HUD Y rising a block (camera rise is near-invisible against sky and a far horizon)",
+      "trials": [
+        {
+          "trial_id": "pitch_down_60",
+          "relative_look": { "dx": 0, "dy": 60, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "pitch_up_60",
+          "relative_look": { "dx": 0, "dy": -60, "max_step_px": 200 },
+          "settle_ms": 250,
+          "grader": "phase_shift_nonzero"
+        },
+        {
+          "trial_id": "jump_pulse",
+          "action_id": "Jump",
+          "hold_ms": 80,
+          "settle_ms": 270,
+          "grader": "position_rose"
+        }
+      ]
+    }
+  ]
+}

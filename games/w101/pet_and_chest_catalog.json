@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "dance_arrows": [
+    {
+      "arrow": "Up",
+      "vk_code": 38
+    },
+    {
+      "arrow": "Down",
+      "vk_code": 40
+    },
+    {
+      "arrow": "Left",
+      "vk_code": 37
+    },
+    {
+      "arrow": "Right",
+      "vk_code": 39
+    }
+  ],
+  "affinity_bonuses": [
+    {
+      "affinity": "Loved",
+      "bonus_xp": 2
+    },
+    {
+      "affinity": "Liked",
+      "bonus_xp": 1
+    },
+    {
+      "affinity": "Indifferent",
+      "bonus_xp": 0
+    }
+  ],
+  "silver_chest_policy": {
+    "max_retries": 2,
+    "cooldown_ms": 300000
+  },
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game",
+      "win32-virtual-keys": "Windows virtual-key codes for the arrow keys (VK_LEFT..VK_DOWN, 0x25-0x28);                      that the dance game reads the arrow keys is an assumption"
+    },
+    "fields": {
+      "affinity_bonuses": "unsourced",
+      "dance_arrows": "win32-virtual-keys",
+      "silver_chest_policy": "maelstrom-policy"
+    }
+  }
+}

@@ -1,0 +1,5623 @@
+{
+  "schema_version": 1,
+  "workspace_id": "minecraft",
+  "pack_revision": "mc-starter-v0.2.0",
+  "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
+  "rung_programs": [
+    { "program": "stage_ready", "params": { "domain": "redstone_farm" } }
+  ],
+  "card_bindings": {
+    "card.redstone_farm.harvest": { "function": "Interact" },
+    "card.redstone_farm.wait": { "unbound": "Waiting for the crop needs no input." }
+  },
+  "policy_mounts": [
+    { "mount_id": "mc.policy.redstone_farm", "source": "redstone_policy.json", "object": "/redstone_policy", "domain": "redstone_farm", "rename": { "ready_growth_stage": "ready_stage" }, "status": "Candidate" }
+  ],
+  "presets": [
+    "vital_hud",
+    "spatial_3d_zone",
+    "modal_slot_inventory",
+    "continuous_survival_hotbar",
+    "resource_pools"
+  ],
+  "maelstrom_surface": {
+    "ui_mounts": [
+      {
+        "mount_id": "mc.hud.armor",
+        "skeleton_path": "/ui/hud/resources/defence",
+        "widget_kind": "bar",
+        "roi_ref": "hud.armor",
+        "obs_label": "obs.res.defence_ratio"
+      },
+      {
+        "mount_id": "mc.hud.xp_bar",
+        "skeleton_path": "/ui/hud/resources/progression",
+        "widget_kind": "bar",
+        "roi_ref": "hud.xpBar",
+        "obs_label": "obs.res.progression_ratio"
+      },
+      {
+        "mount_id": "mc.hud.hearts",
+        "skeleton_path": "/ui/hud/health",
+        "widget_kind": "bar",
+        "roi_ref": "hud.hearts",
+        "sensor_ref": "vital.health_ratio",
+        "obs_label": "obs.vital.health_ratio",
+        "extra_components": [
+          "ui.state.visible"
+        ],
+        "keep_out": false
+      },
+      {
+        "mount_id": "mc.hud.hunger",
+        "skeleton_path": "/ui/hud/stamina",
+        "widget_kind": "bar",
+        "roi_ref": "hud.hunger",
+        "sensor_ref": "vital.hunger_ratio",
+        "obs_label": "obs.vital.stamina_ratio",
+        "extra_components": [
+          "ui.state.visible"
+        ],
+        "keep_out": false
+      },
+      {
+        "mount_id": "mc.hud.actionbar",
+        "skeleton_path": "/ui/prompts/interact",
+        "widget_kind": "prompt",
+        "roi_ref": "hud.actionbar",
+        "sensor_ref": "hud.prompt_text",
+        "obs_label": "obs.ui.prompt_text",
+        "extra_components": [],
+        "keep_out": false
+      },
+      {
+        "mount_id": "mc.hud.hotbar",
+        "skeleton_path": "/ui/hud/hotbar",
+        "widget_kind": "slot",
+        "roi_ref": "hud.hotbar",
+        "sensor_ref": null,
+        "obs_label": null,
+        "extra_components": [
+          "ui.state.visible",
+          "ui.state.interactive"
+        ],
+        "keep_out": false
+      },
+      {
+        "mount_id": "mc.hud.crosshair",
+        "skeleton_path": "/ui/hud/crosshair",
+        "widget_kind": "label",
+        "roi_ref": "hud.crosshair",
+        "sensor_ref": null,
+        "obs_label": null,
+        "extra_components": [
+          "ui.state.visible"
+        ],
+        "keep_out": false
+      }
+    ],
+    "action_mounts": [
+      {
+        "binding_ref": "MoveForward",
+        "verb": "Navigate",
+        "act_label": "act.navigate.forward",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Interact",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.interact",
+        "target_skeleton_path": "/world/active_zone/voxel_focus",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Attack",
+        "verb": "Secure",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/world/active_zone/voxel_focus",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Jump",
+        "verb": "Navigate",
+        "act_label": "act.navigate.jump",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Sprint",
+        "verb": "Navigate",
+        "act_label": "act.navigate.sprint",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Sneak",
+        "verb": "Navigate",
+        "act_label": "act.navigate.sneak",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "OpenInventory",
+        "verb": "PrepareTool",
+        "act_label": "act.manipulate.open_inventory",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveBackward",
+        "verb": "Navigate",
+        "act_label": "act.navigate.backward",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveLeft",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_left",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "MoveRight",
+        "verb": "Navigate",
+        "act_label": "act.navigate.strafe_right",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "CloseScreen",
+        "verb": "Communicate",
+        "act_label": "act.communicate.dismiss_modal",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      }
+    ]
+  },
+  "marionette_process": {
+    "mode": "memory_and_ui_tree",
+    "backend_mounts": [
+      {
+        "mount_id": "mc.mem.player_pose",
+        "skeleton_path": "/world/active_zone/player",
+        "channel": {
+          "kind": "memory_binding",
+          "binding_key": "world.player.pose_xyz"
+        },
+        "observation_key": "world.player.pose_xyz",
+        "backend_label": "backend.spatial.pose3d",
+        "agreement_tolerance": 2.0,
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "mc.save.world_name",
+        "skeleton_path": "/world/active_zone",
+        "channel": {
+          "kind": "save_artifact",
+          "field_path": "level.world_name"
+        },
+        "observation_key": "backend.world.zone_id",
+        "backend_label": "backend.world.zone_id",
+        "agreement_tolerance": null,
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "mc.save.spawn_pose",
+        "skeleton_path": "/world/active_zone",
+        "channel": {
+          "kind": "save_artifact",
+          "field_path": "level.spawn_xyz"
+        },
+        "observation_key": "backend.spatial.pose3d",
+        "backend_label": "backend.spatial.pose3d",
+        "agreement_tolerance": null,
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "mc.pkg.bedrock_build_drift",
+        "skeleton_path": "/world",
+        "channel": {
+          "kind": "package_build",
+          "check_id": "bedrock.appx_and_pe_drift"
+        },
+        "observation_key": "backend.build.drift_state",
+        "backend_label": "backend.build.drift_state",
+        "agreement_tolerance": null,
+        "status": "Verified",
+        "provenance": "EmpiricalLiveObservation"
+      }
+    ],
+    "collection_mounts": [
+      {
+        "mount_id": "mc.mem.occupants",
+        "collection_key": "world.occupants.hitboxes",
+        "parent_skeleton_path": "/world/active_zone/occupants",
+        "instance_prefix": "live",
+        "field_labels": {
+          "max": "backend.spatial.aabb_max",
+          "min": "backend.spatial.aabb_min",
+          "velocity": "backend.spatial.velocity3d"
+        },
+        "status": "Candidate"
+      }
+    ]
+  },
+  "archetypes": {
+    "minecraft:agent": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Agent"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.93
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 1.0
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:allay": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Allay"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:area_effect_cloud": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Area Effect Cloud"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:armadillo": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Armadillo"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.65
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.0
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "spider_eye"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:armor_stand": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Armor Stand"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.975
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:arrow": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Arrow"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:axolotl": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Axolotl"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 14.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.42
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.75
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "drowned|fish|guardian|guardian_elder|squid|tadpole"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "tropical_fish_bucket"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:bat": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Bat"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:bee": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Bee"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:poison"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.55
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "minecraft:allium|minecraft:azalea_leaves_flowered|minecraft:azure_bluet|minecraft:blue_orchid|minecraft:cactus_flower|minecraft:cherry_leaves|minecraft:chorus_flower|minecraft:cornflower|minecraft:dandelion|minecraft:flowering_azalea|minecraft:lilac|minecraft:lily_of_the_valley|minecraft:mangrove_propagule|minecraft:open_eyeblossom|minecraft:orange_tulip|minecraft:oxeye_daisy|minecraft:peony|minecraft:pink_petals|minecraft:pink_tulip|minecraft:pitcher_plant|minecraft:poppy|minecraft:red_tulip|minecraft:rose_bush|minecraft:spore_blossom|minecraft:sunflower|minecraft:torchflower|minecraft:white_tulip|minecraft:wildflowers|minecraft:wither_rose"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:blaze": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 48.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Blaze"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:boat": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Boat"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.455
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:bogged": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Bogged"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:breeze": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 24.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Breeze"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "unknown"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.77
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:breeze_wind_charge_projectile": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wind Charge"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.3125
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.3125
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:camel": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Camel"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 32.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.944
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 2.11
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.09
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "cactus"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:camel_husk": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Camel Husk"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 32.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.945
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.7
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.09
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "rabbit_foot"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:cat": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Cat"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "player"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|rabbit"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "fish|salmon"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:cave_spider": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Cave Spider"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:poison"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "armadillo"
+        },
+        "knowledge.rel.targets_when_provoked": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:chest_boat": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Boat with Chest"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.455
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:chest_minecart": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Minecart with Chest"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:chicken": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Chicken"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "beetroot_seeds|melon_seeds|pitcher_pod|pumpkin_seeds|torchflower_seeds|wheat_seeds"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:cod": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Cod"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "axolotl|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:command_block_minecart": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Minecart with Command Block"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:copper_golem": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Copper Golem"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.98
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.2
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:cow": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Cow"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "wheat"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:creaking": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Creaking"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.0
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:creeper": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob"
+      ],
+      "properties": {},
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "explosion_radius",
+          "components": [
+            "reality.hazard.aoe"
+          ],
+          "properties": {},
+          "widget_kind": null,
+          "roi_ref": null,
+          "keep_out": false,
+          "children": []
+        }
+      ]
+    },
+    "minecraft:cushion": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Cushion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.249
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.999
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:dolphin": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Dolphin"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "guardian|guardian_elder"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:donkey": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Donkey"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.175
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "appleEnchanted|golden_apple|golden_carrot"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:dragon_fireball": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Dragon Fireball"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.31
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.31
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:drowned": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Drowned"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "axolotl|baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:egg": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Egg"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:elder_guardian": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Elder Guardian"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 80.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.99
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.99
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "axolotl|player|squid"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ender_crystal": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ender Crystal"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 2.0
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ender_dragon": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ender Dragon"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 200.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 13.0
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ender_pearl": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ender Pearl"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:enderman": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 64.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 7.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Enderman"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 40.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.45
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "endermite"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:endermite": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Endermite"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "enderman|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:evocation_illager": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Evoker"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "summon"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 24.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "creaking|player"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:eye_of_ender_signal": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Eye of Ender"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:fireball": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Fireball"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.0
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:fireworks_rocket": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Firework Rocket"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:fishing_hook": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Fishing Hook"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.15
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.15
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:fox": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Fox"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "player|polarbear|wolf"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|chicken|cod|rabbit|salmon|tropicalfish"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "glow_berries|sweet_berries"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:frog": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Frog"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.55
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "magmacube|slime"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "slime_ball"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:frostbite": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Frostbite"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:freezing|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 24.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ghast": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 28.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ghast"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 4.02
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.03
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:glow_squid": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Glow Squid"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.2
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:goat": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Goat"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "wheat"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:guardian": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Guardian"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.85
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.85
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.12
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "player"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "axolotl|player|squid"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:happy_ghast": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Happy Ghast"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.0
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "minecraft:snowball"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:hoglin": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 9.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Hoglin"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 40.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "piglin"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:hopper_minecart": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Minecart with Hopper"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:horse": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Horse"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3375
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "appleEnchanted|golden_apple|golden_carrot"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:husk": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Husk"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:hunger"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ice_ball": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ice Ball"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:iron_golem": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 21.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Iron Golem"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 100.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "creeper|hoglin|monster|zoglin"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:lightning_bolt": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Lightning Bolt"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:lingering_potion": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Lingering Potion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:llama": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Llama"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.87
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "hay_block"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:llama_spit": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Llama Spit"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.31
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.31
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:magma_cube": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.aoe"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Magma Cube"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|area_effect"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.08
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 2.08
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.75
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:minecart": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Minecart"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:mooshroom": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Mooshroom"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "wheat"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:mule": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Mule"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.175
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "appleEnchanted|golden_apple|golden_carrot"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:nautilus": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Nautilus"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 15.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.95
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.875
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.15
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "pufferfish"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "clownfish|cod_bucket|cooked_fish|cooked_salmon|fish|pufferfish|pufferfish_bucket|salmon|salmon_bucket|tropical_fish_bucket"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:npc": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "NPC"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.1
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.5
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ocelot": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ocelot"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "player"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|chicken"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "fish|salmon"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ominous_item_spawner": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ominous Item Spawner"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:panda": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Panda"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.3
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.07
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "bamboo"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:parched": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Parched"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:parrot": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Parrot"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.4
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:phantom": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 64.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Phantom"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 1.8
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "cat|ocelot"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:pig": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Pig"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "beetroot|carrot|carrotOnAStick|potato"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:piglin": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 5.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Piglin"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "hoglin|zoglin|zombie_pigman"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "hoglin_huntable|piglin_hunter|player|wither"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:piglin_brute": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 7.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Piglin Brute"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 50.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player|wither"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:pillager": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Pillager"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 24.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "creaking"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:player": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Player"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:polar_bear": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Polar Bear"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "fox|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:pufferfish": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.aoe"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Pufferfish"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "area_effect"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.13
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "axolotl|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:rabbit": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Rabbit"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.81666666
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "monster|player|wolf"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "carrot|dandelion|golden_carrot"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ravager": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.aoe"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Ravager"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|knockback_roar"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 100.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.2
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.95
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.rel.targets_when_provoked": {
+          "kind": "text",
+          "data": "irongolem|player|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:redstone_wheat_plot": {
+      "parent_skeleton_path": "/world/active_zone/affordances",
+      "components": [
+        "reality.affordance.harvestable",
+        "reality.affordance.interactable"
+      ],
+      "properties": {
+        "knowledge.prop.stack_limit": {
+          "kind": "int",
+          "data": 64
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "dispenser_lever",
+          "components": [
+            "reality.affordance.interactable"
+          ],
+          "properties": {},
+          "widget_kind": null,
+          "roi_ref": null,
+          "keep_out": false,
+          "children": []
+        },
+        {
+          "segment": "output_chest",
+          "components": [
+            "reality.affordance.container"
+          ],
+          "properties": {},
+          "widget_kind": null,
+          "roi_ref": null,
+          "keep_out": false,
+          "children": []
+        }
+      ]
+    },
+    "minecraft:salmon": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Salmon"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.12
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "axolotl|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:sheep": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Sheep"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "wheat"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:shulker": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Shulker"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.0
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:shulker_bullet": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Shulker Bullet"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.625
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.625
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:silverfish": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Silverfish"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:skeleton": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Skeleton"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:skeleton_horse": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Skeleton Horse"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 15.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.2
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:slime": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.aoe"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Slime"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|area_effect"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.08
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 2.08
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:small_fireball": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Small Fireball"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.31
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.31
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:sniffer": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Sniffer"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 14.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.75
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.09
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "torchflower_seeds"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:snow_golem": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Snow Golem"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.2
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "monster"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:snowball": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Snowball"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:spider": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 2.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Spider"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "armadillo"
+        },
+        "knowledge.rel.targets_when_provoked": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:splash_potion": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Potion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:squid": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Squid"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.2
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:stray": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Stray"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:slowness|ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:strider": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Strider"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.16
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "warped_fungus|warped_fungus_on_a_stick"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:sulfur_cube": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.aoe",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Sulfur Cube"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "area_effect|explosion"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.98
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "slime_ball"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:tadpole": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Tadpole"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 6.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "slime_ball"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:thrown_trident": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Trident"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:tnt": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Block of TNT"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.98
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:tnt_minecart": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Minecart with TNT"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.7
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.98
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:trader_llama": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Trader Llama"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.87
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "wolf"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "hay_block"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:tripod_camera": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Tripod Camera"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.75
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:tropicalfish": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Tropical Fish"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.12
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "axolotl|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:turtle": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Turtle"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.2
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.1
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "seagrass"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:ui_survival_inventory": {
+      "parent_skeleton_path": "/ui/modals/primary_window",
+      "components": [
+        "ui.layer.modals",
+        "ui.widget.grid"
+      ],
+      "properties": {},
+      "widget_kind": "slot",
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "craft_grid_2x2",
+          "components": [
+            "ui.widget.grid",
+            "ui.state.interactive"
+          ],
+          "properties": {},
+          "widget_kind": "slot",
+          "roi_ref": null,
+          "keep_out": false,
+          "children": []
+        },
+        {
+          "segment": "marketplace_upsell_keep_out",
+          "components": [
+            "ui.widget.button"
+          ],
+          "properties": {},
+          "widget_kind": "button",
+          "roi_ref": null,
+          "keep_out": true,
+          "children": []
+        }
+      ]
+    },
+    "minecraft:vex": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 70.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Vex"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 14.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:villager": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Villager"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "illager|vex|zombie|zombie_villager"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:villager_v2": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Villager"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "illager|vex|zoglin|zombie|zombie_villager"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:vindicator": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 12.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Vindicator"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 24.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.35
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "creaking"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "illager|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wandering_trader": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.passive",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wandering Trader"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.5
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "illager|vex|zoglin|zombie|zombie_pigman|zombie_villager"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:warden": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 30.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Warden"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 500.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.9
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wind_charge_projectile": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wind Charge"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.3125
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.3125
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:witch": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.projectile"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 10.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Witch"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "ranged"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 26.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "irongolem|player|snowgolem"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wither": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 70.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wither"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "unknown"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 600.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.0
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "inanimate|player|undead"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wither_skeleton": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee",
+        "reality.hazard.status_effect"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wither Skeleton"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee|effect:wither"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 2.01
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.72
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|piglin|player"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wither_skull": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wither Skull"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.15
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.15
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wither_skull_dangerous": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert",
+        "reality.tier.mob",
+        "reality.hazard.explosion"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wither Skull"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "explosion"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.15
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.15
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:wolf": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 4.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Wolf"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 40.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.8
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.3
+        },
+        "knowledge.rel.avoids": {
+          "kind": "text",
+          "data": "llama"
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|fox|rabbit|sheep|skeleton"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:xp_bottle": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Bottle o' Enchanting"
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:xp_orb": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Experience Orb"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 5.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.25
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zoglin": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 16.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 8.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zoglin"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 40.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.25
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombie"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie_horse": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.inert"
+      ],
+      "properties": {
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombie Horse"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 25.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.6
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 1.4
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.275
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "red_mushroom"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie_nautilus": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombie Nautilus"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 15.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 0.95
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.875
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.15
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "pufferfish"
+        },
+        "knowledge.rel.tempted_by": {
+          "kind": "text",
+          "data": "clownfish|cod_bucket|cooked_fish|cooked_salmon|fish|pufferfish|pufferfish_bucket|salmon|salmon_bucket|tropical_fish_bucket"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie_pigman": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.neutral",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 5.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombified Piglin"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie_villager": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombie Villager"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    },
+    "minecraft:zombie_villager_v2": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.hazard.melee"
+      ],
+      "properties": {
+        "knowledge.prop.aggro_radius": {
+          "kind": "float",
+          "data": 35.0
+        },
+        "knowledge.prop.attack_damage": {
+          "kind": "float",
+          "data": 3.0
+        },
+        "knowledge.prop.display_name": {
+          "kind": "text",
+          "data": "Zombie Villager"
+        },
+        "knowledge.prop.harm_modes": {
+          "kind": "text",
+          "data": "melee"
+        },
+        "knowledge.prop.health_max": {
+          "kind": "float",
+          "data": 20.0
+        },
+        "knowledge.prop.hitbox_height": {
+          "kind": "float",
+          "data": 1.9
+        },
+        "knowledge.prop.hitbox_width": {
+          "kind": "float",
+          "data": 0.6
+        },
+        "knowledge.prop.move_speed": {
+          "kind": "float",
+          "data": 0.23
+        },
+        "knowledge.rel.targets": {
+          "kind": "text",
+          "data": "baby_turtle|irongolem|player|snowgolem|villager|wandering_trader"
+        }
+      },
+      "widget_kind": null,
+      "keep_out": false,
+      "status": "Candidate",
+      "provenance": "StaticAssetExtract",
+      "children": []
+    }
+  },
+  "verb_bindings": {
+    "Observe": [
+      "vital.health_ratio",
+      "vital.hunger_ratio"
+    ],
+    "Navigate": [
+      "MoveForward",
+      "Jump",
+      "Sprint",
+      "Sneak",
+      "MoveBackward",
+      "MoveLeft",
+      "MoveRight"
+    ],
+    "Communicate": [
+      "CloseScreen"
+    ],
+    "PrepareTool": [
+      "OpenInventory"
+    ],
+    "Secure": [
+      "Attack",
+      "Interact"
+    ],
+    "Manipulate": [
+      "Interact",
+      "OpenInventory"
+    ],
+    "Verify": [
+      "hud.prompt_text"
+    ]
+  },
+  "deferred_mounts": {
+    "file:calib.json": "Calibration read by the adapter sensors, not facts.",
+    "file:curriculum.json": "Training curriculum read by calibration_runner, not facts.",
+    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
+    "file:entities.json": "Imported as lexicon archetypes by bedrock_codex.",
+    "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
+    "file:place-and-reacquire.json": "A step card whose look_away and find_again steps need a TurnCamera binding that manifest.json does not declare; mounts under /activities once that binding exists.",
+    "file:position-font-live.json": "Glyphs for the HUD position reader (position_hud).",
+    "file:position-font.json": "Glyphs for the HUD position reader (position_hud).",
+    "file:world_observations.json": "Read-only save observations with no reader yet; /world/active_zone facts once one exists.",
+    "sensor:world.creatures_on_screen": "A list of on-screen creatures from the entity_sight provider, not one reading. It feeds the target tracker today and mounts as occupant instances once a vision collection mount exists (docs/PACK_SKELETON_MAP.md section 5, item 1)."
+  },
+  "activity_mounts": [
+    { "mount_id": "mc.activities.farming", "source": "farming.json", "records": "/recipes", "shape": "phase_recipes", "status": "Candidate" },
+    { "mount_id": "mc.build_specs", "source": "build-specs.json", "records": "", "shape": "build_specs", "status": "Candidate" },
+    { "mount_id": "mc.intents", "source": "intents.json", "records": "/intents", "shape": "intents", "status": "Candidate" }
+  ],
+  "knowledge_mounts": [
+    { "mount_id": "mc.recipes.crafting", "source": "crafting.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.blocks", "source": "blocks.json", "records": "/entries", "id_fields": ["id"], "path": "/knowledge/blocks", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.dimensions", "source": "places.json", "records": "/dimensions", "id_fields": ["id"], "path": "/knowledge/places/dimensions", "status": "Candidate",
+      "fields": { "display_name": "knowledge.prop.display_name", "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.structures", "source": "places.json", "records": "/structures", "id_fields": ["id"], "path": "/knowledge/places/structures", "status": "Candidate",
+      "fields": { "display_name": "knowledge.prop.display_name", "category": "knowledge.prop.category" } },
+    { "mount_id": "mc.places.biomes", "source": "places.json", "records": "/biomes", "id_fields": ["id"], "path": "/knowledge/places/biomes", "status": "Candidate",
+      "fields": { "category": "knowledge.prop.category", "dimension": "knowledge.rel.part_of" } }
+  ]
+}

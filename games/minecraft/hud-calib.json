@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "gameId": "minecraft",
+  "hud": {
+    "hearts": { "anchor": "bottom-center", "dx": -91, "dy": -39, "dw": 81, "dh": 9, "scaleMode": "minecraft-gui" },
+    "hunger": { "anchor": "bottom-center", "dx": 10, "dy": -39, "dw": 81, "dh": 9, "scaleMode": "minecraft-gui" },
+    "armor": { "anchor": "bottom-center", "dx": -91, "dy": -49, "dw": 81, "dh": 9, "scaleMode": "minecraft-gui" },
+    "xpBar": { "anchor": "bottom-center", "dx": -91, "dy": -29, "dw": 182, "dh": 5, "scaleMode": "minecraft-gui" },
+    "hotbar": { "anchor": "bottom-center", "dx": -91, "dy": -22, "dw": 182, "dh": 22, "scaleMode": "minecraft-gui" },
+    "actionbar": { "anchor": "bottom-center", "dx": -120, "dy": -72, "dw": 240, "dh": 16, "scaleMode": "minecraft-gui" },
+    "crosshair": { "anchor": "center", "dx": -8, "dy": -8, "dw": 16, "dh": 16, "scaleMode": "minecraft-gui" }
+  }
+}

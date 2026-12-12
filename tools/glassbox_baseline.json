@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "description": "GlassBox baseline (PROP-GLASSBOX-01): exact-set ratchet on dep_direction_violations and monotonically non-increasing per-crate counts.",
+  "dep_direction_violations": [],
+  "crates": {
+    "maelstrom-core": {
+      "profile": "kernel",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
+    },
+    "maelstrom-fallback": {
+      "profile": "control",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 6
+    },
+    "maelstrom-ide": {
+      "profile": "presentation",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 3
+    },
+    "maelstrom-navigation": {
+      "profile": "kernel",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
+    },
+    "maelstrom-platform": {
+      "profile": "control",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 1
+    },
+    "maelstrom-reflex": {
+      "profile": "kernel",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
+    },
+    "maelstrom-w101": {
+      "profile": "kernel",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
+    },
+    "xtask": {
+      "profile": "presentation",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
+    }
+  }
+}

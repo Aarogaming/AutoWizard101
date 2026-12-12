@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "talents": [
+    {
+      "name": "Spell-Proof",
+      "kind": "Resist",
+      "school": "Universal",
+      "stats": [
+        "Strength",
+        "Agility"
+      ],
+      "modifier": 0.008
+    },
+    {
+      "name": "Spell-Defying",
+      "kind": "Resist",
+      "school": "Universal",
+      "stats": [
+        "Strength",
+        "Agility"
+      ],
+      "modifier": 0.004
+    },
+    {
+      "name": "Fire-Dealer",
+      "kind": "Damage",
+      "school": "Fire",
+      "stats": [
+        "Strength",
+        "Will"
+      ],
+      "modifier": 0.0075
+    },
+    {
+      "name": "Fire-Giver",
+      "kind": "Damage",
+      "school": "Fire",
+      "stats": [
+        "Strength",
+        "Will"
+      ],
+      "modifier": 0.004499999775000011
+    },
+    {
+      "name": "Pain-Giver",
+      "kind": "Damage",
+      "school": "Universal",
+      "stats": [
+        "Strength",
+        "Will"
+      ],
+      "modifier": 0.004499999775000011
+    },
+    {
+      "name": "Storm-Dealer",
+      "kind": "Damage",
+      "school": "Storm",
+      "stats": [
+        "Strength",
+        "Will"
+      ],
+      "modifier": 0.0075
+    },
+    {
+      "name": "Storm-Giver",
+      "kind": "Damage",
+      "school": "Storm",
+      "stats": [
+        "Strength",
+        "Will"
+      ],
+      "modifier": 0.004499999775000011
+    },
+    {
+      "name": "Mighty",
+      "kind": "Selfish",
+      "school": "Universal",
+      "stats": [
+        "Strength",
+        "Strength"
+      ],
+      "modifier": 0.0
+    }
+  ],
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game",
+      "wizard101-utilities-petstatcalc": "carried over from retired tools/pet_talent_calculator.py (attributed to petStatCalc.js in Wizard101-Utilities); unverified against live client"
+    },
+    "fields": {
+      "talents": "wizard101-utilities-petstatcalc"
+    }
+  }
+}

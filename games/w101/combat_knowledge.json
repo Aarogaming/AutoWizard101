@@ -1,0 +1,1563 @@
+{
+  "pack_id": "w101.combat.default",
+  "version": 1,
+  "apply_default_school_affinities": true,
+  "apply_pve_damage_soft_cap": false,
+  "school_affinities": [
+    {
+      "target_school": "Fire",
+      "attack_school": "Fire",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Fire",
+      "attack_school": "Ice",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Ice",
+      "attack_school": "Ice",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Ice",
+      "attack_school": "Fire",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Storm",
+      "attack_school": "Storm",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Storm",
+      "attack_school": "Myth",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Myth",
+      "attack_school": "Myth",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Myth",
+      "attack_school": "Storm",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Life",
+      "attack_school": "Life",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Life",
+      "attack_school": "Death",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Death",
+      "attack_school": "Death",
+      "resist": 0.8
+    },
+    {
+      "target_school": "Death",
+      "attack_school": "Life",
+      "resist": -0.35
+    },
+    {
+      "target_school": "Balance",
+      "attack_school": "Balance",
+      "resist": 0.5
+    }
+  ],
+  "spell_rules": [
+    {
+      "spell_name": "Fire Prism",
+      "prism_from_school": "Fire",
+      "converts_to_school": "Ice",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "fireprism"
+    },
+    {
+      "spell_name": "Ice Prism",
+      "prism_from_school": "Ice",
+      "converts_to_school": "Fire",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "iceprism"
+    },
+    {
+      "spell_name": "Storm Prism",
+      "prism_from_school": "Storm",
+      "converts_to_school": "Myth",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "stormprism"
+    },
+    {
+      "spell_name": "Myth Prism",
+      "prism_from_school": "Myth",
+      "converts_to_school": "Storm",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "mythprism"
+    },
+    {
+      "spell_name": "Life Prism",
+      "prism_from_school": "Life",
+      "converts_to_school": "Death",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "lifeprism"
+    },
+    {
+      "spell_name": "Death Prism",
+      "prism_from_school": "Death",
+      "converts_to_school": "Life",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "deathprism"
+    },
+    {
+      "spell_name": "Ghoul",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Vampire",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Wraith",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Scarecrow",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Dr. Von's Monster",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Khrulhu",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Winged Sorrow",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Ship of Fools",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Lulu",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Sharpened Blade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": true,
+      "buff_override": 0.1,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "sharpened_blade"
+    },
+    {
+      "spell_name": "Potent Trap",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": true,
+      "buff_override": 0.1,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "potent_trap"
+    },
+    {
+      "spell_name": "Frenzy",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.4,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "frenzy"
+    },
+    {
+      "spell_name": "Berserk",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.3,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "berserk"
+    },
+    {
+      "spell_name": "Amplify",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.15,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "amplify"
+    },
+    {
+      "spell_name": "Furnace",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "furnace"
+    },
+    {
+      "spell_name": "Galvanic Field",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "galvanicfield"
+    },
+    {
+      "spell_name": "Reliquary",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "reliquary"
+    },
+    {
+      "spell_name": "Morganthe's Requiem",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "morganthesrequiem"
+    },
+    {
+      "spell_name": "Infallible",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": 0.15,
+      "accuracy_override": 1.0,
+      "source_group": "infallible"
+    },
+    {
+      "spell_name": "Shadow Shrike",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.1,
+      "pierce_override": 0.5,
+      "accuracy_override": 1.0,
+      "source_group": "shadowshrike"
+    },
+    {
+      "spell_name": "Shadow Sentinel",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "shadowsentinel"
+    },
+    {
+      "spell_name": "Punish",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.2,
+      "pierce_override": 0.1,
+      "accuracy_override": 1.0,
+      "source_group": "punish"
+    },
+    {
+      "spell_name": "Fortify",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.15,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "fortify"
+    },
+    {
+      "spell_name": "Brace",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": true,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.2,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "brace"
+    },
+    {
+      "spell_name": "Wyldfire",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "wyldfire"
+    },
+    {
+      "spell_name": "Balefire",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": 0.35,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "balefire"
+    },
+    {
+      "spell_name": "Darkwind",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "darkwind"
+    },
+    {
+      "spell_name": "Time of Legend",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "timeoflegend"
+    },
+    {
+      "spell_name": "Doom and Gloom",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "doomandgloom"
+    },
+    {
+      "spell_name": "Sanctuary",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "sanctuary"
+    },
+    {
+      "spell_name": "Power Play",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": true,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "powerplay"
+    },
+    {
+      "spell_name": "Mass Fire Prism",
+      "prism_from_school": "Fire",
+      "converts_to_school": "Ice",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "massfireprism"
+    },
+    {
+      "spell_name": "Mass Ice Prism",
+      "prism_from_school": "Ice",
+      "converts_to_school": "Fire",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "massiceprism"
+    },
+    {
+      "spell_name": "Mass Storm Prism",
+      "prism_from_school": "Storm",
+      "converts_to_school": "Myth",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "massstormprism"
+    },
+    {
+      "spell_name": "Mass Myth Prism",
+      "prism_from_school": "Myth",
+      "converts_to_school": "Storm",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "massmythprism"
+    },
+    {
+      "spell_name": "Mass Life Prism",
+      "prism_from_school": "Life",
+      "converts_to_school": "Death",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "masslifeprism"
+    },
+    {
+      "spell_name": "Mass Death Prism",
+      "prism_from_school": "Death",
+      "converts_to_school": "Life",
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "massdeathprism"
+    },
+    {
+      "spell_name": "Deer Knight",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Lord Nightshade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Nosferabbit",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Call of Khrulhu",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Elemental Blade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.35,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "elemental_blade"
+    },
+    {
+      "spell_name": "Spirit Blade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.35,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "spirit_blade"
+    },
+    {
+      "spell_name": "Balanceblade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "balanceblade"
+    },
+    {
+      "spell_name": "Bladestorm",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.2,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "bladestorm"
+    },
+    {
+      "spell_name": "Dragonblade",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.3,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "dragonblade"
+    },
+    {
+      "spell_name": "Elemental Trap",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "elemental_trap"
+    },
+    {
+      "spell_name": "Spirit Trap",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.25,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "spirit_trap"
+    },
+    {
+      "spell_name": "Hex",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.3,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "hex"
+    },
+    {
+      "spell_name": "Curse",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.2,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "curse"
+    },
+    {
+      "spell_name": "Feint",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": 0.7,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "feint"
+    },
+    {
+      "spell_name": "Indemnity",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": true,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "indemnity"
+    },
+    {
+      "spell_name": "Aegis",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.0,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": true,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": 1.0,
+      "source_group": "aegis"
+    },
+    {
+      "spell_name": "Snack Attack",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Grim Reader",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    },
+    {
+      "spell_name": "Count Croakula",
+      "prism_from_school": null,
+      "converts_to_school": null,
+      "drain_ratio": 0.5,
+      "is_aura": false,
+      "is_global": false,
+      "is_buff_enchant": false,
+      "buff_override": null,
+      "pierce_override": null,
+      "accuracy_override": null,
+      "source_group": null
+    }
+  ],
+  "boss_profiles": [
+    {
+      "boss_name": "The Rat",
+      "cheats": [
+        {
+          "name": "Polaris Rasputin Trap Cleanse",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Shadow",
+          0.5
+        ]
+      ]
+    },
+    {
+      "boss_name": "Medulla",
+      "cheats": [
+        {
+          "name": "Pork-Mind Blade Confusion",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Myth",
+          0.7
+        ]
+      ]
+    },
+    {
+      "boss_name": "Storm Titan",
+      "cheats": [
+        {
+          "name": "Husk Trident DoT Requirement",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "EndOfRound",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Titan Beam",
+              "target_pedestal": 4
+            }
+          },
+          "counter_constraint": "RequireDamageOverTime"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Storm",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "King Detritus",
+      "cheats": [
+        {
+          "name": "Garbage Royal Trap Cleanse",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Fire",
+          0.7
+        ]
+      ]
+    },
+    {
+      "boss_name": "Judge Veg",
+      "cheats": [
+        {
+          "name": "Karamelle Sugar Shield Cap",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "PassiveAura",
+          "effect": {
+            "ApplyAura": {
+              "aura_name": "SugarCap"
+            }
+          },
+          "counter_constraint": {
+            "CapDamagePerHit": 40000.0
+          }
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Life",
+          0.7
+        ],
+        [
+          "Shadow",
+          0.45
+        ]
+      ]
+    },
+    {
+      "boss_name": "Aeon of Atavus",
+      "cheats": [
+        {
+          "name": "Novus Polymorph Anti-Blade",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Balance",
+          0.6
+        ]
+      ]
+    },
+    {
+      "boss_name": "Freddie Kroaker",
+      "cheats": [
+        {
+          "name": "Wallaru Nightmare Anti-Heal",
+          "trigger": {
+            "SpellCastType": "HealSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "InterruptStun",
+          "counter_constraint": "ForbidHealing"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Death",
+          0.75
+        ]
+      ]
+    },
+    {
+      "boss_name": "Malus",
+      "cheats": [
+        {
+          "name": "Dreaming Trap Purge",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Shadow",
+          0.6
+        ]
+      ]
+    },
+    {
+      "boss_name": "Grubb",
+      "cheats": [],
+      "custom_affinities": [
+        [
+          "Death",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Luska Charmbeak",
+      "cheats": [
+        {
+          "name": "Trap Detonation Retaliation",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Myth",
+          0.8
+        ],
+        [
+          "Storm",
+          0.4
+        ]
+      ]
+    },
+    {
+      "boss_name": "Sylster Glowstorm",
+      "cheats": [
+        {
+          "name": "Disarming Bolt Blade Strip",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Storm",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Ervin Barksdale",
+      "cheats": [
+        {
+          "name": "Tower Of The Helephant Anti-Trap",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": []
+    },
+    {
+      "boss_name": "Gladiator Dimachaerus",
+      "cheats": [
+        {
+          "name": "Sandstorm Heal Punish",
+          "trigger": {
+            "SpellCastType": "HealSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "InterruptStun",
+          "counter_constraint": "ForbidHealing"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Balance",
+          0.6
+        ]
+      ]
+    },
+    {
+      "boss_name": "Cronus",
+      "cheats": [
+        {
+          "name": "Tartarus Blade Strip",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Balance",
+          0.65
+        ]
+      ]
+    },
+    {
+      "boss_name": "Yevgeny NightCreeper",
+      "cheats": [
+        {
+          "name": "Darkmoor Graveyard Blade Strip",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Death",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Shane von Shane",
+      "cheats": [
+        {
+          "name": "Upper Halls Trap Cleanse",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Death",
+          0.75
+        ]
+      ]
+    },
+    {
+      "boss_name": "Malistaire the Undying",
+      "cheats": [
+        {
+          "name": "Doom And Gloom Heal Retaliation",
+          "trigger": {
+            "SpellCastType": "HealSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Shadow Gaze",
+              "target_pedestal": 4
+            }
+          },
+          "counter_constraint": "ForbidHealing"
+        }
+      ],
+      "custom_affinities": []
+    },
+    {
+      "boss_name": "Belloq",
+      "cheats": [
+        {
+          "name": "Ra Retaliation Unless Hit Every Round",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "EndOfRound",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Ra",
+              "target_pedestal": 4
+            }
+          },
+          "counter_constraint": "RequireDamageOverTime"
+        }
+      ],
+      "custom_affinities": []
+    },
+    {
+      "boss_name": "The Devourer",
+      "cheats": [
+        {
+          "name": "Catacombs Damage Absorption Cap",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "PassiveAura",
+          "effect": {
+            "ApplyAura": {
+              "aura_name": "DevourShield"
+            }
+          },
+          "counter_constraint": {
+            "CapDamagePerHit": 25000.0
+          }
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Shadow",
+          0.5
+        ]
+      ]
+    },
+    {
+      "boss_name": "Warden Vissarovich",
+      "cheats": [],
+      "custom_affinities": [
+        [
+          "Ice",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Assistant Warden Porfiry",
+      "cheats": [
+        {
+          "name": "Basstille Anti-Aura Supernova",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Supernova",
+              "target_pedestal": 4
+            }
+          },
+          "counter_constraint": "ForbidAuras"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Balance",
+          0.7
+        ]
+      ]
+    },
+    {
+      "boss_name": "Ivan",
+      "cheats": [],
+      "custom_affinities": [
+        [
+          "Fire",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Numbskull Chieftain",
+      "cheats": [
+        {
+          "name": "Frozen Tears Triple-Charm Centaur Counter",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        },
+        {
+          "name": "Frozen Tears Anti-Trap Spirit/Elemental Shields",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "ApplyAura": {
+              "aura_name": "DualSchoolShield"
+            }
+          },
+          "counter_constraint": "ForbidTraps"
+        },
+        {
+          "name": "Frozen Tears Pet Guiding Light Heal Match",
+          "trigger": {
+            "SpellCastType": "HealSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Guiding Light",
+              "target_pedestal": 0
+            }
+          },
+          "counter_constraint": "ForbidHealing"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Life",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Tajniak",
+      "cheats": [
+        {
+          "name": "Sunless Shrine Anti-Feint Swap Ward",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Life",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Omen Stribog",
+      "cheats": [
+        {
+          "name": "Omen Hideout Anti-Feint Trap Removal",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        },
+        {
+          "name": "Dark Sentinel Anti-Charm Enfeeble",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Shadow",
+          0.6
+        ]
+      ]
+    },
+    {
+      "boss_name": "Baba Yaga",
+      "cheats": [
+        {
+          "name": "Statue Garden Positive-Ward Shatter",
+          "trigger": {
+            "SpellCastType": "ShieldSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": null
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Myth",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Snowbeard",
+      "cheats": [],
+      "custom_affinities": [
+        [
+          "Life",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Detolli the Destroyer",
+      "cheats": [
+        {
+          "name": "Sunken Tower Anti-Blade Trigger",
+          "trigger": {
+            "SpellCastType": "BladeSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveCharms",
+          "counter_constraint": "ForbidBlades"
+        },
+        {
+          "name": "Sunken Tower Anti-Aura Trigger",
+          "trigger": {
+            "RoundNumber": {
+              "modulo": 1,
+              "offset": 0
+            }
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "ApplyAura": {
+              "aura_name": "DetolliSurge"
+            }
+          },
+          "counter_constraint": "ForbidAuras"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Fire",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Ygor",
+      "cheats": [],
+      "custom_affinities": [
+        [
+          "Death",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Colonel Ivanenko",
+      "cheats": [
+        {
+          "name": "Urville Station Anti-Feint Tower Shield",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "ApplyAura": {
+              "aura_name": "TowerShield"
+            }
+          },
+          "counter_constraint": "ForbidTraps"
+        },
+        {
+          "name": "Urville Station Anti-Heal Current",
+          "trigger": {
+            "SpellCastType": "HealSelf"
+          },
+          "phase": "ImmediateReaction",
+          "effect": {
+            "CastSpell": {
+              "spell_name": "Healing Current",
+              "target_pedestal": 0
+            }
+          },
+          "counter_constraint": "ForbidHealing"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Storm",
+          0.8
+        ]
+      ]
+    },
+    {
+      "boss_name": "Ludus the Beastmaster",
+      "cheats": [
+        {
+          "name": "Urville Kennels Anti-Feint/Trap Swap Ward",
+          "trigger": {
+            "SpellCastType": "TrapEnemy"
+          },
+          "phase": "ImmediateReaction",
+          "effect": "RemoveWards",
+          "counter_constraint": "ForbidTraps"
+        }
+      ],
+      "custom_affinities": [
+        [
+          "Balance",
+          0.7
+        ]
+      ]
+    }
+  ]
+}

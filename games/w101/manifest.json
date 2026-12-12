@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "game_id": "w101",
+  "pack_revision": "w101-v1.0.0",
+  "game_build_fingerprint": "10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4",
+  "inherits_skills": [
+    "skill.locomotion.wasd3d",
+    "skill.hud.ocr_prompts",
+    "skill.hud.bar_gauges",
+    "skill.ui.slot_grid",
+    "skill.audio.wasapi_splash"
+  ],
+  "provides_data": {
+    "vital.health_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.health",
+      "orientation": "orb-red"
+    },
+    "vital.mana_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.mana",
+      "orientation": "orb-blue"
+    },
+    "vital.energy_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "fishing.energyOrb",
+      "orientation": "vertical"
+    },
+    "hud.prompt_text": {
+      "kind": "ocr_region",
+      "roi_key": "hud.interactionPrompt"
+    },
+    "quest.objective": {
+      "kind": "ocr_region",
+      "roi_key": "hud.questObjective"
+    },
+    "res.energy_amount": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.energy"
+    },
+    "res.gold_amount": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.gold.current"
+    },
+    "combat.pips": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.combat.pips",
+      "phases": ["combat"]
+    },
+    "minigame.round_result": {
+      "kind": "adapter_hook",
+      "provider_id": "w101.ui_tree.minigame.round_result",
+      "phases": ["minigame"]
+    }
+  },
+  "requires_functions": {
+    "MoveForward": {
+      "trigger": { "Key": 87 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.travel", "w101.autopilot"]
+    },
+    "Interact": {
+      "trigger": { "Key": 88 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.interact", "w101.autopilot"]
+    },
+    "CastOrCatch": {
+      "trigger": { "Key": 32 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fishing"]
+    },
+    "DismissModal": {
+      "trigger": { "Key": 27 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    }
+  },
+  "skeleton_slots": {
+    "ToggleSpellbook": {
+      "slot_kind": "control_binding",
+      "status": "Verified",
+      "active_revision": 1,
+      "active_trigger": { "Key": 80 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "NavigateToAnchor": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "FollowQuestArrow": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "AdvanceDialoguePage": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "CompleteQuestTurnIn": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "AcceptQuestOffer": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "FleeDuel": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "EmpiricalLiveObservation",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "CastSpellCard": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "EmpiricalLiveObservation",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "UsePotion": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    },
+    "SkipPetSnack": {
+      "slot_kind": "ui_control",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "PlayPetDance": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "PlaySilverChest": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "CastGardenSpell": {
+      "slot_kind": "planner_intent",
+      "status": "Provisional",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "reversibility": "Costly",
+      "dependent_cards": []
+    }
+  }
+}

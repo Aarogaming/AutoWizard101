@@ -1,0 +1,245 @@
+{
+  "schema_version": 1,
+  "workspace_id": "minecraft",
+  "pinned_build_sha256": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
+  "keep_out_actions": [
+    "overwrite_save",
+    "delete_world",
+    "modify_game_files",
+    "install_mod",
+    "crown_purchase",
+    "volume_change"
+  ],
+  "recipes": [
+    {
+      "achievement_id": "mc.story.mine_stone",
+      "advancement_key": "minecraft:story/mine_stone",
+      "title": "Stone Age",
+      "priority_weight": 1.2,
+      "total_budget_ms": 15000,
+      "max_step_budget_ms": 6000,
+      "cooldown_ms": 5000,
+      "steps": [
+        {
+          "step_id": "observe_ready",
+          "verb": "Observe",
+          "adapter_capability_id": "vital.health_ratio",
+          "intent": "CheckVitals",
+          "budget_ms": 1000,
+          "target_label": "hud.hearts"
+        },
+        {
+          "step_id": "approach_outcrop",
+          "verb": "Navigate",
+          "adapter_capability_id": "MoveForward",
+          "intent": "MoveForward",
+          "budget_ms": 4500,
+          "target_label": "stone_outcrop"
+        },
+        {
+          "step_id": "harvest_cobblestone",
+          "verb": "Manipulate",
+          "adapter_capability_id": "Interact",
+          "intent": "Interact",
+          "budget_ms": 4500,
+          "target_label": "stone_outcrop"
+        }
+      ],
+      "reward": {
+        "toast_fact_id": "hud.prompt_text",
+        "expected_toast_substring": "Stone Age",
+        "reward_ratio_fact_id": "reward.cobblestone_delta",
+        "min_reward_ratio": 0.25
+      }
+    },
+    {
+      "achievement_id": "mc.husbandry.plant_seed",
+      "advancement_key": "minecraft:husbandry/plant_seed",
+      "title": "A Seedy Place",
+      "priority_weight": 1.0,
+      "total_budget_ms": 12000,
+      "max_step_budget_ms": 5000,
+      "cooldown_ms": 4000,
+      "steps": [
+        {
+          "step_id": "observe_hunger",
+          "verb": "Observe",
+          "adapter_capability_id": "vital.hunger_ratio",
+          "intent": "CheckVitals",
+          "budget_ms": 1000,
+          "target_label": "hud.hunger"
+        },
+        {
+          "step_id": "approach_farmland",
+          "verb": "Navigate",
+          "adapter_capability_id": "MoveForward",
+          "intent": "MoveForward",
+          "budget_ms": 3500,
+          "target_label": "hydrated_farmland"
+        },
+        {
+          "step_id": "plant_wheat_seed",
+          "verb": "Manipulate",
+          "adapter_capability_id": "Interact",
+          "intent": "Interact",
+          "budget_ms": 3000,
+          "target_label": "hydrated_farmland"
+        }
+      ],
+      "reward": {
+        "toast_fact_id": "hud.prompt_text",
+        "expected_toast_substring": "A Seedy Place",
+        "reward_ratio_fact_id": "reward.planted_crop_delta",
+        "min_reward_ratio": 0.20
+      }
+    },
+    {
+      "achievement_id": "mc.redstone.trigger_dispenser",
+      "advancement_key": "minecraft:adventure/redstone_pulse",
+      "title": "Redstone Harvest Pulse",
+      "priority_weight": 1.5,
+      "total_budget_ms": 10000,
+      "max_step_budget_ms": 4500,
+      "cooldown_ms": 3000,
+      "steps": [
+        {
+          "step_id": "approach_lever",
+          "verb": "Navigate",
+          "adapter_capability_id": "MoveForward",
+          "intent": "MoveForward",
+          "budget_ms": 3500,
+          "target_label": "farm_control_lever"
+        },
+        {
+          "step_id": "toggle_lever",
+          "verb": "Manipulate",
+          "adapter_capability_id": "Interact",
+          "intent": "Interact",
+          "budget_ms": 2500,
+          "target_label": "farm_control_lever"
+        },
+        {
+          "step_id": "verify_pulse",
+          "verb": "Verify",
+          "adapter_capability_id": "hud.prompt_text",
+          "intent": "VerifyPrompt",
+          "budget_ms": 1500,
+          "target_label": "hud.actionbar"
+        }
+      ],
+      "reward": {
+        "toast_fact_id": "hud.prompt_text",
+        "expected_toast_substring": "Redstone Harvest Pulse",
+        "reward_ratio_fact_id": "reward.dispenser_pulse_delta",
+        "min_reward_ratio": 0.30
+      }
+    }
+  ],
+  "entries": [
+    {
+      "entry_id": "cal-seed-101-stone",
+      "world_seed": 101001,
+      "achievement_id": "mc.story.mine_stone",
+      "datapack_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "provenance": "disposable-vanilla-datapack-v1:seed-101001",
+      "split": "calibration",
+      "observed_toast_contrast": 0.72,
+      "observed_toast_text": "Advancement Made! Stone Age",
+      "observed_reward_achievement_id": "mc.story.mine_stone",
+      "observed_reward_ratio": 0.50,
+      "reward_captured_at_ms": 4200,
+      "decision_started_at_ms": 4000,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "cal-seed-102-seed",
+      "world_seed": 101002,
+      "achievement_id": "mc.husbandry.plant_seed",
+      "datapack_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provenance": "disposable-vanilla-datapack-v1:seed-101002",
+      "split": "calibration",
+      "observed_toast_contrast": 0.68,
+      "observed_toast_text": "Advancement Made! A Seedy Place",
+      "observed_reward_achievement_id": "mc.husbandry.plant_seed",
+      "observed_reward_ratio": 0.40,
+      "reward_captured_at_ms": 3900,
+      "decision_started_at_ms": 3600,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "cal-seed-103-redstone",
+      "world_seed": 101003,
+      "achievement_id": "mc.redstone.trigger_dispenser",
+      "datapack_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "provenance": "disposable-vanilla-datapack-v1:seed-101003",
+      "split": "calibration",
+      "observed_toast_contrast": 0.64,
+      "observed_toast_text": "Advancement Made! Redstone Harvest Pulse",
+      "observed_reward_achievement_id": "mc.redstone.trigger_dispenser",
+      "observed_reward_ratio": 0.60,
+      "reward_captured_at_ms": 3100,
+      "decision_started_at_ms": 2900,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "cal-seed-104-stone-dim",
+      "world_seed": 101004,
+      "achievement_id": "mc.story.mine_stone",
+      "datapack_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "provenance": "disposable-vanilla-datapack-v1:seed-101004",
+      "split": "calibration",
+      "observed_toast_contrast": 0.58,
+      "observed_toast_text": "Advancement Made! Stone Age",
+      "observed_reward_achievement_id": "mc.story.mine_stone",
+      "observed_reward_ratio": 0.35,
+      "reward_captured_at_ms": 4500,
+      "decision_started_at_ms": 4300,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "holdout-seed-201-stone",
+      "world_seed": 202001,
+      "achievement_id": "mc.story.mine_stone",
+      "datapack_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "provenance": "disposable-vanilla-datapack-v1:seed-202001",
+      "split": "held_out",
+      "observed_toast_contrast": 0.62,
+      "observed_toast_text": "Advancement Made! Stone Age",
+      "observed_reward_achievement_id": "mc.story.mine_stone",
+      "observed_reward_ratio": 0.45,
+      "reward_captured_at_ms": 5200,
+      "decision_started_at_ms": 5000,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "holdout-seed-202-seed",
+      "world_seed": 202002,
+      "achievement_id": "mc.husbandry.plant_seed",
+      "datapack_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "provenance": "disposable-vanilla-datapack-v1:seed-202002",
+      "split": "held_out",
+      "observed_toast_contrast": 0.66,
+      "observed_toast_text": "Advancement Made! A Seedy Place",
+      "observed_reward_achievement_id": "mc.husbandry.plant_seed",
+      "observed_reward_ratio": 0.30,
+      "reward_captured_at_ms": 6100,
+      "decision_started_at_ms": 5900,
+      "duplicate_toast": false
+    },
+    {
+      "entry_id": "holdout-seed-203-redstone",
+      "world_seed": 202003,
+      "achievement_id": "mc.redstone.trigger_dispenser",
+      "datapack_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "provenance": "disposable-vanilla-datapack-v1:seed-202003",
+      "split": "held_out",
+      "observed_toast_contrast": 0.60,
+      "observed_toast_text": "Advancement Made! Redstone Harvest Pulse",
+      "observed_reward_achievement_id": "mc.redstone.trigger_dispenser",
+      "observed_reward_ratio": 0.55,
+      "reward_captured_at_ms": 7400,
+      "decision_started_at_ms": 7100,
+      "duplicate_toast": false
+    }
+  ]
+}

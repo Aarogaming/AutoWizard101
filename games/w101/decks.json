@@ -1,0 +1,61 @@
+[
+  {
+    "DeckId": "w101.travel",
+    "Title": "W101 Travel",
+    "Entries": [
+      {
+        "EntryId": "w101.walk_forward",
+        "Label": "Move Forward",
+        "SubDeckId": null,
+        "LeafActionId": "MoveForward",
+        "CostUnits": 2
+      }
+    ]
+  },
+  {
+    "DeckId": "w101.interact",
+    "Title": "W101 Interact",
+    "Entries": [
+      {
+        "EntryId": "w101.press_interact",
+        "Label": "Interact",
+        "SubDeckId": null,
+        "LeafActionId": "Interact",
+        "CostUnits": 1
+      }
+    ]
+  },
+  {
+    "DeckId": "w101.autopilot",
+    "Title": "W101 Autopilot",
+    "Entries": [
+      {
+        "EntryId": "w101.autopilot_travel",
+        "Label": "Travel To Target",
+        "SubDeckId": "w101.travel",
+        "LeafActionId": null,
+        "CostUnits": 0
+      },
+      {
+        "EntryId": "w101.autopilot_interact",
+        "Label": "Interact At Target",
+        "SubDeckId": "w101.interact",
+        "LeafActionId": null,
+        "CostUnits": 0
+      }
+    ]
+  },
+  {
+    "DeckId": "w101.fishing",
+    "Title": "W101 Fishing",
+    "Entries": [
+      {
+        "EntryId": "w101.cast_or_catch",
+        "Label": "Cast Or Catch",
+        "SubDeckId": null,
+        "LeafActionId": "CastOrCatch",
+        "CostUnits": 1
+      }
+    ]
+  }
+]

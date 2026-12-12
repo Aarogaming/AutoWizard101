@@ -1,0 +1,10 @@
+# MC-SETTINGS-VLM-01
+
+The read-only Rust qualification candidate routes uncertain OCR to a neutral transcription provider, ties the reply to the original WGC row, checks for changed pixels or geometry while waiting, suppresses blank/duplicate candidates and publishes advisory text via the Context topic. There is no input dispatcher. This is a qualification entry point, not an installed resident-host change.
+
+Base 9736a2ae plus isolated observation schema and the preceding control-face module. Tested binary SHA256 43D68C4CC4937927B27E1A15C12E0984590991DD544A578F56A98DDD1BAAA3CC. Command: settings_vlm.exe replay FRAME fixture LABELS_JSON. Each run used a real Context subscriber. Case receipts: degraded-subscriber.json, erased-subscriber.json, duplicate-subscriber.json, shuffled-subscriber.json and stale-subscriber.json, under C:/Users/aarog/.codex/visualizations/2026/10/30/01a18afe-7c09-7500-af76-c80a05ab85de/control-discovery/vlm.
+
+Fixture responses: degraded target [1548,565,1730,632); a hallucinated label on an erased face produced no bounds; duplicated label had no unique bounds; shuffled target [809,570,992,632); substituted translated frame discarded labels and bounds. All five reached the subscriber. Fixture transcripts are prescribed inputs, so these tests do not measure actual model recognition.
+
+On the unmodified context schema the publication preflight rejected all five observations; no false delivery was recorded. The optional typed context field is pending owner integration. data-service-owner.patch includes the proposed schema. Production module registration and resident watcher activation remain pending. No production queue changes, game input, or model installation.
+Live WGC delayed-fixture receipt: live-delayed-fixture.json. The row remained unchanged for 60.4 seconds, so live stale rejection remains unverified. The local Ollama provider advertised vision for qwen2.5vl:3b. A competing model occupied it through the permitted window ending at minute 20; the qualification took no model reservation and sent no inference request.

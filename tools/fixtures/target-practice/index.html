@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maelstrom Target Practice</title>
+<style>
+*{box-sizing:border-box}body{margin:2rem auto;padding:0 1rem;max-width:58rem;background:#111926;color:#edf2f5;font:1rem system-ui}h1{font-size:1.6rem}header{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}button,input{font:inherit;padding:.4rem .6rem}input{width:8rem}canvas{display:block;width:100%;background:#203141;touch-action:none}output{display:block;margin-top:.7rem}
+</style>
+<h1>Target practice</h1><a href="drills.html">Swipe and memory drills</a>
+<p>Click the center of each shape. Four center hits in five trials shorten the next window. Two or fewer give you more time. Choose 75 trials to exercise the full speed ladder.</p>
+<header><label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1" value="1"></label><label>Positions <select id="mode"><option>Seeded</option><option>Random</option></select></label><label>Button crop <input type="file" id="crop" accept="image/png,image/jpeg"></label><label>Trials <select id="rounds"><option>30</option><option>75</option><option value="160">160 (stress)</option></select></label><button id="start">Start session</button><button id="save" disabled>Save results</button></header>
+<canvas id="field" width="800" height="420" aria-label="Target practice field"></canvas>
+<output id="status">Ready</output>
+<script id="recorded-preset" type="application/json">null</script>
+<script src="session.js"></script><script>
+const field = document.querySelector("#field"), ctx = field.getContext("2d");
+const start = document.querySelector("#start"), save = document.querySelector("#save");
+const seed = document.querySelector("#seed"), statusLine = document.querySelector("#status");
+const mode = document.querySelector("#mode"), crop = document.querySelector("#crop");
+let session, running = false, sprite;
+const preset = JSON.parse(document.querySelector("#recorded-preset").textContent);
+if (preset) {
+  start.disabled = crop.disabled = true;
+  const image = new Image();
+  image.onload = () => { sprite = image; start.disabled = false; statusLine.textContent = "Ready: " + preset.label; };
+  image.onerror = () => { statusLine.textContent = "Recorded button failed to load"; };
+  image.src = "data:image/png;base64," + preset.png;
+}
+crop.onchange = async () => {
+  start.disabled = true;
+  try { sprite?.close?.(); sprite = crop.files[0] ? await createImageBitmap(crop.files[0]) : null; }
+  finally { start.disabled = false; }
+};
+// A corner barcode is receipt metadata only. The policy receives this strip masked.
+let paintedFrame = 0, clicks = [];
+function frame(now) {
+  if (!running) return;
+  session.observe(now);
+  const t = session.next(now);
+  ctx.clearRect(0, 0, field.width, field.height);
+  if (!t) {
+    running = false; start.disabled = seed.disabled = crop.disabled = mode.disabled = false; save.disabled = false;
+    crop.disabled = Boolean(preset);
+    const hits = session.results.filter(r => r.result === "center").length;
+    statusLine.textContent = hits + " / " + session.rounds + " center hits"; return;
+  }
+  ctx.fillStyle = "#ffcf66"; ctx.beginPath();
+  if (t.shape === "disk") ctx.arc(t.x,t.y,t.radius,0,2*Math.PI);
+  if (t.shape === "button") ctx.roundRect(t.x-28,t.y-18,56,36,6);
+  if (t.shape === "diamond") {
+    ctx.moveTo(t.x,t.y-28);ctx.lineTo(t.x+28,t.y);ctx.lineTo(t.x,t.y+28);ctx.lineTo(t.x-28,t.y);ctx.closePath();
+  }
+  if (sprite) {
+    const scale = 56 / Math.max(sprite.width,sprite.height);
+    const w = sprite.width*scale, h = sprite.height*scale;
+    ctx.drawImage(sprite,t.x-w/2,t.y-h/2,w,h);
+  } else ctx.fill();
+  paintedFrame++;
+  const stamp = ((paintedFrame & 65535) << 8) | (session.results.length + 1);
+  for (let bit = 0; bit < 24; bit++) {
+    ctx.fillStyle = (stamp >>> bit) & 1 ? "white" : "black";
+    ctx.fillRect(bit * 3, 0, 3, 4);
+  }
+  statusLine.textContent = "Target " + (session.results.length+1) + " / " + session.rounds + " - " + t.budget + " ms";
+  requestAnimationFrame(frame);
+}
+start.onclick = () => {
+  if (!seed.reportValidity()) return;
+  if (mode.value === "Random") seed.value = crypto.getRandomValues(new Uint32Array(1))[0];
+  paintedFrame = 0; clicks = [];
+  const rounds = Number(document.querySelector("#rounds").value);
+  session = new PracticeSession(Number(seed.value), rounds, rounds === 160 ? 27 : 9); running = true;
+  start.disabled = seed.disabled = crop.disabled = mode.disabled = save.disabled = true; requestAnimationFrame(frame);
+};
+field.onpointerdown = e => {
+  if (!running || e.button !== 0 || !e.isPrimary) return;
+  const b = field.getBoundingClientRect();
+  clicks.push({paintedFrame, trial: session.active ? session.results.length + 1 : null});
+  session.observe(performance.now(), {x:(e.clientX-b.left)*800/b.width,y:(e.clientY-b.top)*420/b.height});
+};
+save.onclick = () => {
+  const receipt = {schema:1,seed:session.seed,positionMode:mode.value,crop:crop.files[0]?.name ?? preset?.label ?? null,sourceSha256:preset?.sourceSha256 ?? null,clock:"performance.now (ms)",viewport:[800,420],results:session.results};
+  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:"application/json"}));
+  const a = document.createElement("a"); a.href=url; a.download="target-practice-"+session.seed+".json"; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+</script></html>

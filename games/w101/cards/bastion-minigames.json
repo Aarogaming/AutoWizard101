@@ -1,0 +1,10 @@
+{
+  "id": "bastion-minigames",
+  "routineId": "w101.travel",
+  "title": "Bastion Mini Game Sigil",
+  "settings": {
+    "destination": "Mini Game Sigil",
+    "travelMode": "walk",
+    "returnHome": "false"
+  }
+}

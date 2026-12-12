@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.pack-tables.v1",
+  "tables": [
+    "navigation-destinations.json",
+    "primitives.json",
+    "intents.json",
+    "build-specs.json",
+    "hud-calib.json",
+    "calib.json",
+    "crafting.json",
+    "entities.json",
+    "blocks.json",
+    "farming.json",
+    "world_observations.json",
+    "decks.json",
+    "redstone_policy.json"
+  ],
+  "note": "Manifest-driven input list for .mpck digests; names must be plain .json basenames in the workspace root."
+}

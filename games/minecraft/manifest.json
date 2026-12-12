@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "game_id": "minecraft",
+  "pack_revision": "mc-starter-v0.2.0",
+  "archetype": "3d-action",
+  "engine_compat": "0.1.0",
+  "game_build_fingerprint": "9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e",
+  "default_reversibility": "Reversible",
+  "keep_out_semantics": [
+    "delete",
+    "purchase",
+    "exit_game",
+    "overwrite_save"
+  ],
+  "inherits_skills": [
+    "skill.locomotion.wasd3d",
+    "skill.hud.ocr_prompts",
+    "skill.hud.bar_gauges",
+    "skill.ui.slot_grid"
+  ],
+  "provides_data": {
+    "vital.health_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.hearts",
+      "phases": ["gameplay"],
+      "orientation": "icon_row:10"
+    },
+    "vital.hunger_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.hunger",
+      "phases": ["gameplay"],
+      "orientation": "icon_row:10"
+    },
+    "hud.prompt_text": {
+      "kind": "ocr_region",
+      "roi_key": "hud.actionbar",
+      "phases": ["gameplay"]
+    },
+    "world.creatures_on_screen": {
+      "kind": "adapter_hook",
+      "provider_id": "entity_sight.superflat",
+      "phases": ["gameplay"]
+    }
+  },
+  "requires_functions": {
+    "MoveForward": {
+      "trigger": { "Key": 87 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.approach", "deck.harvest_and_store"]
+    },
+    "Interact": {
+      "trigger": { "MouseButton": 2 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.harvest_and_store", "deck.survival_eat"]
+    },
+    "CloseScreen": {
+      "trigger": { "Key": 27 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    }
+  },
+  "skeleton_slots": {
+    "MoveBackward": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 83 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "MoveLeft": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 65 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "MoveRight": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 68 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "Attack": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "MouseButton": 1 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.harvest_and_store"]
+    },
+    "Jump": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.approach"]
+    },
+    "Sprint": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 160 },
+      "provenance": "EmpiricalLiveObservation",
+      "dependent_cards": ["deck.approach"]
+    },
+    "Sneak": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 162 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "OpenInventory": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 69 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    }
+  }
+}

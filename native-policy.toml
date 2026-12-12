@@ -1,0 +1,48 @@
+# Maelstrom Native Dependency Boundary Policy (`PROP-GLASSBOX-01` / `PROP-SUPPLY-01`)
+#
+# Enforced by `cargo xtask verify-glassbox` (Tier 0 preflight before the Cargo checks).
+# Every resolved Cargo package that declares a native `links` key or depends directly on a C/native
+# build-tool crate (`cc`, `cmake`, `pkg-config`, `vcpkg`, `bindgen`) must appear below at its exact
+# version with a non-empty `justification` and `owning_adapter` workspace-crate allowlist.
+#
+# Pure `kernel` crates (`maelstrom-core`, `maelstrom-w101`, `maelstrom-navigation`) must never
+# appear as `owning_adapter` for native C/FFI build dependencies.
+
+targets = ["x86_64-pc-windows-msvc"]
+tooling_profile_crates = []
+
+[[allowed]]
+name = "khronos-egl"
+version = "6.0.0"
+justification = "EGL context bindings pulled in transitively by eframe/glow for the Rust Studio GUI shell (`maelstrom-ide`)."
+owning_adapter = ["maelstrom-ide"]
+
+[[allowed]]
+name = "libsqlite3-sys"
+version = "0.40.0"
+justification = "Bundled SQLite C library backing `rusqlite` for WAL `ReplayIndexStore` and offline `knowledge_db` in `maelstrom-platform`."
+owning_adapter = ["maelstrom-platform"]
+
+[[allowed]]
+name = "ort-sys"
+version = "2.0.0-rc.15"
+justification = "ONNX Runtime FFI bindings (`load-dynamic`, no static C++ build) isolated inside `maelstrom-reflex` for optional local perception heads."
+owning_adapter = ["maelstrom-reflex"]
+
+[[allowed]]
+name = "wasmtime"
+version = "51.0.1"
+justification = "Sandboxed WebAssembly runtime (`WasmAdapterHost`) isolated in `maelstrom-platform` for capability-bounded game adapter plugins. 51.0.1 is the security patch release; manifests change versions only."
+owning_adapter = ["maelstrom-platform"]
+
+[[allowed]]
+name = "wasmtime-internal-fiber"
+version = "51.0.1"
+justification = "Native stack-switching fiber support required internally by `wasmtime` 51.0.1. Published sources unchanged from 51.0.0."
+owning_adapter = ["maelstrom-platform"]
+
+[[allowed]]
+name = "wasmtime-internal-jit-debug"
+version = "51.0.1"
+justification = "Cranelift JIT debug-registration hooks required internally by `wasmtime` 51.0.1. Published sources unchanged from 51.0.0."
+owning_adapter = ["maelstrom-platform"]

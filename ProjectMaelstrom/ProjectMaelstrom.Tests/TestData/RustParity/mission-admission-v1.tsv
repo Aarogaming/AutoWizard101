@@ -1,0 +1,43 @@
+# maelstrom-mission-admission-v1
+# Shared fact-admission contract: Rust mission::admission and C# JobDeckRules.FactBlock must return the same verdict.
+# Synthetic frames only. Not a game outcome, not a live qualification and not input authority.
+# case TAB id TAB game TAB writes TAB now-ms TAB release-floor-ms (- for none) TAB frame-game (@none for no frame, - for empty) TAB frame-target (- for empty) TAB observed-ms TAB values (- for none) TAB conditions (- for none) TAB verdict
+# values: fact=b:true;fact=n:5;fact=s:text   conditions: fact op b:true;fact op n:5;fact op s:text   (no tab, semicolon or equals inside text)
+# verdict: ready, stale, after-release, unknown, unmet. Facts use only registered C# catalog names and kinds.
+case	ready-eq-bool	test	true	10000	-	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	ready
+case	unmet-eq-bool	test	true	10000	-	test	t1	9500	interactionPrompt=b:false	interactionPrompt eq b:true	unmet
+case	ready-write-without-conditions	test	true	10000	-	test	t1	9500	interactionPrompt=b:true	-	ready
+case	stale-no-frame	test	true	10000	-	@none	-	0	-	interactionPrompt eq b:true	stale
+case	stale-no-frame-for-write-without-conditions	test	true	10000	-	@none	-	0	-	-	stale
+case	stale-older-than-two-seconds	test	true	10000	-	test	t1	7999	interactionPrompt=b:true	interactionPrompt eq b:true	stale
+case	ready-exactly-two-seconds-old	test	true	10000	-	test	t1	8000	interactionPrompt=b:true	interactionPrompt eq b:true	ready
+case	stale-observed-in-the-future	test	true	10000	-	test	t1	10001	interactionPrompt=b:true	interactionPrompt eq b:true	stale
+case	stale-other-game	test	true	10000	-	other	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	stale
+case	stale-blank-target	test	true	10000	-	test	-	9500	interactionPrompt=b:true	interactionPrompt eq b:true	stale
+case	ready-read-only-without-conditions-ignores-frame	test	false	10000	-	@none	-	0	-	-	ready
+case	stale-read-only-with-conditions-needs-frame	test	false	10000	-	@none	-	0	-	interactionPrompt eq b:true	stale
+case	after-release-observed-at-release	test	true	10000	9500	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	after-release
+case	after-release-observed-before-release	test	true	10000	9600	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	after-release
+case	ready-one-ms-after-release	test	true	10000	9499	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	ready
+case	ready-read-only-ignores-release	test	false	10000	9600	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true	ready
+case	after-release-wins-over-unmet-condition	test	true	10000	9500	test	t1	9500	interactionPrompt=b:false	interactionPrompt eq b:true	after-release
+case	stale-wins-over-release	test	true	10000	9500	test	t1	7999	interactionPrompt=b:true	interactionPrompt eq b:true	stale
+case	unknown-missing-fact	test	true	10000	-	test	t1	9500	-	navigation.arrived eq s:pavilion	unknown
+case	ready-string-eq	test	true	10000	-	test	t1	9500	navigation.arrived=s:pavilion	navigation.arrived eq s:pavilion	ready
+case	unmet-string-case-sensitive	test	true	10000	-	test	t1	9500	navigation.arrived=s:Pavilion	navigation.arrived eq s:pavilion	unmet
+case	ready-text-with-spaces	test	true	10000	-	test	t1	9500	quest.objective=s:Find the Lost Soul	quest.objective eq s:Find the Lost Soul	ready
+case	ready-number-eq	test	true	10000	-	test	t1	9500	energy=n:5	energy eq n:5	ready
+case	unmet-number-eq	test	true	10000	-	test	t1	9500	energy=n:4	energy eq n:5	unmet
+case	ready-gte-boundary	test	true	10000	-	test	t1	9500	energy=n:3	energy gte n:3	ready
+case	unmet-gte	test	true	10000	-	test	t1	9500	energy=n:2	energy gte n:3	unmet
+case	ready-lte-boundary	test	true	10000	-	test	t1	9500	energy=n:3	energy lte n:3	ready
+case	unmet-lte	test	true	10000	-	test	t1	9500	energy=n:4	energy lte n:3	unmet
+case	ready-negative-number	test	true	10000	-	test	t1	9500	energy=n:-1	energy lte n:0	ready
+case	ready-decimal-boundary	test	true	10000	-	test	t1	9500	energy=n:2.5	energy gte n:2.5	ready
+case	unmet-ordering-operator-on-bool	test	true	10000	-	test	t1	9500	interactionPrompt=b:true	interactionPrompt gte b:true	unmet
+case	unmet-condition-kind-differs-from-value	test	true	10000	-	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq n:1	unmet
+case	unmet-idle-expected-false	test	true	10000	-	test	t1	9500	nativeIdle=b:true	nativeIdle eq b:false	unmet
+case	ready-all-conditions-hold	test	true	10000	-	test	t1	9500	interactionPrompt=b:true;navigation.arrived=s:pavilion;energy=n:5	interactionPrompt eq b:true;navigation.arrived eq s:pavilion;energy gte n:3	ready
+case	first-failure-unmet-before-unknown	test	true	10000	-	test	t1	9500	energy=n:5	energy eq n:9;navigation.arrived eq s:pavilion	unmet
+case	first-failure-unknown-before-unmet	test	true	10000	-	test	t1	9500	energy=n:5	navigation.arrived eq s:pavilion;energy eq n:9	unknown
+case	unknown-when-one-of-two-facts-is-missing	test	true	10000	-	test	t1	9500	interactionPrompt=b:true	interactionPrompt eq b:true;navigation.arrived eq s:pavilion	unknown
