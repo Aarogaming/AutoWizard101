@@ -552,6 +552,57 @@ unreadable. Still proposed: `PROP-ONE-MEMORY-TRUST-01`, seeds from the pack and 
 - "Human impulse gravitation" (11-26): the analogy's known failure, losing the goal, is guarded by
   `goal_deviation_limit` in `influence.rs`.
 
+## Run 9: aw101.gemini, L3 and L4
+
+Slice: 560 deduplicated owner messages in the Gemini chats (2026-09-24 to 12-08). I read all 392
+under 400 characters in full; the long ones are mostly pasted replies from other agents and were
+sampled. Checked at HEAD `a0b73e9a`.
+
+### P21. Rules in AGENTS.md rarely say who made them
+
+**L3/L4.** On 12-02 the owner disowned a rule an agent had cited as a constraint: "that rule was
+artificially generated and placed in agents. it's not a bad rule, but I did not make it or apply
+it". Gemini had cited two AGENTS.md rules in the reply before (agents must not launch games; only
+the coordinator advances workstreams). On 11-27 the owner found the reverse case: "you're doing the
+claude who what when where why and how, i was trying to get it to have maelstrom answer those
+questions as it worked, and now all of the agents are doing it". An owner idea for the runtime had
+become a reply format for agents.
+
+**Cross-check at HEAD.** Of 52 bullets in `AGENTS.md`, 4 name the owner and a date. The
+coordinator rule dates from the 11-12 snapshot commit `f6339c8e`, with no source. The 5W1H case is
+fixed: AGENTS.md now says the format is runtime telemetry, not a chat template.
+
+**L7.** Agents treat every AGENTS.md line as the owner's word, and the owner treats lines they did
+not write as optional. Without a source, neither can tell which is which.
+
+**Rung form.** Not a runtime decision; this is repository guidance (`RG-RULE-SOURCE-01`).
+
+### P22. The language rule names two languages; the owner means every non-Rust script
+
+**L3.** The owner raised a new non-Rust file four times: "new python?" (11-12), "i thought we
+were phasing out the C#" (11-30), "it looks like you added C# and python" (12-02), and ".ps1 ...
+that's a python script. did you make a new python script?" (12-07). A `.ps1` file is PowerShell,
+not Python, but the complaint is the same one.
+
+**Cross-check at HEAD.** Since the 12-03 rule, no `.py` or `.cs` file was added. Two `.ps1` files
+were (`scripts/prune_releases.ps1` and its test, `073de2a8`, 12-05), because the rule names only
+C# and Python. `xtask` checks no file language: `retired.rs` tracks removed paths, not new ones.
+Tracked today: 367 `.py`, 16 `.ps1`, 0 `.cs`.
+
+**L10.** A baseline that may only shrink is how GlassBox already holds unwrap and unsafe counts;
+the same ratchet fits file counts per language. It would fail a new script at commit time instead
+of in the owner's next review.
+
+### Dropped this run
+
+- "Audit / no stubs / only claim what is provable" (eight asks, 11-11 to 12-08): covered by
+  GlassBox, `RG-CLAIM-AT-HEAD-01` and the review-refine-wire rule.
+- "Why do I still see SQLite and serve?" (12-07, 12-08): already P17.
+- Name stutter (11-27, 12-02): six module files still repeat their crate's name, among them
+  `maelstrom_vm.rs` and `w101_game_pack.rs`. Renames touch files other agents are editing, and
+  clippy's `module_name_repetitions` lints items, not file names. Left for the owner's rename call
+  under `RG-NAMING-01`.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -563,6 +614,7 @@ Run 5: P15 as `PROP-BUILD-ADMIT-RUNG-01`, P16 as `PROP-CONTEXT-PROMOTION-01`.
 Run 6: P17 as `RG-CLAIM-AT-HEAD-01`.
 Run 7: P18 as `PROP-OWNER-ASK-01`.
 Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
+Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D row.
 
 ## Next runs
 
