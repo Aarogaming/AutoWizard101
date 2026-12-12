@@ -343,6 +343,66 @@ The owner on 11-27: "any movement command automatically removes idle". The fact 
 - "Pull combatants from the server side" (11-27) is settled by the owner's passive client-side
   decoding boundary in AGENTS.md.
 
+## Run 5: aw101.opencode, L3 and L8
+
+Read in full: 238 short owner messages of 293 (the rest are pasted agent reports). Cross-checked
+with L7 and L10, and against the code at HEAD.
+
+### P15. An ask answered by its opposite comes back
+
+**L3.** On 12-03 the owner asked for a W101 patch method that treats a new hash "as a convenience if
+we DON'T have to patch". The repository answered with the opposite, a strict pin that every new build
+must pass review against. On 12-11 the owner asked again, and then made it a rule: builds carry over
+unless a check finds something game-breaking. Eight days passed between the two asks, through an answer
+that read as delivered.
+
+**L7 cross-check, against my own code.** The carry engine that landed today decides inside modules.
+`screen_carry::judge` and `memory_carry::judge` return Carry or Hold, and the hosts write the
+admission. Pack files hold the numbers (`min_match`, the checks), but the decision is a module's.
+RG-DECIDE-IN-RUNGS-01 says otherwise.
+
+**Rung form.** The modules measure and publish: `/build#screen.min_score` (the lowest canary
+score), `/build#memory.checks_failed` (a count), and `/build#observed_is_pin`. A `build_carry`
+program admits the screen when `observed_is_pin` is set or `screen.min_score` ≥
+`/policy/build#screen_min_match`. It admits memory when the screen is admitted and
+`memory.checks_failed` is 0. The admission files become the coil's receipt.
+Engine gaps: publish those three tags, and a card that writes the admission receipt when the coil
+energises. The `judge` functions shrink to measurement.
+
+### P16. One context is not a qualification
+
+**L3.** The owner asked again and again for live, end-to-end qualification of what was built and
+never tested (11-17: record the front end and the back end and cross-compare them; 12-03: "built
+yet unqualified"). The Calibrate tier answers this for input bindings: `PROMOTE_AFTER_PASSES = 3`
+in `onboard_packet.rs`, so one pass can be luck.
+
+**L10 cross-check, from tonight.** Memory admission has no such count. The discovered W101 pose chain
+passed all 10 samples of `--memory-carry` in one zone. After one zone change it read ASCII text. The
+next discovery run shared none of the first run's 61 paths (6cb4fe1a, then its unbind). Three passes
+in a row would not have caught this either, if all three were in one zone. What counts is passes
+across distinct contexts.
+
+**Rung form.** It counts like `retry_lockout`, inverted. `Ctu` on
+`memory.{key}.context_passes` when a check passes and `/world#context_id` differs from the last
+pass's context. `Res` on any failed check. `Otl` on `memory.{key}.admitted` when the count reaches
+`/policy/memory#promote_after_contexts`. The same template serves `--discover-record --prior`:
+a path is proposed only after it survives a context change.
+Engine gaps: a game-neutral `/world#context_id` tag (zone where one is readable, else process start
+time or screen-classified scene), and the move of `PROMOTE_AFTER_PASSES` into pack policy, which
+`PROP-POLICY-SINGLE-SOURCE-01` already asks for.
+
+### Dropped this run (already built)
+
+- Navigation as direction weights with goal-keeping (11-26): `MaelstromNavigation/src/influence.rs`,
+  with a caller in `offline_platform_tools.rs`.
+- Spline paths and smoothing (11-26): `core_spline_path.rs`, compiled through `#[path]` in core.
+- Achievements as measurable intent (12-04): `achievement_constellation.rs`, `mc_achievement_ops.rs`.
+- Audit log as state snapshots (12-02): `docs/coordination/results/THIRD_PARTY_AUDIT_LOG.md`.
+- Risk meter from read-only to hooks (11-23): Detent 0–3 in `engine_profiler.rs`.
+- The repeated "give me a handoff for Codex": `docs/coordination/PIPELINE.md`.
+- A faux W101 server (12-04): it would emulate game traffic, which the boundary excludes. The offline
+  need is met by replay and `digital_twin.rs`.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -350,6 +410,7 @@ P2 as `PROP-LEASE-SUCCESSION-01`, P3 as `PROP-DEFERRED-INVESTIGATION-01`, and P1
 (pending the owner's call).
 Run 2: P7 as `PROP-HELD-READING-01`, P8 as `PROP-SCREEN-PRIOR-01`, P9 as `PROP-CHAIN-BLEND-01`,
 P10 as `PROP-LOOKAHEAD-01`, P11 as `PROP-READ-THE-MANUAL-01`, P12 as `PROP-TEST-EDIT-01` and `RG-MAINLOOP-01`.
+Run 5: P15 as `PROP-BUILD-ADMIT-RUNG-01`, P16 as `PROP-CONTEXT-PROMOTION-01`.
 
 ## Next runs
 

@@ -82,6 +82,24 @@ gates. This file holds what Claude's conversation and pattern reviews turn up:
 
 **Open, UI tree:** `w101_ui_tree_facts` accepts the caller's pin. Pass the observed build when it is screen-admitted, because node paths are build-stable. A missing or ambiguous node already yields no fact.
 
+### PROP-BUILD-ADMIT-RUNG-01: the build-carry decision moves into a rung
+
+Status: proposed (pattern P15). `screen_carry::judge` and `memory_carry::judge` decide Carry or Hold
+in modules. Instead they publish `/build#screen.min_score`, `/build#memory.checks_failed` and
+`/build#observed_is_pin`. A `build_carry` rung program compares them with
+`/policy/build#screen_min_match` and admits; a card writes the admission receipt. Acceptance: the
+same three live verdicts as today (10cf5895 screen carries, memory holds with no readable binding,
+other games hold) come from the program, and the modules keep no threshold.
+
+### PROP-CONTEXT-PROMOTION-01: memory bindings promote across contexts, not samples
+
+Status: proposed (pattern P16). Count passes per binding only when `/world#context_id` has changed
+since the last pass. Reset on any failure. Admit at `/policy/memory#promote_after_contexts`. Use the
+same rule for `--discover-record --prior` before it proposes a path. Evidence: the W101 pose chain
+passed 10 of 10 samples, then broke after one zone change (6cb4fe1a and its unbind). Acceptance: on
+replayed reports, a chain that dies at a zone change is never admitted, and one that survives three
+contexts is.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -125,3 +143,4 @@ gates. This file holds what Claude's conversation and pattern reviews turn up:
 | 2026-12-11 | — | Added `RG-SKELETON-FILLS-BLANKS-01`, `RG-ONE-REALITY-01`, the four-copy finding and `PROP-POLICY-SINGLE-SOURCE-01` |
 | 2026-12-11 | Codex `PROPOSED_CHANGES.md` "Reconciliation with the committed December harvest" | Complementary pair. Codex took the eight older rows as proposed and sharpened each acceptance test: hold on a look-alike screen, cancellation between lease release and acquire, and a borrowed scale stays a hypothesis. Run 3 restated the same eight in rung form and cites those tests. Codex's `PROP-PACKML-01` `Suspending` state complements `PROP-SESSION-KEEPALIVE-01`: PackML names the external wait, and the keepalive rung bounds it |
 | 2026-12-11 | Codex `PROP-UNIVERSAL-GOAL-01` (released) | Complementary pair. Codex built the verbs and the goal IR. `PROP-GOAL-NAMES-01` types the target with universal names, so the IR's last free-text field stops carrying game words. Not a duplicate |
+| 2026-12-11 | — | Pattern run 5 (aw101.opencode L3+L8) added `PROP-BUILD-ADMIT-RUNG-01` and `PROP-CONTEXT-PROMOTION-01`. Against `PROPOSED_CHANGES.md`: the second complements Codex's Calibrate graduation (`CalibrationTally`, `PROMOTE_AFTER_PASSES`), which counts input-binding passes in a row; this one counts memory-binding passes across contexts. Both rest on `PROP-POLICY-SINGLE-SOURCE-01` for the number. No duplicates. |
