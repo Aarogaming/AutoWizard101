@@ -2,7 +2,8 @@
 //!
 //! Authorized under `docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`:
 //! reads process PID, image path/SHA-256, and main module base address for an already
-//! selected HWND to feed `MemoryMapRegistry::validate_fresh_run` on every fresh attach.
+//! selected HWND to feed `MemoryMapRegistry::validate_fresh_run` on every fresh attach. It
+//! reports no memory blocks: block readability comes from the pack's memory profile.
 //! Performs zero memory writes, zero packet injection, and zero on-disk modifications.
 
 use maelstrom_core::data_service::ModuleRegistry;
@@ -135,7 +136,6 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
 
         let mut module_base: u64 = 0;
         let mut image_hash = String::new();
-        let mut image_size: u64 = 0;
 
         // SAFETY: `handle` is valid and owned by this function; all out-buffers have exact byte sizes
         // matching their Win32 structs, and `CloseHandle(handle)` runs before returning.
@@ -161,7 +161,6 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
                 .is_ok()
                 {
                     module_base = mod_info.lpBaseOfDll as usize as u64;
-                    image_size = u64::from(mod_info.SizeOfImage);
                 }
             }
 
@@ -232,24 +231,12 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
             return None;
         }
 
-        let observed_blocks = if module_base != 0 {
-            vec![
-                (
-                    "w101.ui_tree_root".to_string(),
-                    module_base,
-                    image_size & 0xFFFF_FFFF,
-                    !image_hash.is_empty(),
-                ),
-                (
-                    "w101.client_pose".to_string(),
-                    module_base,
-                    0x10,
-                    !image_hash.is_empty(),
-                ),
-            ]
-        } else {
-            Vec::new()
-        };
+        // No block observations. This probe reads process identity only; it does not know any
+        // game's memory layout, and it used to report fixed W101 blocks (`w101.client_pose` at
+        // module base + 0x10) as readable whenever a hash existed. Those were placeholders, not
+        // measured addresses, so the data server advertised a pose read that did not exist.
+        // Readable memory comes from the pack's memory profile and its admission, never here.
+        let observed_blocks = Vec::new();
 
         Some(ClientMemorySample {
             process_id: pid,
@@ -416,6 +403,29 @@ pub(crate) fn check_window_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a real attach now feeds the data server: process identity, no invented blocks. The
+    /// W101 pose must not appear as an active memory block, since no measured binding backs it.
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn an_identity_only_sample_advertises_no_w101_memory_block() {
+        let mut srv = crate::data_server::MaelstromDataServer::new_w101_default("");
+        let sample = ClientMemorySample {
+            process_id: 4242,
+            image_hash: "10cf5895".into(),
+            module_base: 0x7FF6_8662_0000,
+            observed_blocks: Vec::new(),
+        };
+        srv.validate_fresh_run(0.0, &sample);
+        let manifest = srv.memory_registry.manifest();
+        let active: Vec<&str> = manifest
+            .active_blocks
+            .iter()
+            .map(|b| b.block_id.as_str())
+            .collect();
+        assert!(!active.contains(&"w101.client_pose"), "{active:?}");
+        assert!(!active.contains(&"w101.ui_tree_root"), "{active:?}");
+    }
 
     #[test]
     fn recycled_hwnd_requires_rebinding_even_for_identical_executables() {

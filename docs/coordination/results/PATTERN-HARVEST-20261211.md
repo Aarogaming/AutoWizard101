@@ -522,8 +522,11 @@ this build?
 - `MemoryMapRegistry` in `maelstrom_vm.rs`, wired through `MaelstromDataServer` into
   `platform_runner`. `new_w101_default` seeds it with six placeholder descriptors, for example
   `w101.client_pose` at offset `0x10` and `w101.combat_hand` at `0x30`. These are not addresses.
-  On any hash mismatch, `validate_fresh_run` marks every block unreadable: the strict-pin behaviour
-  the owner replaced with build carry on 12-11.
+  On a hash mismatch, `validate_fresh_run` marks every block unreadable. That branch never runs in
+  production, because every production caller passes an empty expected hash. The live defect ran the
+  other way: `client_probe` reported `w101.client_pose` (module base + `0x10`) and
+  `w101.ui_tree_root` as observed and readable whenever a hash existed. So every attach advertised a
+  pose read backed by nothing, while the real binding was `Unbound`.
 - `VersionedBindingRegistry` in `mimicry.rs`, a rollback history. Its only callers are its own
   file, a re-export and `cross_game_mimicry_tests.rs`. It is named, not wired.
 
@@ -535,6 +538,12 @@ this build?
 admitted. `validate_fresh_run` reads its admission coil instead of comparing hashes. Its blocks come
 from the pack's `memory-bindings.json`, not from seeds in platform code (W101 facts belong in the
 pack). `VersionedBindingRegistry` becomes that file's status history, or retires.
+
+**Fixed 2026-12-12.** On the owner's go-ahead, `client_probe` no longer reports any memory
+block: it reads process identity only. A test pins that an identity-only sample leaves the W101 pose
+and UI-tree blocks out of the active manifest. The placeholder seeds in `data_server.rs` remain
+because another agent has uncommitted edits there; with no observation to match, they now stay
+unreadable. Still proposed: `PROP-ONE-MEMORY-TRUST-01`, seeds from the pack and one admission source.
 
 ### Dropped this run
 

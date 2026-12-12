@@ -125,8 +125,9 @@ no chain in the pack.
 
 Status: proposed (pattern P20). Three homes answer it today: `memory-bindings.json` status with
 admission receipts; `MemoryMapRegistry`, seeded by `MaelstromDataServer::new_w101_default` with six
-placeholder W101 descriptors and strict on any hash change; and `VersionedBindingRegistry`, which has
-no production caller. `validate_fresh_run` should read the `build_carry` admission coil
+placeholder W101 descriptors (its strict hash branch runs only in tests); and `VersionedBindingRegistry`,
+which has no production caller. **Fixed 2026-12-12:** `client_probe` invented W101 block observations, so
+every attach advertised a pose read. It now reports none, so those seeds stay unreadable. `validate_fresh_run` should read the `build_carry` admission coil
 (`PROP-BUILD-ADMIT-RUNG-01`), its blocks should come from the pack's bindings, and the seeds should
 leave platform code. Acceptance: one source decides; an admitted build keeps its readable blocks; no
 W101 offset is left in `crates/maelstrom-platform`.
