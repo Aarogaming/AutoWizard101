@@ -8,7 +8,7 @@
       "module": "WizardGraphicalClient.exe",
       "offsets": ["0x0332DCF8", "0xD30", "0x58"],
       "value_type": { "kind": "vec3_f32_le" },
-      "status": "Candidate",
+      "status": "Unbound",
       "bounds": { "min": -250000.0, "max": 250000.0 },
       "equality_fence": true
     },
@@ -16,7 +16,7 @@
       "module": "WizardGraphicalClient.exe",
       "offsets": ["0x0332DCF8", "0xD30", "0x6C"],
       "value_type": { "kind": "f32_le" },
-      "status": "Candidate",
+      "status": "Unbound",
       "bounds": { "min": -6.5, "max": 6.5 },
       "equality_fence": true
     },

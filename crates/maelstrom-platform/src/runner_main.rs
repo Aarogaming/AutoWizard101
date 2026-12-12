@@ -1803,6 +1803,56 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let module = scanner
                 .main_module()
                 .ok_or("main module range unavailable")?;
+            // Paths from earlier runs (--prior <report.json>, repeatable) that still land on a
+            // record matching the signature now. One run cannot tell a stable path from one
+            // through a reused object; a path that survives a zone change or restart can.
+            let hex = |v: &serde_json::Value| {
+                v.as_str()
+                    .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            };
+            let mut prior_alive = Vec::new();
+            let mut prior_total = 0usize;
+            for (i, flag) in args.iter().enumerate() {
+                if flag != "--prior" {
+                    continue;
+                }
+                let path = args.get(i + 1).ok_or("--prior needs a report path")?;
+                let prior: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(path)?)?;
+                for p in prior["paths"].as_array().into_iter().flatten() {
+                    prior_total += 1;
+                    let (Some(rva), Some(offsets)) = (
+                        hex(&p["rva"]),
+                        p["offsets"]
+                            .as_array()
+                            .map(|o| o.iter().filter_map(hex).collect::<Vec<u64>>()),
+                    ) else {
+                        continue;
+                    };
+                    let path = ms::PointerPath {
+                        rva,
+                        offsets,
+                        target: 0,
+                    };
+                    let Some(lands) = scanner.follow(module.0, &path) else {
+                        continue;
+                    };
+                    let mut rec = vec![0u8; sig.span() as usize];
+                    if scanner.read_into(lands, &mut rec) && sig.matches(&rec) {
+                        prior_alive.push(serde_json::json!({
+                            "binding_offsets": p["binding_offsets"].clone(),
+                            "lands": format!("0x{lands:X}"),
+                            "value": scanner.read_triple(lands + sig.value_at),
+                        }));
+                    }
+                }
+            }
+            if prior_total > 0 {
+                eprintln!(
+                    "discover: {} of {prior_total} prior paths still land on a matching record",
+                    prior_alive.len()
+                );
+            }
             let started = std::time::Instant::now();
             let found = scanner.find_records(&sig, 4096);
             eprintln!(
@@ -1905,7 +1955,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         break;
                     }
                 }
-                for path in ms::assemble_paths(&lv, module, 64) {
+                for path in ms::assemble_paths(&lv, module, 1024) {
                     let Some(lands) = scanner.follow(module.0, &path) else {
                         continue;
                     };
@@ -1937,6 +1987,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "moving": moving.iter().map(|a| format!("0x{a:X}")).collect::<Vec<_>>(),
                 "level_hits": level_hits,
                 "paths": paths_out,
+                "prior_paths_checked": prior_total,
+                "prior_paths_alive": prior_alive,
                 "records": summary,
             });
             println!("{}", serde_json::to_string_pretty(&report)?);

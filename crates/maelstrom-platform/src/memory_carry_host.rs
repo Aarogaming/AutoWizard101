@@ -250,9 +250,15 @@ mod tests {
         let ws = tmp.join("w101");
         std::fs::create_dir_all(&ws).unwrap();
         let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/w101");
-        for f in ["memory-bindings.json", POLICY_FILE] {
-            std::fs::copy(games.join(f), ws.join(f)).unwrap();
+        std::fs::copy(games.join(POLICY_FILE), ws.join(POLICY_FILE)).unwrap();
+        // The shipped player chains are Unbound until a stable path is found; judge them as
+        // Candidate here so the carry logic, not the pack's current status, is under test.
+        let bindings = std::fs::read_to_string(games.join("memory-bindings.json")).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_str(&bindings).unwrap();
+        for key in ["world.player.pose_xyz", "world.player.yaw_rad"] {
+            doc["bindings"][key]["status"] = "Candidate".into();
         }
+        std::fs::write(ws.join("memory-bindings.json"), doc.to_string()).unwrap();
         ws
     }
 

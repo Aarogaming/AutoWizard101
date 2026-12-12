@@ -396,8 +396,16 @@ mod tests {
     const NEW: &str = "10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4";
 
     fn profile() -> MemoryPlaneProfile {
+        // The shipped chains are Unbound until a stable path is found; the tests judge them
+        // as if pose and yaw were Candidate, keeping the zone chain Unbound.
         let raw = include_str!("../../../games/w101/memory-bindings.json");
-        MemoryPlaneProfile::from_json(raw).expect("w101 profile")
+        let mut profile = MemoryPlaneProfile::from_json(raw).expect("w101 profile");
+        for (key, spec) in profile.bindings.iter_mut() {
+            if key.as_str().starts_with("world.player.") {
+                spec.status = BindingStatus::Candidate;
+            }
+        }
+        profile
     }
 
     fn policy() -> MemoryCarryPolicy {
