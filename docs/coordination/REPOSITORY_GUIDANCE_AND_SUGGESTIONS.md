@@ -100,6 +100,17 @@ passed 10 of 10 samples, then broke after one zone change (6cb4fe1a and its unbi
 replayed reports, a chain that dies at a zone change is never admitted, and one that survives three
 contexts is.
 
+### PROP-OWNER-ASK-01: ask the player when they can answer, and wait for what you asked for
+
+Status: proposed (pattern P18). Requests to the owner ("walk now", "start a battle") become an
+`owner_ask` rung program. A request is shown only while `/world/player#obs.player.engaged` is off
+(the W101 pack fills it from `backend.combat.phase`). It completes when its own observation meets the
+pack's number, never because a timer ran out. It is dropped and recorded after
+`/policy/{domain}#ask_timeout_ms`. Safety prompts, the hard stop and takeover are never gated.
+Evidence: 3 owner complaints (11-17, 11-25) and 2 tonight (a fixed sampling window, and an ask during
+a battle). Acceptance: on a replayed session with a battle, no request shows during combat, and a
+walk request completes on measured travel.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -146,3 +157,4 @@ contexts is.
 | 2026-12-11 | Codex `PROP-UNIVERSAL-GOAL-01` (released) | Complementary pair. Codex built the verbs and the goal IR. `PROP-GOAL-NAMES-01` types the target with universal names, so the IR's last free-text field stops carrying game words. Not a duplicate |
 | 2026-12-11 | — | Pattern run 5 (aw101.opencode L3+L8) added `PROP-BUILD-ADMIT-RUNG-01` and `PROP-CONTEXT-PROMOTION-01`. Against `PROPOSED_CHANGES.md`: the second complements Codex's Calibrate graduation (`CalibrationTally`, `PROMOTE_AFTER_PASSES`), which counts input-binding passes in a row; this one counts memory-binding passes across contexts. Both rest on `PROP-POLICY-SINGLE-SOURCE-01` for the number. No duplicates. |
 | 2026-12-12 | — | Pattern run 6 (aw101.opencode L4+L7) added `RG-CLAIM-AT-HEAD-01`. Against `PROPOSED_CHANGES.md`: Codex lists `rusqlite` as wired (Group A, `ReplayIndexStore`), which matches HEAD and contradicts the 12-09 "eliminated" claim. No owner-gated wording remains there. No duplicates. |
+| 2026-12-12 | — | Pattern run 7 (aw101.opencode L1+L9) added `PROP-OWNER-ASK-01`. No match in `PROPOSED_CHANGES.md`. Its nearest rule is AGENTS.md's NORMAL-mode auto-resume (pause on focus loss or mouse movement, resume after quiet): that keeps Maelstrom from acting while the owner plays, and this keeps it from asking. Complementary, not a duplicate. |

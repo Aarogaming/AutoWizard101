@@ -447,6 +447,47 @@ Recorded as `RG-CLAIM-AT-HEAD-01`. Nothing here decides at runtime, so there is 
 - "Surface level" reports (11-29, 12-01): one-off depth complaints that changed nothing; RG-REPEAT-01
   already covers what to do when an ask repeats.
 
+## Run 7: aw101.opencode, L1 and L9
+
+This is the same slice as runs 5 and 6, read through the analogy and role-shift lenses. Cross-checked
+with L4 and against HEAD.
+
+### P18. Ask the player when they can answer, and wait for what you asked for
+
+**L9.** In this slice the owner is mostly a player, not an architect: "i'm doing boss battles and
+quests", "keep going, just don't interrupt my gameplay", "give me a question when you're ready to
+record battle, i'm just gonna play". A player needs asks that fit their play. Instead the agents
+asked for actions at fixed moments: "i didn't get a clear go ahead to start battle" (11-17), "i'm
+in combat right now, i have been for at least a minute" (11-17), "i'm doing a battle right now"
+(11-25).
+
+**L4 cross-check, from tonight.** The same failure happened twice in one session. Pose discovery
+asked for a walk in a fixed 30 s window ("that depends on exactly when you took the sample"), and
+then asked for another walk during a battle ("im in a battle, i can't do that right now"). The
+first was fixed by making discovery wait for motion (`--wait-s`): the ask became a condition to
+watch for, not a moment. The second has no fix. At HEAD nothing gates an ask to the owner on what
+the owner is doing, although the pack can see it: `backend.combat.phase` from
+`RootWindow/CombatPlanningWindow` in `games/w101/lexicon.json`.
+
+**Rung form: an `owner_ask` program.**
+- Rung 0: a pending request `/request/{domain}#pending` is shown, by energising
+  `/request/{domain}#shown`, only while `/world/player#obs.player.engaged` is off.
+- Rung 1: the request completes when its own observation meets the pack's number, for example pose
+  travel ≥ `/policy/{domain}#min_travel`. It never completes because a timer ran out.
+- Rung 2: a request still pending after `/policy/{domain}#ask_timeout_ms` is dropped and recorded,
+  never repeated mid-battle.
+
+Safety prompts, the hard stop and takeover are never gated. Engine gaps: a neutral
+`#obs.player.engaged` tag that the pack fills from its combat-phase sensor, and an overlay card that
+shows a request.
+
+### Dropped this run
+
+- "Like Google Maps" (11-26) is already worked through, analogue by analogue, in
+  `MaelstromNavigation/docs/NAVIGATION_STACK_AUDIT.md`. Replanning after recovery is in
+  `card_stack.rs`.
+- The architect, employer and contractor framing (12-02) is the authority model in AGENTS.md.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -456,6 +497,7 @@ Run 2: P7 as `PROP-HELD-READING-01`, P8 as `PROP-SCREEN-PRIOR-01`, P9 as `PROP-C
 P10 as `PROP-LOOKAHEAD-01`, P11 as `PROP-READ-THE-MANUAL-01`, P12 as `PROP-TEST-EDIT-01` and `RG-MAINLOOP-01`.
 Run 5: P15 as `PROP-BUILD-ADMIT-RUNG-01`, P16 as `PROP-CONTEXT-PROMOTION-01`.
 Run 6: P17 as `RG-CLAIM-AT-HEAD-01`.
+Run 7: P18 as `PROP-OWNER-ASK-01`.
 
 ## Next runs
 
