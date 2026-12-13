@@ -685,9 +685,17 @@ deck and Maelstrom's job deck share both words.
 hotbar (`/ui/hud/hotbar` in its lexicon). `RG-UNIVERSAL-NAMES-01` asks for a universal name for a
 game thing, and none exists for this one: `names.json` and `universal_name.rs` have no loadout.
 
-**Rung form.** "Deck" and "card" stay Maelstrom's job words. The game concept gets the universal
-name `loadout`, which each pack fills: W101's spell deck, Minecraft's hotbar. Renaming the W101
-types waits for files other agents are not editing.
+**Owner correction (2026-12-12).** The split above is wrong. "We apply cards as if we were
+gamify-ing reality, more or less reverse constructing tasks, items, execution chains, ideas, data
+sets, everything can be made into a card system if you follow the ontology and the internal
+language system." A card is the universal unit, not a word for one subsystem. A W101 spell card
+and a job card are both cards; a W101 deck and a Minecraft hotbar are both decks.
+
+**Revised form.** Keep "card" and "deck" everywhere. Each card names what it projects:
+its ontology primitive (`ontology.rs`: Entity, Affordance, Resource, Predicate and the rest) and
+its lexicon path, so a search filters by kind instead of by a second word. At HEAD the ontology
+has seven primitives and no card, and the card types (`card_stack.rs`, `DeckCardEntry`) do not
+say which primitive they project. That link is the gap.
 
 ### P26. The kernel compiles game achievement trees
 
@@ -772,7 +780,7 @@ Run 7: P18 as `PROP-OWNER-ASK-01`.
 Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
 Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D row.
 Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
-Run 11: P25 as `RG-LOADOUT-NAME-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
+Run 11: P25 as `RG-CARD-ONTOLOGY-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
 Run 12: P27 as `PROP-OBSERVE-ADVICE-01`.
 
 ## Next runs
