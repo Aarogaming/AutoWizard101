@@ -163,6 +163,33 @@ grades them against what the player did. Engine gap: an advice sink for card coi
 decision code. Acceptance: in replay under `Observe`, a program that would dispatch a card emits
 one advice record and no input, and the record is matched to the player's next action.
 
+### PROP-CARD-GENOME-01: one card template built from scalar primitives
+
+Status: proposed (owner vision, 2026-12-12). Anything describable (an action, an item, an effect,
+a task, a data set) is a card. A card is a combination of a few base primitives, each held as a
+scalar, plus the context, intent and scenario it is expressed in. Cards stack into higher-intent
+cards that are still cards, the way elements stack into chemistry and genes into an organism.
+The owner's analogy: the genome is the base code, epigenetics is the expression, Hox genes set
+how far it applies. Per `RG-NAMING-01` the analogy goes in docs and headers, and types are named
+for what they do.
+
+Template, one shape for every card:
+- **Make-up:** a scalar vector over primitive axes. The axes are the ontology's seven
+  (`ontology.rs`: Manifold, Entity, Affordance, Connector, Hazard/Field, Resource, Predicate) plus
+  attribute axes a pack declares (element, force such as gravity or time, state such as gas, ice
+  or plasma).
+- **Expression:** effect as a function of make-up and context (where, when, against what).
+- **Scope:** where the card may apply (which workspace, skeleton path, phase).
+- **Cost, stats, description, set:** the TCG face. A set groups cards (creatures, jobs, spells).
+- **Lineage:** which cards it was composed from, so any card traces to its primitives.
+
+At HEAD there are three unrelated card shapes: `game_card::Card` (its header says "Game-owned
+cards are immutable observations. Runtime job cards are separate authoring objects"),
+`executive_state::JobCardSpec` and `card_router::CardBindingSpec`. None names its primitives.
+First step: a shared make-up and lineage on all three, with the game/job split as a field, not
+a type. Acceptance: a W101 spell, a Minecraft item and a job card load into the one template,
+and a composed card lists the primitives it came from.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
