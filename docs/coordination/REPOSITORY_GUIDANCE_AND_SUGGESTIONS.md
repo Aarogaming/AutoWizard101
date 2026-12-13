@@ -190,6 +190,15 @@ First step: a shared make-up and lineage on all three, with the game/job split a
 a type. Acceptance: a W101 spell, a Minecraft item and a job card load into the one template,
 and a composed card lists the primitives it came from.
 
+### PROP-GENRE-PROGRAMS-01: minigames bind to neutral genre programs
+
+Status: proposed (pattern P28). The owner described W101 minigames as Flappy Bird, Dodge The
+Creeps and Candy Crush (11-26, 11-27). `evade_lane.json` already serves `games/dodge`, but no W101
+pack file binds to it, and W101 minigames live in bespoke code (`pet_dance.rs`, the uncalled
+`minigame_domain.rs`). Proposal: add neutral `interval_flap` and `match_grid` programs; the W101
+pack binds each minigame to genre programs with fill-ins. Acceptance: in replay, one W101
+minigame runs from a pack binding to a neutral program, with no W101 code in the decision.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -247,3 +256,4 @@ and a composed card lists the primitives it came from.
 | 2026-12-12 | — | Pattern run 10 (aw101.gemini L1+L2) added `PROP-QUIET-MONITOR-01` and `RG-FREEZE-BEFORE-RETIRE-01`. Against `PROPOSED_CHANGES.md`: the second generalizes the evidence gate of Codex's `PROP-RUST-UI-01` (C#/Rust parity tests before retiring `ProjectMaelstrom.exe`), which the 12-05 removal skipped. Complementary pair. The first has no match there; the closest is the `BoundedJitterPoller` cadence guard, which bounds jitter and does not skip sampling. No duplicates. |
 | 2026-12-12 | — | Pattern run 11 (aw101.gemini L6+L7) added `PROP-PACK-ACHIEVEMENTS-01` and `RG-LOADOUT-NAME-01` (replaced the same day by `RG-CARD-ONTOLOGY-01` on the owner's correction). Against `PROPOSED_CHANGES.md`: the first complements Codex's `PROP-MC-ACHIEVEMENT-OPERATIONS-01`, which builds Minecraft achievement operations; their track ids are what would move into `games/minecraft/achievements.json`. No match for the second. No duplicates. |
 | 2026-12-12 | — | Pattern run 12 (aw101.gemini L8+L9+L10, row complete) added `PROP-OBSERVE-ADVICE-01`. Against `PROPOSED_CHANGES.md`: complements Codex's parked `PROP-COPILOT-01`, which shares control and still names removed C# files (`OperationScheduler.cs`, `OverlayHudForm.cs`); this one takes no input. It reuses `PROP-SHADOW-01`'s comparison to grade the advice. No duplicates. |
+| 2026-12-12 | — | Pattern run 13 (aw101.claude L1+L2) added `PROP-GENRE-PROGRAMS-01`. No match in `PROPOSED_CHANGES.md`; it applies the owner's skeleton rule to minigames. No duplicates. |

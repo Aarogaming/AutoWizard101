@@ -767,6 +767,47 @@ the overlay and recorded like a dispatch receipt so it can be graded against wha
 - L10, "no point in raking your lawn in a hurricane" (11-29, tidy proposals after the
   brainstorm): the tidy happened; Codex folded the duplicates into C1–C3 on 12-01.
 
+## Run 13: aw101.claude, L1 and L2
+
+Slice: 360 owner messages in the Claude chats; the analogy-bearing ones read in full (the rest
+were read for runs 2 and 2b). Checked at HEAD `176b26e3`.
+
+### P28. A minigame is a known genre; bind it to the neutral program for that genre
+
+**L1.** The owner described W101 minigames by the games they resemble. 11-26: "it plays like a
+shooter verison of flappy bird. spam the up button at intervals to fly" and "skull riders will be
+like Dodge The Creeps but with the ability to protect yourself by shooting them". 11-27: "it's just
+like candy crush, right? ... many have made bots for it".
+
+**L2, the other way round.** If a minigame is a genre, the solver belongs to the genre, and each
+game's pack only fills in its screen, inputs and timings. That is the skeleton rule applied to
+play mechanics.
+
+**Cross-check at HEAD.** The pattern already works once. `programs/evade_lane.json` is a neutral
+rung program, and `games/dodge` binds to it through its lexicon and build specs. W101 does not
+use it: no W101 pack file names `evade_lane`, and its minigames live in bespoke code
+(`pet_dance.rs` in `maelstrom-fallback`; `minigame_domain.rs`, which its own header calls an
+unsourced draft that nothing outside its tests calls). There is no neutral program for an
+interval-tap flyer or a match-3 board.
+
+**L10.** A resemblance is not an identity: Skull Riders adds shooting, so it is `evade_lane` plus
+a fire rung, not `evade_lane` alone. The binding should be tested per minigame in replay before
+it is trusted.
+
+**Rung form.** Each genre is a neutral program (`evade_lane`, plus new `interval_flap` and
+`match_grid`). The W101 pack binds each minigame to one or more of them with fill-ins; nothing
+W101-specific is coded. Engine gaps: the two new genre programs, and any instruction they need
+that the ladder lacks (a grid-match search).
+
+### Dropped this run
+
+- "How does our Dealer handle recovery? You can't stop the game every time there's a hiccup"
+  (11-23): `RG-WAIT-01` and `PROP-SESSION-KEEPALIVE-01` (P13).
+- "an intent derived targetting system, like you'd see with FPS players" (12-10): the goal names
+  and universal targets of P14 carry it.
+- "minecraft just maps differently" (12-12): the skeleton's soft paths already let each pack
+  mount its own map shape.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -782,6 +823,7 @@ Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D
 Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
 Run 11: P25 as `RG-CARD-ONTOLOGY-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
 Run 12: P27 as `PROP-OBSERVE-ADVICE-01`.
+Run 13: P28 as `PROP-GENRE-PROGRAMS-01`.
 
 ## Next runs
 
