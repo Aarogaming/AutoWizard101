@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "w101-wait-for-quest-party",
+  "game_id": "wizard101",
+  "start_node": "wait-for-party",
+  "observation_only": true,
+  "timeout_ms": 0,
+  "max_actions": 0,
+  "pause_scenes": ["Loading", "Unknown"],
+  "nodes": [
+    {
+      "id": "wait-for-party",
+      "edges": [],
+      "complete_scene": "VerifiedPartyLanding"
+    }
+  ]
+}

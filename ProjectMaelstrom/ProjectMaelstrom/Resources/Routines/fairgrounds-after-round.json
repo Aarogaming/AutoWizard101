@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "fairgrounds-after-round",
+  "game_id": "wizard101",
+  "start_node": "outro",
+  "timeout_ms": 120000,
+  "max_actions": 8,
+  "pause_scenes": [
+    "Loading",
+    "Unknown"
+  ],
+  "nodes": [
+    {
+      "id": "outro",
+      "edges": [
+        {
+          "id": "outro-claim-rewards",
+          "scene": "Rewards",
+          "action_id": "fairgrounds.continue",
+          "expected_scenes": [
+            "PlayPage",
+            "Sigil"
+          ],
+          "next_node": "outro",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "outro-reopen-sigil",
+          "scene": "Sigil",
+          "action_id": "fairgrounds.open",
+          "expected_scenes": [
+            "Selector"
+          ],
+          "next_node": "outro",
+          "timeout_ms": 20000,
+          "requires_control": false
+        },
+        {
+          "id": "outro-select-tile",
+          "scene": "Selector",
+          "action_id": "fairgrounds.select-tile",
+          "expected_scenes": [
+            "PlayPage"
+          ],
+          "next_node": "outro",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "outro-close-board",
+          "scene": "Board",
+          "action_id": "fairgrounds.close",
+          "expected_scenes": [
+            "PlayPage",
+            "Rewards",
+            "Sigil"
+          ],
+          "next_node": "outro",
+          "timeout_ms": 30000,
+          "requires_control": true
+        }
+      ],
+      "complete_scene": "PlayPage"
+    }
+  ]
+}

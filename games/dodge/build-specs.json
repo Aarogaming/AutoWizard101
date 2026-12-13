@@ -1,0 +1,56 @@
+[
+  {
+    "spec_id": "dodge.bounded_survival.v1",
+    "schema_version": 1,
+    "workspace_id": "dodge",
+    "title": "Dodge the Creeps Bounded Survival Interval",
+    "materials": [],
+    "tools": [
+      "wasd_2d_evade"
+    ],
+    "phases": [
+      {
+        "phase_id": "observe_score",
+        "description": "Read active score HUD before selecting evasion vector",
+        "steps": [
+          {
+            "verb": "Observe",
+            "adapter_capability_id": "dodge.score_text",
+            "target_label": "hud.score"
+          }
+        ],
+        "postconditions": ["score_observed"]
+      },
+      {
+        "phase_id": "evade_lanes",
+        "description": "Execute bounded directional evasion steps and re-check score HUD",
+        "steps": [
+          {
+            "verb": "Navigate",
+            "adapter_capability_id": "MoveUp",
+            "target_label": "safe_lane_north"
+          },
+          {
+            "verb": "Navigate",
+            "adapter_capability_id": "MoveLeft",
+            "target_label": "safe_lane_west"
+          },
+          {
+            "verb": "Verify",
+            "adapter_capability_id": "dodge.score_text",
+            "target_label": "hud.score"
+          }
+        ],
+        "postconditions": ["survival_tick_verified"]
+      }
+    ],
+    "acceptance_predicates": ["survival_tick_verified"],
+    "failure_modes": [
+      {
+        "trigger_predicate": "round_ended_or_score_frozen",
+        "recovery_verb": "Escalate",
+        "rationale": "Yield to round-end review rather than continuing blind evasion inputs"
+      }
+    ]
+  }
+]

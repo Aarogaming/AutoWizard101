@@ -1,0 +1,48 @@
+{
+  "program_id": "retry_lockout",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "each new failure (round result -1) of the open activity counts once",
+      "contacts": [ { "Compare": { "tag": "/ui/minigame#obs.activity.result", "op": "Less", "threshold": -0.5 } } ],
+      "coils": [ { "Ctu": { "counter_tag": "{domain}.failures", "preset": 1000000000.0 } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "a success (round result +1) clears the failure count",
+      "contacts": [ { "Compare": { "tag": "/ui/minigame#obs.activity.result", "op": "Greater", "threshold": 0.5 } } ],
+      "coils": [ { "Res": { "counter_tag": "{domain}.failures" } } ]
+    },
+    {
+      "rung_index": 2,
+      "comment": "failures at the pack's retry cap lock the activity out",
+      "contacts": [ { "CompareTags": { "tag": "{domain}.failures.ACC", "op": "GreaterEqual", "other": "/policy/{domain}#max_retries" } } ],
+      "coils": [ { "Otl": { "tag": "{domain}.locked" } } ]
+    },
+    {
+      "rung_index": 3,
+      "comment": "time the lockout (preset is a one-day ceiling; the pack's cooldown ends it)",
+      "contacts": [ { "Xic": { "tag": "{domain}.locked" } } ],
+      "coils": [ { "Ton": { "timer_tag": "{domain}.cooldown", "preset_ms": 86400000.0, "accumulated_ms": 0.0 } } ]
+    },
+    {
+      "rung_index": 4,
+      "comment": "the pack's cooldown elapsed: unlock and start counting afresh",
+      "contacts": [
+        { "Xic": { "tag": "{domain}.locked" } },
+        { "CompareTags": { "tag": "{domain}.cooldown.ACC", "op": "GreaterEqual", "other": "/policy/{domain}#cooldown_ms" } }
+      ],
+      "coils": [ { "Otu": { "tag": "{domain}.locked" } }, { "Res": { "counter_tag": "{domain}.failures" } } ]
+    },
+    {
+      "rung_index": 5,
+      "comment": "not locked out and the pack allows any attempt: an attempt may start",
+      "contacts": [
+        { "Xio": { "tag": "{domain}.locked" } },
+        { "Compare": { "tag": "/policy/{domain}#max_retries", "op": "Greater", "threshold": 0.0 } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.attempt" } } ]
+    }
+  ],
+  "card_coils": [ { "coil_tag": "card.{domain}.attempt", "card_id": "attempt_activity", "fill_ins": {} } ]
+}

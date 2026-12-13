@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.policy.v1",
+  "combat_policy": {
+    "note": "Combat health floors as ratios of max health. Values carried over from the CombatOrchestratorConfig and CombatTurnEvaluator defaults, unqualified; incoming pressure is the evaluator's own threat estimate. heal_health_ratio and aoe_pips come from the w101_combat_scorer sidecar.",
+    "flee_health_ratio": 0.15,
+    "emergency_health_ratio": 0.20,
+    "pressured_health_ratio": 0.40,
+    "pressured_incoming_pressure": 6.0,
+    "heal_health_ratio": 0.35,
+    "aoe_pips": 4
+  },
+  "autopilot_policy": {
+    "note": "Quest autopilot gates. Ratios are of max health, mana and energy; distances are world units. Values carried over from the AutopilotPolicy defaults, unqualified.",
+    "low_health_ratio": 0.60,
+    "low_mana_ratio": 0.30,
+    "reagent_mob_safety_buffer": 15.0,
+    "cantrip_chest_max_distance": 150.0,
+    "side_activity_energy_ratio": 0.85
+  }
+}

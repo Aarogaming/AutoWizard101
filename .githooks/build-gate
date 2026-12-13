@@ -1,0 +1,39 @@
+#!/bin/sh
+# Prints the path of the commit gate, built from the sources committed at HEAD. Nothing in the shared
+# working tree is compiled, so another agent's half-written edit can neither block a commit nor change
+# what is checked. A build is reused until HEAD's gate sources, lockfile or toolchain change; a commit
+# that changes the gate is therefore checked by the gate before it, and tested as Rust like any other.
+set -e
+
+root=$(git rev-parse --show-toplevel)
+key=$(git -C "$root" rev-parse HEAD:crates/xtask HEAD:Cargo.toml HEAD:Cargo.lock \
+    HEAD:rust-toolchain.toml HEAD:.cargo/config.toml | git hash-object --stdin | cut -c1-16)
+
+cache="${MAELSTROM_GATE_CACHE:-${TMPDIR:-/tmp}/maelstrom-gate-bin}"
+suffix=""
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*)
+    cache=$(cygpath -m "$cache")
+    suffix=".exe"
+    ;;
+esac
+binary="$cache/$key$suffix"
+
+if [ ! -f "$binary" ]; then
+    # Short: cargo nests deeply under it, and the Windows linker stops at 260 characters.
+    work="$cache/b$$"
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/src"
+    echo "local gate: building the gate from HEAD $(git -C "$root" rev-parse --short HEAD)" >&2
+    git -C "$root" archive HEAD | (cd "$work/src" && tar -xmf -)
+    (
+        cd "$work/src"
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX RUSTUP_TOOLCHAIN
+        CARGO_TARGET_DIR="$work/target" cargo build --quiet --locked -p xtask --no-default-features
+    ) >&2
+    cp "$work/target/debug/xtask$suffix" "$binary.$$"
+    # Another commit may have published the same build first, and may be running it.
+    mv -f "$binary.$$" "$binary" 2>/dev/null || rm -f "$binary.$$"
+    [ -f "$binary" ]
+fi
+printf '%s\n' "$binary"

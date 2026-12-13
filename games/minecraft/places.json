@@ -1,0 +1,614 @@
+{
+  "biomes": [
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:bamboo_jungle"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:bamboo_jungle_hills"
+    },
+    {
+      "category": "biome",
+      "dimension": "nether",
+      "id": "minecraft:basalt_deltas"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:beach"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:birch_forest"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:birch_forest_hills"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:birch_forest_hills_mutated"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:birch_forest_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:cherry_grove"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:cold_beach"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:cold_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:cold_taiga"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:cold_taiga_hills"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:cold_taiga_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "nether",
+      "id": "minecraft:crimson_forest"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:dappled_forest"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_cold_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_dark"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_frozen_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_lukewarm_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:deep_warm_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:desert"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:desert_hills"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:desert_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:dripstone_caves"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:extreme_hills"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:extreme_hills_edge"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:extreme_hills_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:extreme_hills_plus_trees"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:extreme_hills_plus_trees_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:flower_forest"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:forest"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:forest_hills"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:frozen_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:frozen_peaks"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:frozen_river"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:grove"
+    },
+    {
+      "category": "biome",
+      "dimension": "nether",
+      "id": "minecraft:hell"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:ice_caves"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:ice_mountains"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:ice_plains"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:ice_plains_spikes"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:jagged_peaks"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:jungle"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:jungle_edge"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:jungle_edge_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:jungle_hills"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:jungle_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:legacy_frozen_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:lukewarm_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:lush_caves"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mangrove_swamp"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:meadow"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mega_taiga"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mega_taiga_hills"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa_bryce"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa_plateau"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa_plateau_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa_plateau_stone"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mesa_plateau_stone_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mushroom_island"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:mushroom_island_shore"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:pale_garden"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:plains"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:redwood_taiga_hills_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:redwood_taiga_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:river"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:roofed_forest"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:roofed_forest_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:savanna"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:savanna_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:savanna_plateau"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:savanna_plateau_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:snowy_slopes"
+    },
+    {
+      "category": "biome",
+      "dimension": "nether",
+      "id": "minecraft:soulsand_valley"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:stone_beach"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:stony_peaks"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:sulfur_caves"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:sunflower_plains"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:swampland"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:swampland_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:taiga"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:taiga_hills"
+    },
+    {
+      "category": "biome",
+      "id": "minecraft:taiga_mutated"
+    },
+    {
+      "category": "biome",
+      "dimension": "the_end",
+      "id": "minecraft:the_end"
+    },
+    {
+      "category": "biome",
+      "dimension": "overworld",
+      "id": "minecraft:warm_ocean"
+    },
+    {
+      "category": "biome",
+      "dimension": "nether",
+      "id": "minecraft:warped_forest"
+    }
+  ],
+  "dimensions": [
+    {
+      "category": "dimension",
+      "display_name": "Overworld",
+      "id": "overworld"
+    },
+    {
+      "category": "dimension",
+      "display_name": "Nether",
+      "id": "nether"
+    },
+    {
+      "category": "dimension",
+      "display_name": "The End",
+      "id": "the_end"
+    }
+  ],
+  "kind": "minecraft.places.v1",
+  "provenance": {
+    "biome_packs": [
+      [
+        "vanilla",
+        "8d8777e0c0c897cfd4657df03c44846426d195dce7bf40560389dd6af32b0e59"
+      ],
+      [
+        "vanilla_1.16",
+        "eb17983060d0b5c905268349581479736a972c4272863f66b640a188411b31be"
+      ],
+      [
+        "vanilla_1.18.0",
+        "7989fe02ee314aee4121c17f2a93cd74df2b13061637451efa27fdd8b236353f"
+      ],
+      [
+        "vanilla_1.19.0",
+        "d9b92d395d862315c65cbcbf4f3706b9d18a9726e0d634633d435456be748652"
+      ],
+      [
+        "vanilla_1.19.80",
+        "d57bda2ba3cc48b04f161255b8bce54bfdd5e5f24b10c807968a2e9a35f4cd95"
+      ],
+      [
+        "vanilla_1.20.0",
+        "0ec7e20b0b110acb806d608635104e188861c1852c7fe0fb4e0d8c9eb3a2b429"
+      ],
+      [
+        "vanilla_1.21.50",
+        "b3f61f070a7a554805c56c997ee1f6368458085ef87265bced6a4a9a82139b9a"
+      ],
+      [
+        "vanilla_1.21.80",
+        "171f8074cac399b72ae88555fac63950e0c4e9ade1e8914a38025f26f52591e6"
+      ],
+      [
+        "vanilla_1.21.90",
+        "587c79eb2b4d31fd083c5943d8ab44a59e75a8649260bc39a20d3cf6cfcc1079"
+      ],
+      [
+        "vanilla_1.21.100",
+        "9df4bd5a5cc02dd3b9393763b0ac75351cd46aabf730086e99591c0d690a73da"
+      ],
+      [
+        "vanilla_1.26.0",
+        "921ba9705484a2b07dae4c1fdfa3d10e4cbbcb4a90b54cfa39afe1fcc6f1b28b"
+      ],
+      [
+        "vanilla_1.26.30",
+        "34bc2b6e308a9631ff70ecb09796fa6a9f510ddbdcabd86e286c8368efe51181"
+      ],
+      [
+        "vanilla_1.26.50",
+        "53dbae3bf453c75045d75497a38f6344236be340c7a4ff60aed7c61c94e21f9a"
+      ],
+      [
+        "vanilla_1.26.70",
+        "5591717afc15949474a1f2c3c66757dd82233d139df8121a05b2fa173e8ec4c7"
+      ]
+    ],
+    "lang": "C:/XboxGames/Minecraft for Windows/Content/data\\resource_packs/vanilla/texts/en_US.lang",
+    "lang_sha256": "01987f8b08d520ae5432cb55ae7265cc57e3304ef18817b5d5bce78c3d3457b1",
+    "via": "bedrock_codex::compile_places_from_install"
+  },
+  "schema_version": 1,
+  "status": "Candidate",
+  "structures": [
+    {
+      "category": "structure",
+      "display_name": "End City",
+      "id": "end_city"
+    },
+    {
+      "category": "structure",
+      "display_name": "Nether Fortress",
+      "id": "fortress"
+    },
+    {
+      "category": "structure",
+      "display_name": "Woodland Mansion",
+      "id": "mansion"
+    },
+    {
+      "category": "structure",
+      "display_name": "Mineshaft",
+      "id": "mineshaft"
+    },
+    {
+      "category": "structure",
+      "display_name": "Ocean Monument",
+      "id": "monument"
+    },
+    {
+      "category": "structure",
+      "display_name": "Stronghold",
+      "id": "stronghold"
+    },
+    {
+      "category": "structure",
+      "display_name": "Temple",
+      "id": "temple"
+    },
+    {
+      "category": "structure",
+      "display_name": "Village",
+      "id": "village"
+    },
+    {
+      "category": "structure",
+      "display_name": "Shipwreck",
+      "id": "shipwreck"
+    },
+    {
+      "category": "structure",
+      "display_name": "Buried Treasure",
+      "id": "buried_treasure"
+    },
+    {
+      "category": "structure",
+      "display_name": "Ocean Ruins",
+      "id": "ruins"
+    },
+    {
+      "category": "structure",
+      "display_name": "Pillager Outpost",
+      "id": "pillager_outpost"
+    },
+    {
+      "category": "structure",
+      "display_name": "Bastion Remnant",
+      "id": "bastion_remnant"
+    },
+    {
+      "category": "structure",
+      "display_name": "Ruined Portal",
+      "id": "ruined_portal"
+    },
+    {
+      "category": "structure",
+      "display_name": "Trial Chambers",
+      "id": "trial_chambers"
+    },
+    {
+      "category": "structure",
+      "display_name": "Ancient City",
+      "id": "ancient_city"
+    },
+    {
+      "category": "structure",
+      "display_name": "Trail Ruins",
+      "id": "trail_ruins"
+    }
+  ]
+}

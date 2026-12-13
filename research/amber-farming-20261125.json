@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "title": "Amber farming research register (user-provided community guide, 2026-11-25)",
+  "status": "candidate-research-not-verified-not-actionable",
+  "source": {
+    "kind": "community",
+    "locator": "User-provided Amber farming guide with audit notes; Wizard101 forum/community reports and 2025-2026 patch reports cited by the author",
+    "retrievedOn": "2026-11-25",
+    "additionalLocator": "https://www.youtube.com/watch?v=dsb_PGKMjOw"
+  },
+  "auditNotes": [
+    "Jeweled Slopes is the correct dungeon name; 'Jagged Peaks' is a misnomer.",
+    "Gladiator Dimachaerus requires completing Mount Olympus and accepting the secret-boss side quest.",
+    "Cronus cheat: never hit without an active trap on him; 40% random trap interrupts.",
+    "Aquila Amber loot tables were overhauled in 2025-2026; drop reports conflict - sample 10 fights before committing time.",
+    "Sand Squid Tentacles are excluded from solo automation (chain-stun, Earthquake on heal)."
+  ],
+  "methods": [
+    {
+      "id": "colonel-orlov",
+      "name": "Colonel Orlov",
+      "location": "Jeweled Slopes, Polaris",
+      "uncertainty": "tentative",
+      "prerequisites": ["Progress Polaris to Jeweled Slopes", "Enter dungeon and engage first boss"],
+      "mechanics": ["17,860 HP boss + 3,200 HP minion", "Zero cheats", "Minion can cast Tower Shield", "Drops Amber"],
+      "counters": ["Shatter/Pierce TC to clear Tower Shield", "Fireblade/Sharpened/Elemental Blade, Potent Trap + Feint, enchanted Fire Dragon"],
+      "lootCaveat": "No verified drop rate in this repository."
+    },
+    {
+      "id": "gladiator-dimachaerus",
+      "name": "Gladiator Dimachaerus",
+      "location": "Mount Olympus, Aquila",
+      "uncertainty": "tentative",
+      "prerequisites": ["Complete Mount Olympus once", "Accept secret-boss side quest", "Hug left wall to avoid hallway mobs"],
+      "mechanics": ["Balance boss, 80% Balance resist", "Natural attack applies -75% weakness", "Enhanced Mana Burn (-4 pips)", "Enhanced Availing Hands (85 + 870)", "1 minion solo, 3 with 3+ wizards"],
+      "counters": ["Cleanse Charm TC (or Dark Pact/Empower) to strip weakness", "Backup Sun Serpent/Meteor Strike", "Flee/re-enter for first turn"],
+      "lootCaveat": "Aquila Amber rate disputed after 2025-2026 overhaul; sample first."
+    },
+    {
+      "id": "cronus",
+      "name": "Cronus",
+      "location": "Tartarus, Aquila",
+      "uncertainty": "disputed",
+      "prerequisites": ["Level 90+", "Enter Tartarus, turn immediately right"],
+      "mechanics": ["Never hit single-target or AoE without an active trap on Cronus", "Random 40% trap interrupts"],
+      "counters": ["Blade, trap/Feint, verify trap still present, enchanted Fire Dragon"],
+      "lootCaveat": "Conflicting 2025-2026 player reports on Amber rate; run a 10-fight sample first."
+    },
+    {
+      "id": "daily-castle-tours",
+      "name": "Daily Castle Tours circuit",
+      "location": "Blacksmith's Fjord Forge; Castaway's Bungalow; Everafter Village; Nomad's Camp; River Palace; Iron Sultan Statue",
+      "uncertainty": "tentative",
+      "prerequisites": ["Level 20+ for Forge", "One wizard per account per day", "Favorite houses or use decorated teleporter hub"],
+      "mechanics": ["Forge: 0-3 Amber typical, ultra-rare 25x", "Lost and Found box, Wishing Well, Dromel Merchant, secret-room Offering Plate, Iron Sultan Statue"],
+      "counters": ["Zero combat; funnel Amber to Shared Bank"],
+      "lootCaveat": "Ultra-rare 25x bundle not a reliable rate."
+    },
+    {
+      "id": "ultra-king-parsley",
+      "name": "Ultra King Parsley wilt-revive",
+      "location": "Housing garden",
+      "uncertainty": "tentative",
+      "prerequisites": ["Ultra seed from Rattlebones Master Duels (Lv 40+) or Aphrodite II", "King Parsley backup self-seeding"],
+      "mechanics": ["Wilt-revive does NOT use the Revive spell", "Let plant wilt (not die), tend normal needs to reset to Young", "Mature harvests drop Amber and occasional UKP seeds", "~6% re-seed odds at Elder; avoid Elder"],
+      "counters": ["Stop tending 1-2 harvests before Elder, leave house, return while wilting"],
+      "lootCaveat": "No verified yield number in this repository."
+    },
+    {
+      "id": "sand-squid-tentacles",
+      "name": "Sand Squid Tentacles (excluded)",
+      "location": "Atlantea",
+      "uncertainty": "documented",
+      "prerequisites": ["4-wizard Conviction setup for practical automation"],
+      "mechanics": ["4 boss drop rolls per fight", "Chain-stun", "Earthquake whenever healed"],
+      "counters": ["Excluded from solo automation"],
+      "lootCaveat": "Poor solo automation target; recorded as exclusion, not a plan."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.policy.v1",
+  "redstone_policy": {
+    "note": "Crop growth stage at which the redstone farm is flushed. Carried over from the mc_redstone_adapter sidecar (growth_stage 7), unqualified.",
+    "ready_growth_stage": 7
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "dataBorrow": {
+    "sequence": 7,
+    "transitionEpoch": 3,
+    "staleEpoch": 2,
+    "observedMs": 990.0,
+    "nowMs": 1000.0,
+    "maxStalenessMs": 5000,
+    "loading": false,
+    "grounded": true,
+    "location": "Commons",
+    "energyPercent": 85.0,
+    "energyRegenMonitorActive": true,
+    "canActFresh": true,
+    "canActStaleEpoch": false,
+    "canActStaleTime": false,
+    "canActLoading": false
+  },
+  "ipcLine": {
+    "schemaVersion": 1,
+    "command": "borrow",
+    "ok": true
+  },
+  "packManifest": {
+    "schemaVersion": 1,
+    "gameId": "generic-rpg",
+    "routes": [],
+    "anchors": [],
+    "capabilityNames": []
+  }
+}

@@ -10,9 +10,9 @@
 
 # Testing performed
 ```
-dotnet build ProjectMaelstrom/ProjectMaelstrom.sln -c Debug
-dotnet test ProjectMaelstrom/ProjectMaelstrom.sln -c Debug
-dotnet run --project MaelstromToolkit/MaelstromToolkit.csproj -- selftest
+cargo test --workspace --locked
+cargo xtask check
+cargo xtask gate --head --full
 ```
 - [ ] Ran the above commands
 - [ ] Additional checks (list):

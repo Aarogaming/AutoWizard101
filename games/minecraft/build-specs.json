@@ -1,0 +1,68 @@
+[
+  {
+    "spec_id": "mc.redstone_wheat_farm.v1",
+    "schema_version": 1,
+    "workspace_id": "minecraft",
+    "title": "Minecraft Semi-Auto Redstone Wheat Farm",
+    "materials": [
+      { "item_id": "minecraft:observer", "quantity": 2 },
+      { "item_id": "minecraft:dispenser", "quantity": 2 },
+      { "item_id": "minecraft:hopper", "quantity": 4 },
+      { "item_id": "minecraft:chest", "quantity": 2 },
+      { "item_id": "minecraft:redstone", "quantity": 8 }
+    ],
+    "tools": [
+      "diamond_hoe",
+      "water_bucket"
+    ],
+    "phases": [
+      {
+        "phase_id": "observe_vitals",
+        "description": "Verify hunger and health ratios before starting farm cycle",
+        "steps": [
+          {
+            "verb": "Observe",
+            "adapter_capability_id": "vital.hunger_ratio",
+            "target_label": "hud.hunger"
+          },
+          {
+            "verb": "Observe",
+            "adapter_capability_id": "vital.health_ratio",
+            "target_label": "hud.hearts"
+          }
+        ],
+        "postconditions": ["vitals_safe"]
+      },
+      {
+        "phase_id": "harvest_and_store",
+        "description": "Approach farm dispenser lever, trigger harvest pulse, and verify actionbar prompt",
+        "steps": [
+          {
+            "verb": "Navigate",
+            "adapter_capability_id": "MoveForward",
+            "target_label": "farm_control_lever"
+          },
+          {
+            "verb": "Manipulate",
+            "adapter_capability_id": "Interact",
+            "target_label": "farm_control_lever"
+          },
+          {
+            "verb": "Verify",
+            "adapter_capability_id": "hud.prompt_text",
+            "target_label": "hud.actionbar"
+          }
+        ],
+        "postconditions": ["wheat_harvest_triggered"]
+      }
+    ],
+    "acceptance_predicates": ["wheat_harvest_triggered"],
+    "failure_modes": [
+      {
+        "trigger_predicate": "hunger_below_threshold",
+        "recovery_verb": "Secure",
+        "rationale": "Eat from hotbar slot before continuing farm cycle"
+      }
+    ]
+  }
+]

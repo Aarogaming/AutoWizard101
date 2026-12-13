@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "samples": 10,
+  "interval_ms": 200,
+  "root_search_bytes": 262144,
+  "checks": {
+    "world.player.pose_xyz": [
+      { "kind": "non_zero" },
+      { "kind": "continuous", "max_step": 2000.0 }
+    ],
+    "world.player.yaw_rad": [
+      { "kind": "decodes" }
+    ],
+    "world.zone.path": [
+      { "kind": "path", "separator": "/", "min_segments": 2 },
+      { "kind": "stable" }
+    ]
+  }
+}

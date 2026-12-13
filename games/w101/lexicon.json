@@ -1,0 +1,601 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "pack_revision": "w101-v1.0.0",
+  "game_build_fingerprint": "10cf58951f433528657fbbdf4f4b3a172e8dbd6c0b3e1d1f9c15364e1bab0ac4",
+  "presets": [
+    "vital_hud",
+    "spatial_3d_zone",
+    "modal_slot_inventory",
+    "turn_tactical_arena",
+    "minigame_panel",
+    "session_select",
+    "resource_pools"
+  ],
+  "maelstrom_surface": {
+    "ui_mounts": [
+      {
+        "mount_id": "w101.minigame.round_result",
+        "skeleton_path": "/ui/minigame",
+        "widget_kind": "label",
+        "sensor_ref": "minigame.round_result",
+        "obs_label": "obs.activity.result"
+      },
+      {
+        "mount_id": "w101.res.energy",
+        "skeleton_path": "/ui/hud/resources/energy",
+        "widget_kind": "label",
+        "sensor_ref": "res.energy_amount",
+        "obs_label": "obs.res.amount"
+      },
+      {
+        "mount_id": "w101.res.gold",
+        "skeleton_path": "/ui/hud/resources/currency",
+        "widget_kind": "label",
+        "sensor_ref": "res.gold_amount",
+        "obs_label": "obs.res.amount"
+      },
+      {
+        "mount_id": "w101.arena.pips",
+        "skeleton_path": "/ui/arena/action_points",
+        "widget_kind": "label",
+        "sensor_ref": "combat.pips",
+        "obs_label": "obs.arena.action_points"
+      },
+      {
+        "mount_id": "w101.hud.health",
+        "skeleton_path": "/ui/hud/health",
+        "widget_kind": "bar",
+        "roi_ref": "hud.health",
+        "sensor_ref": "vital.health_ratio",
+        "obs_label": "obs.vital.health_ratio",
+        "extra_components": ["ui.state.visible"]
+      },
+      {
+        "mount_id": "w101.hud.mana",
+        "skeleton_path": "/ui/hud/secondary",
+        "widget_kind": "bar",
+        "roi_ref": "hud.mana",
+        "sensor_ref": "vital.mana_ratio",
+        "obs_label": "obs.vital.secondary_ratio",
+        "extra_components": ["ui.state.visible"]
+      },
+      {
+        "mount_id": "w101.hud.energy",
+        "skeleton_path": "/ui/hud/stamina",
+        "widget_kind": "bar",
+        "roi_ref": "fishing.energyOrb",
+        "sensor_ref": "vital.energy_ratio",
+        "obs_label": "obs.vital.stamina_ratio"
+      },
+      {
+        "mount_id": "w101.hud.interact_prompt",
+        "skeleton_path": "/ui/prompts/interact",
+        "widget_kind": "prompt",
+        "roi_ref": "hud.interactionPrompt",
+        "sensor_ref": "hud.prompt_text",
+        "obs_label": "obs.ui.prompt_text"
+      },
+      {
+        "mount_id": "w101.hud.quest_objective",
+        "skeleton_path": "/ui/prompts/objective",
+        "widget_kind": "label",
+        "roi_ref": "hud.questObjective",
+        "sensor_ref": "quest.objective",
+        "obs_label": "obs.ui.objective_text"
+      },
+      {
+        "mount_id": "w101.modal.spellbook_grid",
+        "skeleton_path": "/ui/modals/primary_window/slot_grid",
+        "widget_kind": "slot",
+        "roi_ref": "spellbook.deckGrid",
+        "obs_label": "obs.ui.modal_open"
+      },
+      {
+        "mount_id": "w101.spellbook.archmastery",
+        "skeleton_path": "/ui/hud/resources/special",
+        "widget_kind": "bar",
+        "roi_ref": "spellbook.archmasteryStrip",
+        "obs_label": "obs.res.special_ratio"
+      },
+      {
+        "mount_id": "w101.session.slots",
+        "skeleton_path": "/ui/session_select/slots",
+        "widget_kind": "list",
+        "roi_ref": "characterSelect.slotCenters"
+      },
+      {
+        "mount_id": "w101.session.play",
+        "skeleton_path": "/ui/session_select/confirm",
+        "widget_kind": "button",
+        "roi_ref": "characterSelect.playButton"
+      }
+    ],
+    "action_mounts": [
+      {
+        "binding_ref": "FleeDuel",
+        "verb": "Secure",
+        "act_label": "act.secure.evade_or_retreat",
+        "target_skeleton_path": "/world/active_zone/duel_arena",
+        "status": "Provisional",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "CastSpellCard",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/world/active_zone/duel_arena",
+        "status": "Provisional",
+        "provenance": "EmpiricalLiveObservation",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "UsePotion",
+        "verb": "Secure",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/hud/health",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "SkipPetSnack",
+        "verb": "Communicate",
+        "act_label": "act.communicate.dismiss_modal",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "PlayPetDance",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "PlaySilverChest",
+        "verb": "Acquire",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/minigame",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "CastGardenSpell",
+        "verb": "PrepareSite",
+        "act_label": "act.manipulate.primary_use",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Provisional",
+        "provenance": "ManualSeed",
+        "reversibility": "Costly"
+      },
+      {
+        "binding_ref": "MoveForward",
+        "verb": "Navigate",
+        "act_label": "act.navigate.forward",
+        "target_skeleton_path": "/world/active_zone/player",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "Interact",
+        "verb": "Manipulate",
+        "act_label": "act.manipulate.interact",
+        "target_skeleton_path": "/ui/prompts/interact",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "CastOrCatch",
+        "verb": "Acquire",
+        "act_label": "act.manipulate.cast_or_catch",
+        "target_skeleton_path": "/world/active_zone/affordances",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "DismissModal",
+        "verb": "Communicate",
+        "act_label": "act.communicate.dismiss_modal",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "ToggleSpellbook",
+        "verb": "PrepareTool",
+        "act_label": "act.manipulate.open_inventory",
+        "target_skeleton_path": "/ui/modals/primary_window",
+        "status": "Verified",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      },
+      {
+        "binding_ref": "AdvanceDialoguePage",
+        "verb": "Communicate",
+        "act_label": "act.communicate.advance_dialogue",
+        "target_skeleton_path": "/ui/modals/confirm_dialog",
+        "status": "Candidate",
+        "provenance": "ManualSeed",
+        "reversibility": "Reversible"
+      }
+    ]
+  },
+  "marionette_process": {
+    "mode": "memory_and_ui_tree",
+    "backend_mounts": [
+      {
+        "mount_id": "w101.mem.player_pose",
+        "skeleton_path": "/world/active_zone/player",
+        "channel": {
+          "kind": "memory_binding",
+          "binding_key": "world.player.pose_xyz"
+        },
+        "observation_key": "world.player.pose_xyz",
+        "backend_label": "backend.spatial.pose3d",
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "w101.mem.player_yaw",
+        "skeleton_path": "/world/active_zone/player",
+        "channel": {
+          "kind": "memory_binding",
+          "binding_key": "world.player.yaw_rad"
+        },
+        "observation_key": "world.player.yaw_rad",
+        "backend_label": "backend.spatial.yaw_rad",
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "w101.mem.zone_path",
+        "skeleton_path": "/world/active_zone",
+        "channel": {
+          "kind": "memory_binding",
+          "binding_key": "world.zone.path"
+        },
+        "observation_key": "world.zone.path",
+        "backend_label": "backend.world.zone_id",
+        "status": "Candidate",
+        "provenance": "EmpiricalLiveObservation"
+      },
+      {
+        "mount_id": "w101.ui_tree.health_globe",
+        "skeleton_path": "/ui/hud/health",
+        "channel": {
+          "kind": "engine_ui_tree",
+          "window_path": "RootWindow/HUD/HealthGlobe"
+        },
+        "observation_key": "backend.vital.health_ratio",
+        "backend_label": "backend.vital.health_ratio",
+        "agreement_tolerance": 0.05,
+        "status": "Candidate",
+        "provenance": "StaticWadExtract"
+      },
+      {
+        "mount_id": "w101.ui_tree.mana_globe",
+        "skeleton_path": "/ui/hud/secondary",
+        "channel": {
+          "kind": "engine_ui_tree",
+          "window_path": "RootWindow/HUD/ManaGlobe"
+        },
+        "observation_key": "backend.vital.secondary_ratio",
+        "backend_label": "backend.vital.secondary_ratio",
+        "agreement_tolerance": 0.05,
+        "status": "Candidate",
+        "provenance": "StaticWadExtract"
+      },
+      {
+        "mount_id": "w101.ui_tree.spellbook_window",
+        "skeleton_path": "/ui/modals/primary_window",
+        "channel": {
+          "kind": "engine_ui_tree",
+          "window_path": "RootWindow/SpellbookPage"
+        },
+        "observation_key": "backend.ui.window_visible",
+        "backend_label": "backend.ui.window_visible",
+        "status": "Candidate",
+        "provenance": "StaticWadExtract"
+      },
+      {
+        "mount_id": "w101.ui_tree.duel_circle",
+        "skeleton_path": "/world/active_zone/duel_arena",
+        "channel": {
+          "kind": "engine_ui_tree",
+          "window_path": "RootWindow/CombatPlanningWindow"
+        },
+        "observation_key": "backend.combat.phase",
+        "backend_label": "backend.combat.phase",
+        "status": "Candidate",
+        "provenance": "StaticWadExtract"
+      }
+    ]
+  },
+  "archetypes": {
+    "w101:high_loremagus": {
+      "parent_skeleton_path": "/world/active_zone/duel_arena/hostiles",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.boss",
+        "reality.affordance.interactable"
+      ],
+      "properties": {
+        "knowledge.prop.element_or_school": {
+          "kind": "text",
+          "data": "Balance"
+        }
+      },
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "font_of_weakness_minion",
+          "components": ["reality.entity.hostile", "reality.tier.mob"]
+        }
+      ]
+    },
+    "w101:enemy-variant-924": {
+      "parent_skeleton_path": "/world/active_zone/occupants",
+      "components": [
+        "reality.entity.hostile",
+        "reality.tier.mob",
+        "reality.affordance.interactable"
+      ],
+      "properties": {
+        "knowledge.prop.variant_code": {
+          "kind": "int",
+          "data": 924
+        },
+        "knowledge.prop.element_or_school": {
+          "kind": "text",
+          "data": "Death"
+        }
+      },
+      "status": "Candidate",
+      "provenance": "StaticWadExtract",
+      "children": [
+        {
+          "segment": "street_aggro_volume",
+          "components": ["reality.hazard.aoe"]
+        }
+      ]
+    },
+    "w101:stacked_garden_plot": {
+      "parent_skeleton_path": "/world/active_zone/affordances",
+      "components": [
+        "reality.affordance.harvestable",
+        "reality.affordance.interactable"
+      ],
+      "properties": {
+        "knowledge.prop.stack_limit": {
+          "kind": "int",
+          "data": 69
+        }
+      },
+      "status": "Verified",
+      "provenance": "ManualSeed"
+    },
+    "w101:ui_pet_games": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "petGames.board" },
+        { "segment": "skip_snack_button", "components": ["ui.widget.button", "ui.state.interactive"], "widget_kind": "button", "roi_ref": "petGames.skipSnackButton" },
+        { "segment": "feed_snack_keep_out", "components": ["ui.widget.button"], "widget_kind": "button", "roi_ref": "petGames.feedSnackButton", "keep_out": true }
+      ]
+    },
+    "w101:ui_silver_chest": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "silverChest.board" },
+        { "segment": "catch_playfield", "components": ["ui.widget.grid"], "roi_ref": "silverChest.catchPlayfield" },
+        { "segment": "reward_area", "components": ["ui.widget.label"], "widget_kind": "label", "roi_ref": "silverChest.rewardArea" }
+      ]
+    },
+    "w101:ui_fairgrounds": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "board", "components": ["ui.widget.grid"], "roi_ref": "fairgrounds.board" },
+        { "segment": "prompt_banner", "components": ["ui.widget.prompt"], "widget_kind": "prompt", "roi_ref": "fairgrounds.promptBanner" }
+      ]
+    },
+    "w101:ui_fishing_panel": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "lure_slot", "components": ["ui.widget.slot", "ui.state.interactive"], "widget_kind": "slot", "roi_ref": "fishing.lureHotbarSlot0" },
+        { "segment": "pond_scan_area", "components": ["ui.widget.grid"], "roi_ref": "fishing.pondScanArea" },
+        { "segment": "reward_dismiss", "components": ["ui.widget.button", "ui.state.interactive"], "widget_kind": "button", "roi_ref": "fishing.rewardDismissArea" }
+      ]
+    },
+    "w101:ui_garden_panel": {
+      "parent_skeleton_path": "/ui/minigame",
+      "components": ["ui.layer.minigame"],
+      "status": "Candidate",
+      "provenance": "ManualSeed",
+      "children": [
+        { "segment": "progress_bar", "components": ["ui.widget.bar"], "widget_kind": "bar", "roi_ref": "gardenCanary.progressBarRoi" },
+        { "segment": "need_badges", "components": ["ui.widget.list"], "widget_kind": "list", "roi_ref": "gardenCanary.needBadgeStripRoi" }
+      ]
+    },
+    "w101:ui_backpack_subtree": {
+      "parent_skeleton_path": "/ui/modals/primary_window",
+      "components": ["ui.layer.modals", "ui.widget.list"],
+      "widget_kind": "list",
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "children": [
+        {
+          "segment": "item_list",
+          "components": ["ui.widget.list", "ui.state.interactive"],
+          "widget_kind": "list",
+          "roi_ref": "backpack.itemListArea"
+        },
+        {
+          "segment": "equip_button",
+          "components": ["ui.widget.button", "ui.state.interactive"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.equipButton"
+        },
+        {
+          "segment": "lock_button",
+          "components": ["ui.widget.button", "ui.state.interactive"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.lockButton"
+        },
+        {
+          "segment": "gold_sink_buy_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.goldSinkBuyButton",
+          "keep_out": true
+        },
+        {
+          "segment": "move_to_bank_button",
+          "components": ["ui.widget.button", "ui.state.interactive"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.moveToBankButton"
+        },
+        {
+          "segment": "quick_sell_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.quickSellButton",
+          "keep_out": true
+        },
+        {
+          "segment": "bazaar_sell_keep_out",
+          "components": ["ui.widget.button"],
+          "widget_kind": "button",
+          "roi_ref": "backpack.bazaarSellButton",
+          "keep_out": true
+        }
+      ]
+    }
+  },
+  "verb_bindings": {
+    "Observe": ["vital.health_ratio", "vital.mana_ratio", "vital.energy_ratio"],
+    "Navigate": ["MoveForward", "NavigateToAnchor", "FollowQuestArrow"],
+    "Manipulate": ["Interact"],
+    "Acquire": ["Interact", "CastOrCatch"],
+    "PrepareTool": ["ToggleSpellbook"],
+    "Communicate": ["DismissModal", "AdvanceDialoguePage", "AcceptQuestOffer", "CompleteQuestTurnIn"],
+    "Verify": ["hud.prompt_text", "quest.objective"]
+  },
+  "deferred_mounts": {
+    "file:memory-carry.json": "Build carry-over checks for memory bindings, read by the host after the screen is admitted; admission evidence, not game facts.",
+    "file:record-signatures.json": "Record layouts the passive discovery command matches in client memory; a sourced hypothesis that a live run must confirm, not game facts.",
+    "file:screen-carry.json": "Build carry-over canaries read by the onboarding host when the executable changes; screen-admission evidence, not game facts.",
+    "roi:characterSelect.footer": "Footer text under the character list; no neutral reader uses it yet.",
+    "file:calib.json": "Calibration read by the adapter sensors, not facts.",
+    "file:decks.json": "Card procedures read by mpck_tools; cards stay outside the skeleton.",
+    "file:hud-calib.json": "ROI layouts, audited region by region: each roi:<section.key> reaches a ui_mount or archetype roi_ref or is deferred.",
+    "file:navigation-destinations.json": "One prompt destination observed on build 12fe6958, which is not reviewed; mounts under /knowledge/topology once that build clears."
+  },
+  "condition_mounts": [
+    {
+      "mount_id": "w101.primitives",
+      "source": "primitives.json",
+      "records": "/primitives",
+      "flags": { "interactionPrompt": "/ui/prompts/interact#obs.ui.prompt_text.present" },
+      "status": "Candidate"
+    }
+  ],
+  "rung_programs": [
+    { "program": "vitals_recovery" },
+    { "program": "retry_lockout", "params": { "domain": "silver_chest" } },
+    { "program": "resource_reserve", "params": { "domain": "gardening", "pool": "energy" } },
+    { "program": "resource_reserve", "params": { "domain": "fishing", "pool": "energy" } },
+    { "program": "resource_reserve", "params": { "domain": "bazaar", "pool": "currency" } },
+    { "program": "resource_cap", "params": { "domain": "bazaar", "pool": "currency" } },
+    { "program": "vitals_exit", "params": { "domain": "combat" } },
+    { "program": "vitals_ready", "params": { "domain": "autopilot" } },
+    { "program": "vitals_ready", "params": { "domain": "progression" } },
+    { "program": "turn_priority", "params": { "domain": "combat" } },
+    { "program": "resource_reserve", "params": { "domain": "garden_sweep", "pool": "energy" } },
+    { "program": "goal_count_exit", "params": { "domain": "pet_dance" } }
+  ],
+  "card_bindings": {
+    "card.recover_health": { "function": "UsePotion" },
+    "card.recover_secondary": { "function": "UsePotion" },
+    "card.silver_chest.attempt": { "function": "PlaySilverChest" },
+    "card.gardening.spend": { "function": "CastGardenSpell" },
+    "card.garden_sweep.spend": { "function": "CastGardenSpell" },
+    "card.fishing.spend": { "function": "CastOrCatch" },
+    "card.bazaar.spend": { "unbound": "The pack marks the bazaar controls keep_out; buying stays manual." },
+    "card.bazaar.gather": { "unbound": "The pack marks the bazaar sell control keep_out; selling stays manual." },
+    "card.combat.exit": { "function": "FleeDuel" },
+    "card.combat.heal": { "function": "CastSpellCard" },
+    "card.combat.aoe": { "function": "CastSpellCard" },
+    "card.combat.basic": { "function": "CastSpellCard" },
+    "card.autopilot.proceed": { "unbound": "A gate on the quest routine, which owns its own inputs; nothing to press." },
+    "card.progression.proceed": { "unbound": "A gate on the progression routine, which owns its own inputs; nothing to press." },
+    "card.pet_dance.continue": { "function": "PlayPetDance" },
+    "card.pet_dance.exit": { "function": "SkipPetSnack" }
+  },
+  "policy_mounts": [
+    { "mount_id": "w101.policy.progression", "source": "vitals_policy.json", "object": "/progression_policy", "domain": "progression", "rename": { "min_safe_health_ratio": "ready_health_ratio", "min_safe_mana_ratio": "ready_secondary_ratio" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.garden_sweep", "source": "activity_policy.json", "object": "/garden_sweep_policy", "domain": "garden_sweep", "rename": { "min_energy": "min_reserve" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.pet_dance", "source": "activity_policy.json", "object": "/pet_dance_policy", "domain": "pet_dance", "rename": { "max_xp_rounds_won": "target_count" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.combat", "source": "combat_policy.json", "object": "/combat_policy", "domain": "combat", "rename": { "flee_health_ratio": "exit_health_ratio" , "aoe_pips": "aoe_action_points" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.autopilot", "source": "combat_policy.json", "object": "/autopilot_policy", "domain": "autopilot", "rename": { "low_health_ratio": "ready_health_ratio", "low_mana_ratio": "ready_secondary_ratio" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.fishing", "source": "fishing_catalog.json", "object": "/fishing_policy", "domain": "fishing", "rename": { "min_energy_reserve": "min_reserve" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.vitals", "source": "vitals_policy.json", "object": "/vitals_policy", "domain": "vitals", "status": "Candidate" },
+    { "mount_id": "w101.policy.gardening", "source": "gardening_and_bazaar_catalog.json", "object": "/gardening_policy", "domain": "gardening", "rename": { "min_energy_reserve": "min_reserve" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.bazaar", "source": "gardening_and_bazaar_catalog.json", "object": "/bazaar_policy", "domain": "bazaar", "rename": { "min_gold_reserve": "min_reserve", "max_gold_cap": "max_cap" }, "status": "Candidate" },
+    { "mount_id": "w101.policy.silver_chest", "source": "pet_and_chest_catalog.json", "object": "/silver_chest_policy", "domain": "silver_chest", "status": "Candidate" }
+  ],
+  "activity_mounts": [
+    { "mount_id": "w101.activities", "source": "activity_catalog.json", "records": "/activities", "shape": "kernel_specs", "status": "Candidate" },
+    { "mount_id": "w101.build_specs", "source": "build-specs.json", "records": "", "shape": "build_specs", "status": "Candidate" }
+  ],
+  "knowledge_mounts": [
+    { "mount_id": "w101.topology.regions", "source": "world_topology.json", "records": "/zones", "id_fields": ["zone_id"], "path": "/knowledge/topology/regions", "status": "Candidate",
+      "fields": { "display_name": "knowledge.prop.display_name", "world": "knowledge.rel.part_of", "aliases": "knowledge.prop.aliases", "is_safe_hub": "knowledge.prop.is_safe_hub" } },
+    { "mount_id": "w101.topology.links", "source": "world_topology.json", "records": "/links", "id_fields": ["from_zone", "to_zone"], "path": "/knowledge/topology/links", "status": "Candidate",
+      "fields": { "from_zone": "knowledge.rel.links_from", "to_zone": "knowledge.rel.links_to", "transition_kind": "knowledge.prop.transition_kind", "cost": "knowledge.prop.travel_cost" } },
+    { "mount_id": "w101.topology.anchors", "source": "world_topology.json", "records": "/anchors", "id_fields": ["anchor_id"], "path": "/knowledge/topology/anchors", "status": "Candidate",
+      "fields": { "name": "knowledge.prop.display_name", "aliases": "knowledge.prop.aliases", "zone": "knowledge.rel.located_in_zone", "x,y,z": "knowledge.prop.position" } },
+    { "mount_id": "w101.quest.wizard_city", "source": "quest_anchors.json", "records": "/wizard_city_starter", "id_fields": ["name"], "path": "/knowledge/topology/quest_anchors", "status": "Candidate",
+      "fields": { "name": "knowledge.prop.display_name", "zone": "knowledge.rel.located_in_zone", "x,y,z": "knowledge.prop.position" } },
+    { "mount_id": "w101.quest.olde_town", "source": "quest_anchors.json", "records": "/olde_town_and_triton", "id_fields": ["name"], "path": "/knowledge/topology/quest_anchors", "status": "Candidate",
+      "fields": { "name": "knowledge.prop.display_name", "zone": "knowledge.rel.located_in_zone", "x,y,z": "knowledge.prop.position" } },
+    { "mount_id": "w101.quest.portals", "source": "quest_anchors.json", "records": "/zone_portals", "id_fields": ["portal_id"], "path": "/knowledge/topology/portals", "status": "Candidate",
+      "fields": { "anchor.name": "knowledge.prop.display_name", "anchor.zone": "knowledge.rel.located_in_zone", "anchor.x,anchor.y,anchor.z": "knowledge.prop.position" } },
+    { "mount_id": "w101.combat.affinity", "source": "combat_knowledge.json", "records": "/school_affinities", "id_fields": ["attack_school", "target_school"], "path": "/knowledge/affinity_matrix", "status": "Candidate",
+      "fields": { "attack_school": "knowledge.rel.attacker_kind", "target_school": "knowledge.rel.defender_kind", "resist": "knowledge.prop.multiplier" } },
+    { "mount_id": "w101.combat.spell_rules", "source": "combat_knowledge.json", "records": "/spell_rules", "id_fields": ["spell_name"], "path": "/knowledge/modifiers/spell_rules", "status": "Candidate",
+      "fields": { "prism_from_school": "knowledge.prop.element_or_school", "converts_to_school": "knowledge.rel.converts_to", "source_group": "knowledge.prop.category" } },
+    { "mount_id": "w101.pets.talents", "source": "pet_talents.json", "records": "/talents", "id_fields": ["name"], "path": "/knowledge/modifiers/pet_talents", "status": "Candidate",
+      "fields": { "kind": "knowledge.prop.category", "school": "knowledge.prop.element_or_school", "modifier": "knowledge.prop.multiplier" } },
+    { "mount_id": "w101.fishing.spells", "source": "fishing_catalog.json", "records": "/spells", "id_fields": ["name"], "path": "/knowledge/abilities/fishing", "status": "Candidate",
+      "fields": { "energy_cost": "knowledge.prop.resource_cost", "kind.Lure.school": "knowledge.prop.element_or_school" } },
+    { "mount_id": "w101.garden.spells", "source": "gardening_and_bazaar_catalog.json", "records": "/default_spells", "id_fields": ["spell_id"], "path": "/knowledge/abilities/gardening", "status": "Candidate",
+      "fields": { "name": "knowledge.prop.display_name", "energy_cost": "knowledge.prop.resource_cost", "target_need": "knowledge.prop.category" } },
+    { "mount_id": "w101.bosses.lore_keys", "source": "intents.json", "records": "/lore_key_sources", "id_fields": ["boss"], "path": "/knowledge/bosses/lore_keys", "status": "Candidate",
+      "fields": { "location": "knowledge.rel.located_in_zone", "fire_spell+life_spell": "knowledge.rel.drops_item" } },
+    { "mount_id": "w101.crafting.recipes", "source": "gardening_and_bazaar_catalog.json", "records": "/default_recipes", "id_fields": ["recipe_id"], "path": "/knowledge/recipes/crafting", "status": "Candidate",
+      "fields": { "name": "knowledge.prop.display_name", "output_item": "knowledge.rel.produces", "reagents[].name": "knowledge.rel.consumes", "station_required": "knowledge.rel.requires_station", "cooldown_duration_ms": "knowledge.prop.cooldown_ms" } }
+  ]
+}

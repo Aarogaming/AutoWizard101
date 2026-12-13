@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "catalog_id": "mc-robotics-test-tracks-v1",
+  "edition": "java",
+  "note": "Six Java Edition seeds treated as specialized robotics test tracks isolating distinct failure modes (ice-boat friction, water-gap island hopping, 3D verticality/lighting drift, tight-quarters Trial Chamber combat, Deep Dark stealth XIO gates, and desert trap/scarcity planning).",
+  "tracks": [
+    {
+      "id": "track_01_ice_circuit",
+      "name": "High-Speed Friction & Steering Calibration (Ice Circuit)",
+      "seed": "-62987873005198693",
+      "spawn": [0, 66, 0],
+      "landmark": "Snow-dusted island ringed by a continuous frozen ice river",
+      "forces_capabilities": [
+        "low_friction_momentum",
+        "boat_physics_control",
+        "predictive_counter_steering",
+        "drift_compensation_heatmap"
+      ],
+      "constellation_targets": [
+        "minecraft.stride.flow_stagnation.t2",
+        "minecraft.stride.waypoint_arrival.t2"
+      ]
+    },
+    {
+      "id": "track_02_water_gap_islands",
+      "name": "Water-Gap Crossing & Multi-Hub Routing",
+      "seed": "482838561269378721",
+      "spawn": [0, 64, 0],
+      "landmark": "Three separate village islands arranged in a triangle around (0, 64, 0), End Strongholds underneath, Trial Chamber nearby",
+      "forces_capabilities": [
+        "multi_modal_land_to_water_travel",
+        "island_to_island_waypoint_graph",
+        "long_horizon_objective_chaining"
+      ],
+      "constellation_targets": [
+        "minecraft.stride.waypoint_arrival.t3",
+        "bridge.stride.manifold_shifter_2d_3d"
+      ]
+    },
+    {
+      "id": "track_03_volcanic_crater_mineshaft",
+      "name": "3D Verticality & Daylight-to-Darkness Transition",
+      "seed": "-5815759509554359052",
+      "spawn": [0, 85, 0],
+      "landmark": "Secluded volcanic cherry-blossom crater with two lakes, hidden village, and exposed dripstone ravine cutting down into abandoned mineshafts",
+      "forces_capabilities": [
+        "ledge_and_fall_damage_avoidance",
+        "steep_z_axis_descent",
+        "lighting_drift_resilience",
+        "som_dark_corridor_grounding"
+      ],
+      "constellation_targets": [
+        "minecraft.sight.shadow_ecs_sync.t2",
+        "minecraft.stride.flow_stagnation.t3"
+      ]
+    },
+    {
+      "id": "track_04_trial_chamber_ravine",
+      "name": "Tight-Quarters Combat & Cooldown Management",
+      "seed": "-4214219318972524774",
+      "spawn": null,
+      "landmark": "Ravine a few blocks from an underground Trial Chamber",
+      "forces_capabilities": [
+        "multi_target_threat_prioritization",
+        "confined_room_kiting",
+        "strict_ton_cooldown_heal_defense",
+        "trial_spawner_and_vault_interaction"
+      ],
+      "constellation_targets": [
+        "minecraft.craft.envelope_reward.t2",
+        "minecraft.aegis.keepout_fence.t2"
+      ]
+    },
+    {
+      "id": "track_05_deep_dark_stealth",
+      "name": "Stealth Discipline & Low-Light Perception",
+      "seed": "7980363013909395816",
+      "spawn": [194, -44, -7],
+      "landmark": "Two open surface caves leading down to an Ancient City in the Deep Dark biome around (194, -44, -7)",
+      "forces_capabilities": [
+        "xio_behavioral_suppression",
+        "disable_sprint_jump_noisy_macros",
+        "crouch_walk_low_light_navigation"
+      ],
+      "constellation_targets": [
+        "minecraft.aegis.keepout_fence.t3",
+        "minecraft.craft.modal_tx.t2"
+      ]
+    },
+    {
+      "id": "track_06_desert_scarcity_traps",
+      "name": "Resource Scarcity & Trap Avoidance",
+      "seed": "4571223105962777273",
+      "spawn": null,
+      "landmark": "Open desert with a single tree at spawn, Desert Temples at (554, 73, -181) and (314, 71, -325), and Desert Village at (220, 86, -388)",
+      "forces_capabilities": [
+        "strict_wood_resource_efficiency",
+        "tnt_pressure_plate_trap_recognition",
+        "temple_shaft_disarm_or_avoidance"
+      ],
+      "constellation_targets": [
+        "minecraft.domain.mine_stone.t2",
+        "minecraft.aegis.keepout_fence.t2"
+      ]
+    }
+  ]
+}

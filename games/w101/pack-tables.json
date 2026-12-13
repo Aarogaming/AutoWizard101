@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "maelstrom.pack-tables.v1",
+  "tables": [
+    "navigation-destinations.json",
+    "primitives.json",
+    "intents.json",
+    "combat_knowledge.json",
+    "world_topology.json",
+    "quest_anchors.json",
+    "activity_catalog.json",
+    "fishing_catalog.json",
+    "pet_and_chest_catalog.json",
+    "gardening_and_bazaar_catalog.json",
+    "pet_talents.json",
+    "vitals_policy.json",
+    "combat_policy.json",
+    "activity_policy.json",
+    "lexicon.json",
+    "decks.json",
+    "manifest.json"
+  ],
+  "note": "Manifest-driven input list for .mpck SHA-256 digests; names must be plain .json basenames in the workspace root."
+}

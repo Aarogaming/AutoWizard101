@@ -1,0 +1,12 @@
+[package]
+name = "maelstrom-navigation"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.maelstrom]
+profile = "kernel"
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]

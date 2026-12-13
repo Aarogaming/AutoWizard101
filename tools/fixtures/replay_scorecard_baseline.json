@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "replay-scorecard-v1",
+  "packRevision": "baseline-v1",
+  "snapshotRevision": "snap-v1",
+  "source": "offline-baseline-fixture",
+  "cases": [
+    {"id": "case-01", "encounterId": "enc-01", "expectedAction": "cast:meteor", "recommendedAction": "cast:meteor", "actualAction": "cast:meteor", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-02", "encounterId": "enc-02", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-03", "encounterId": "enc-03", "expectedAction": "cast:tempest", "recommendedAction": "cast:tempest", "actualAction": "cast:tempest", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-04", "encounterId": "enc-04", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-05", "encounterId": "enc-05", "expectedAction": "cast:blade", "recommendedAction": "cast:blade", "actualAction": "cast:blade", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-06", "encounterId": "enc-06", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-07", "encounterId": "enc-07", "expectedAction": "cast:feint", "recommendedAction": "cast:feint", "actualAction": "cast:feint", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-08", "encounterId": "enc-08", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-09", "encounterId": "enc-09", "expectedAction": "pass", "recommendedAction": "pass", "actualAction": "pass", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-10", "encounterId": "enc-10", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-11", "encounterId": "enc-11", "expectedAction": "cast:meteor", "recommendedAction": "cast:meteor", "actualAction": "cast:meteor", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-12", "encounterId": "enc-12", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-13", "encounterId": "enc-13", "expectedAction": "cast:tempest", "recommendedAction": "cast:tempest", "actualAction": "cast:tempest", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-14", "encounterId": "enc-14", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-15", "encounterId": "enc-15", "expectedAction": "cast:blade", "recommendedAction": "cast:blade", "actualAction": "cast:blade", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-16", "encounterId": "enc-16", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-17", "encounterId": "enc-17", "expectedAction": "cast:feint", "recommendedAction": "cast:feint", "actualAction": "cast:feint", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-18", "encounterId": "enc-18", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-19", "encounterId": "enc-19", "expectedAction": "pass", "recommendedAction": "pass", "actualAction": "pass", "override": false, "outcome": "verified", "counterfactual": false},
+    {"id": "case-20", "encounterId": "enc-20", "expectedAction": null, "recommendedAction": null, "actualAction": null, "override": false, "outcome": "n/a", "counterfactual": false},
+    {"id": "case-21", "encounterId": "enc-21", "recommendedAction": "pass", "actualAction": "pass", "override": false, "outcome": "unknown", "counterfactual": false}
+  ]
+}

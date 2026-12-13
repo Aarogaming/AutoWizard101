@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "gameId": "wizard101",
+  "primitives": [
+    {
+      "id": "w101.escape",
+      "key": "ESCAPE",
+      "description": "Escape: wakes from native Idle, opens or closes the game menu.",
+      "requires": { "loading": false, "dialogue": false },
+      "expectChanged": ["nativeIdle", "menu"]
+    },
+    {
+      "id": "w101.interact",
+      "key": "X",
+      "description": "X: interact with the prompt currently shown (NPC, sigil, door).",
+      "requires": { "loading": false, "interactionPrompt": true, "menu": false, "dialogue": false },
+      "expectChanged": ["interactionPrompt", "dialogue", "loading"]
+    },
+    {
+      "id": "w101.character-window",
+      "key": "C",
+      "description": "C: toggle the character window.",
+      "requires": { "loading": false, "dialogue": false },
+      "expectChanged": ["menu", "nativeIdle"]
+    },
+    {
+      "id": "w101.go-home",
+      "key": "HOME",
+      "description": "Home: the game's own fast travel to the dorm or house (out of combat).",
+      "requires": { "loading": false, "menu": false, "dialogue": false },
+      "expectChanged": ["loading"]
+    },
+    {
+      "id": "w101.go-commons",
+      "key": "END",
+      "description": "End: the game's own fast travel to the current world's commons (out of combat).",
+      "requires": { "loading": false, "menu": false, "dialogue": false },
+      "expectChanged": ["loading"]
+    }
+  ]
+}

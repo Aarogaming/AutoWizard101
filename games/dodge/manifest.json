@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "game_id": "dodge",
+  "pack_revision": "dodge-starter-v0.1.0",
+  "archetype": "macro-ui",
+  "engine_compat": "0.1.0",
+  "game_build_fingerprint": "auto",
+  "default_reversibility": "Reversible",
+  "keep_out_semantics": [
+    "delete",
+    "purchase",
+    "exit_game"
+  ],
+  "inherits_skills": [
+    "skill.locomotion.wasd2d",
+    "skill.hud.ocr_prompts"
+  ],
+  "provides_data": {
+    "dodge.score_text": {
+      "kind": "ocr_region",
+      "roi_key": "hud.score"
+    }
+  },
+  "requires_functions": {
+    "MoveUp": {
+      "trigger": { "Key": 87 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.dodge_evade"]
+    },
+    "MoveDown": {
+      "trigger": { "Key": 83 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.dodge_evade"]
+    },
+    "MoveLeft": {
+      "trigger": { "Key": 65 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.dodge_evade"]
+    },
+    "MoveRight": {
+      "trigger": { "Key": 68 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.dodge_evade"]
+    }
+  },
+  "skeleton_slots": {
+    "StartRound": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.dodge_start"]
+    }
+  }
+}

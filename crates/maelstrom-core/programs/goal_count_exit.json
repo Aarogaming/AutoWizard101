@@ -1,0 +1,33 @@
+{
+  "program_id": "goal_count_exit",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "count each round won (rising edge of round result +1)",
+      "contacts": [ { "Compare": { "tag": "/ui/minigame#obs.activity.result", "op": "Greater", "threshold": 0.5 } } ],
+      "coils": [ { "Ctu": { "counter_tag": "{domain}.wins", "preset": 1000000000 } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "the pack's target count reached: latch done and ask to leave",
+      "contacts": [
+        { "CompareTags": { "tag": "{domain}.wins.ACC", "op": "GreaterEqual", "other": "/policy/{domain}#target_count" } }
+      ],
+      "coils": [ { "Otl": { "tag": "{domain}.done" } }, { "Ote": { "tag": "card.{domain}.exit" } } ]
+    },
+    {
+      "rung_index": 2,
+      "comment": "not done, under the target (the count exists from the first scan) and a positive target: keep playing",
+      "contacts": [
+        { "Xio": { "tag": "{domain}.done" } },
+        { "CompareTags": { "tag": "{domain}.wins.ACC", "op": "Less", "other": "/policy/{domain}#target_count" } },
+        { "Compare": { "tag": "/policy/{domain}#target_count", "op": "Greater", "threshold": 0.0 } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.continue" } } ]
+    }
+  ],
+  "card_coils": [
+    { "coil_tag": "card.{domain}.exit", "card_id": "exit_activity", "fill_ins": { "wins": { "kind": "tag", "tag": "{domain}.wins.ACC" } } },
+    { "coil_tag": "card.{domain}.continue", "card_id": "continue_activity", "fill_ins": {} }
+  ]
+}

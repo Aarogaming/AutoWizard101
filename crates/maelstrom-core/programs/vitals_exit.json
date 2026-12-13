@@ -1,0 +1,24 @@
+{
+  "program_id": "vitals_exit",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "health at or under the pack's exit floor asks to leave the activity",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "LessEqual", "other": "/policy/{domain}#exit_health_ratio" } },
+        { "Compare": { "tag": "/policy/{domain}#exit_health_ratio", "op": "Greater", "threshold": 0.0 } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.exit" } } ]
+    }
+  ],
+  "card_coils": [
+    {
+      "coil_tag": "card.{domain}.exit",
+      "card_id": "exit_activity",
+      "fill_ins": {
+        "health_ratio": { "kind": "tag", "tag": "/ui/hud/health#obs.vital.health_ratio" },
+        "floor": { "kind": "tag", "tag": "/policy/{domain}#exit_health_ratio" }
+      }
+    }
+  ]
+}

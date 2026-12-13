@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "fairgrounds-finish",
+  "game_id": "wizard101",
+  "start_node": "close",
+  "timeout_ms": 120000,
+  "max_actions": 10,
+  "pause_scenes": [
+    "Loading",
+    "Unknown"
+  ],
+  "nodes": [
+    {
+      "id": "close",
+      "edges": [
+        {
+          "id": "finish-close-page",
+          "scene": "PlayPage",
+          "action_id": "fairgrounds.close",
+          "expected_scenes": [
+            "Sigil",
+            "Selector",
+            "Board"
+          ],
+          "next_node": "close",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "finish-close-board",
+          "scene": "Board",
+          "action_id": "fairgrounds.close",
+          "expected_scenes": [
+            "PlayPage",
+            "Rewards",
+            "Sigil"
+          ],
+          "next_node": "close",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "finish-claim-rewards",
+          "scene": "Rewards",
+          "action_id": "fairgrounds.continue",
+          "expected_scenes": [
+            "PlayPage",
+            "Sigil"
+          ],
+          "next_node": "close",
+          "timeout_ms": 30000,
+          "requires_control": true
+        },
+        {
+          "id": "finish-close-selector",
+          "scene": "Selector",
+          "action_id": "fairgrounds.close-selector",
+          "expected_scenes": [
+            "Sigil"
+          ],
+          "next_node": "close",
+          "timeout_ms": 20000,
+          "requires_control": true
+        },
+        {
+          "id": "finish-set-idle",
+          "scene": "Sigil",
+          "action_id": "wizard101.native-idle",
+          "expected_scenes": [
+            "IdleVerified"
+          ],
+          "next_node": "idle",
+          "timeout_ms": 60000,
+          "requires_control": false
+        }
+      ]
+    },
+    {
+      "id": "idle",
+      "edges": [],
+      "complete_scene": "IdleVerified"
+    }
+  ]
+}

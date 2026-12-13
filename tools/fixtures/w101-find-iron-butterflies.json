@@ -1,0 +1,40 @@
+{
+  "title": "Iron Butterflies",
+  "item": "Iron Butterfly",
+  "aliases": ["Find the Iron Butterflies", "Find Iron Butterflies"],
+  "instanceName": "KR-IronButterfly instance",
+  "templateId": 1217353,
+  "journal": {
+    "titleKey": "00001379",
+    "member": "Locale/en-US/WizQst12ECF7.lang",
+    "itemKey": "00000000"
+  },
+  "areas": [
+    {
+      "name": "Crescent Beach",
+      "aliases": ["Hermit Cave"],
+      "zone": "Khrysalis/Interiors/KR_Z06_I01_Hermitcave",
+      "detail": "Interior associated with this area"
+    },
+    {
+      "name": "Ruined Alcazar",
+      "aliases": ["The Ruined Alcazar"],
+      "zone": "Khrysalis/KR_Z07_RuinedAlcazar"
+    },
+    {
+      "name": "Sardonyx",
+      "aliases": [],
+      "zone": "Khrysalis/KR_Z09_MantisCity"
+    },
+    {
+      "name": "Kondha Desert",
+      "aliases": ["The Kondha Desert"],
+      "zone": "Khrysalis/KR_Z10_KondhaDesert"
+    },
+    {
+      "name": "The Hive",
+      "aliases": ["Hive"],
+      "zone": "Khrysalis/KR_Z11_TheHive"
+    }
+  ]
+}

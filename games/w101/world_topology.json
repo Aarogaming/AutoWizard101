@@ -1,0 +1,3936 @@
+{
+  "pack_id": "w101.topology.default",
+  "version": 1,
+  "zones": [
+    {
+      "zone_id": "COMMONS",
+      "display_name": "The Commons",
+      "world": "WizardCity",
+      "aliases": [
+        "Commons",
+        "WizardCity/WC_Hub",
+        "WizardCity_Commons"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "RAVENWOOD",
+      "display_name": "Ravenwood",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Ravenwood",
+        "WizardCity_Ravenwood"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "HEADMASTERS_OFFICE",
+      "display_name": "Headmaster's Office",
+      "world": "WizardCity",
+      "aliases": [
+        "HeadmasterOffice",
+        "WizardCity/Interiors/WC_Headmistress_House"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "WORLD_TREE",
+      "display_name": "Bartleby / World Tree",
+      "world": "WizardCity",
+      "aliases": [
+        "World Tree",
+        "Spiral Door",
+        "WizardCity/WC_Ravenwood_Teleporter"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "NIGHTSIDE",
+      "display_name": "Nightside",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_NightSide"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "SCHOOL_OF_DEATH",
+      "display_name": "Death School",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/Interiors/WC_SchoolDeath"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "SHOPPING_DISTRICT",
+      "display_name": "Shopping District",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Shop_Area",
+        "WizardCity_ShoppingDistrict"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "OLDE_TOWN",
+      "display_name": "Olde Town",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_OldeTown",
+        "WizardCity_OldeTown"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "BAZAAR",
+      "display_name": "Bazaar",
+      "world": "WizardCity",
+      "aliases": [
+        "The Bazaar",
+        "WizardCity/WC_Streets/Interiors/WC_OldeTown_AuctionHouse"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "PET_PAVILION",
+      "display_name": "Pet Pavilion",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/Interiors/WC_PET_Park"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "GOLEM_COURT",
+      "display_name": "Golem Court",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Golem_Tower",
+        "WizardCity_GolemCourt"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "UNICORN_WAY",
+      "display_name": "Unicorn Way",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_Unicorn",
+        "WizardCity_UnicornWay"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "CYCLOPS_LANE",
+      "display_name": "Cyclops Lane",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_Cyclops",
+        "WizardCity_CyclopsLane"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "FIRECAT_ALLEY",
+      "display_name": "Firecat Alley",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_Firecat",
+        "WizardCity_FirecatAlley"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "TRITON_AVENUE",
+      "display_name": "Triton Avenue",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_Triton",
+        "WizardCity_TritonAvenue"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "COLOSSUS_BOULEVARD",
+      "display_name": "Colossus Boulevard",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_Colossus"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "AQUILA",
+      "display_name": "Garden of Hesperides",
+      "world": "Aquila",
+      "aliases": [
+        "Aquila/AQ_Z00_Hub",
+        "Mount Olympus"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "DARKMOOR",
+      "display_name": "Castle Darkmoor",
+      "world": "Darkmoor",
+      "aliases": [
+        "G14_DM/DM_Z01_CastleDarkmoor"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ARCANUM",
+      "display_name": "The Arcanum",
+      "world": "Arcanum",
+      "aliases": [
+        "Arcanum"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_BASE_CAMP",
+      "display_name": "Celestia Base Camp",
+      "world": "Celestia",
+      "aliases": [
+        "Celestia",
+        "Survey Camp"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KROKOTOPIA_OASIS",
+      "display_name": "The Oasis",
+      "world": "Krokotopia",
+      "aliases": [
+        "Krokotopia",
+        "Oasis"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MARLEYBONE_REGENT_SQUARE",
+      "display_name": "Regent Square",
+      "world": "Marleybone",
+      "aliases": [
+        "Marleybone",
+        "Regent Square"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_BASTION",
+      "display_name": "Bastion",
+      "world": "Khrysalis",
+      "aliases": [
+        "Khrysalis/KR_Z00_Hub",
+        "Khrysalis"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "HOME",
+      "display_name": "Dormitory / Castle Home",
+      "world": "Housing",
+      "aliases": [
+        "Dormitory",
+        "My Home",
+        "Garden"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "SUNKEN_CITY",
+      "display_name": "Sunken City",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_Streets/WC_SunkenCity"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "CRAB_ALLEY",
+      "display_name": "Crab Alley",
+      "world": "WizardCity",
+      "aliases": [
+        "WizardCity/WC_CrabAlley",
+        "CrabAlley_Waterworks",
+        "Waterworks"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "KROKOSPHINX",
+      "display_name": "Krokosphinx",
+      "world": "Krokotopia",
+      "aliases": [
+        "Krokotopia_Krokosphinx",
+        "Balance Tree"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "TOMB_OF_STORMS",
+      "display_name": "Tomb of Storms",
+      "world": "Krokotopia",
+      "aliases": [
+        "Krokotopia_TombOfStorms"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "HYDE_PARK",
+      "display_name": "Hyde Park",
+      "world": "Marleybone",
+      "aliases": [
+        "Marleybone_HydePark"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "BIG_BEN",
+      "display_name": "Big Ben",
+      "world": "Marleybone",
+      "aliases": [
+        "Counterweight",
+        "Meowiarty"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MOOSHU_JADE_PALACE",
+      "display_name": "Jade Palace",
+      "world": "MooShu",
+      "aliases": [
+        "MooShu",
+        "Jade Palace"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "DRAGONSPYRE_BASILICA",
+      "display_name": "The Basilica",
+      "world": "Dragonspyre",
+      "aliases": [
+        "Dragonspyre",
+        "Basilica"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "THE_ATHENAEUM",
+      "display_name": "The Athenaeum",
+      "world": "Dragonspyre",
+      "aliases": [
+        "Athenaeum",
+        "Loremaster"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "CROWN_OF_FIRE",
+      "display_name": "Crown of Fire",
+      "world": "Dragonspyre",
+      "aliases": [
+        "Great Spyre"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "GRIZZLEHEIM_NORTHGUARD",
+      "display_name": "Northguard",
+      "world": "Grizzleheim",
+      "aliases": [
+        "Grizzleheim",
+        "Northguard"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "WINTERTUSK_SUDRILUND",
+      "display_name": "Sudrilund",
+      "world": "Grizzleheim",
+      "aliases": [
+        "Wintertusk",
+        "Sudrilund",
+        "Vestrilund"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "FLOATING_LAND",
+      "display_name": "The Floating Land",
+      "world": "Celestia",
+      "aliases": [
+        "Floating Land"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "ZAFARIA_BAOBAB",
+      "display_name": "Baobab Crossroads",
+      "world": "Zafaria",
+      "aliases": [
+        "Zafaria",
+        "Baobab",
+        "Zafaria_DrumJungle"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRROR_LAKE",
+      "display_name": "Mirror Lake",
+      "world": "Zafaria",
+      "aliases": [
+        "Zafaria_MirrorLake"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_CALIBURN",
+      "display_name": "Caliburn",
+      "world": "Avalon",
+      "aliases": [
+        "Avalon",
+        "Caliburn"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_ZOCALO",
+      "display_name": "The Zocalo",
+      "world": "Azteca",
+      "aliases": [
+        "Azteca",
+        "Zocalo",
+        "Three Points"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "TARTARUS",
+      "display_name": "Tartarus",
+      "world": "Aquila",
+      "aliases": [
+        "Aquila_Tartarus"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_SURVEY_CAMP",
+      "display_name": "Survey Camp",
+      "world": "Celestia",
+      "aliases": [
+        "Celestia Survey Camp"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_DISTRICT_OF_THE_STARS",
+      "display_name": "District of the Stars",
+      "world": "Celestia",
+      "aliases": [
+        "District of the Stars"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_GROTTO",
+      "display_name": "The Grotto",
+      "world": "Celestia",
+      "aliases": [
+        "The Grotto"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_STORMRIVEN",
+      "display_name": "Stormriven",
+      "world": "Celestia",
+      "aliases": [
+        "Stormriven",
+        "Stormriven Hall"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_SCIENCE_CENTER",
+      "display_name": "Science Center",
+      "world": "Celestia",
+      "aliases": [
+        "Science Center"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_CRUSTACEAN_EMPIRE",
+      "display_name": "Crustacean Empire",
+      "world": "Celestia",
+      "aliases": [
+        "Crustacean Empire"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_STELLARIUM",
+      "display_name": "The Stellarium",
+      "world": "Celestia",
+      "aliases": [
+        "The Stellarium",
+        "The Chancel",
+        "The Lunarium"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CELESTIA_TRIAL_OF_THE_SPHERES",
+      "display_name": "Trial of the Spheres",
+      "world": "Celestia",
+      "aliases": [
+        "Trial of the Spheres"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_SAVANNAH",
+      "display_name": "Savannah",
+      "world": "Zafaria",
+      "aliases": [
+        "Savannah"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_WATERFRONT",
+      "display_name": "Waterfront",
+      "world": "Zafaria",
+      "aliases": [
+        "Waterfront"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_STONE_TOWN",
+      "display_name": "Stone Town",
+      "world": "Zafaria",
+      "aliases": [
+        "Stone Town"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_ZAMUNDA",
+      "display_name": "Zamunda",
+      "world": "Zafaria",
+      "aliases": [
+        "Zamunda",
+        "Zamunda Outskirts"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_DRUM_JUNGLE",
+      "display_name": "Drum Jungle",
+      "world": "Zafaria",
+      "aliases": [
+        "Drum Jungle",
+        "Baobab Market",
+        "Baobab Crown"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "ZAFARIA_ELEPHANT_GRAVEYARD",
+      "display_name": "Elephant Graveyard",
+      "world": "Zafaria",
+      "aliases": [
+        "Elephant Graveyard",
+        "Shining Mountain"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_HIGH_ROAD",
+      "display_name": "High Road",
+      "world": "Avalon",
+      "aliases": [
+        "High Road"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_ABBEY_ROAD",
+      "display_name": "Abbey Road",
+      "world": "Avalon",
+      "aliases": [
+        "Abbey Road",
+        "Caer Lyon"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_THE_WILD",
+      "display_name": "The Wild",
+      "world": "Avalon",
+      "aliases": [
+        "The Wild",
+        "Deepwater"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_THE_WYRD",
+      "display_name": "The Wyrd",
+      "world": "Avalon",
+      "aliases": [
+        "The Wyrd",
+        "Crystal Caves"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_DUN_DARA",
+      "display_name": "Dun Dara",
+      "world": "Avalon",
+      "aliases": [
+        "Dun Dara",
+        "Ghost Avalon"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_LAKE_SHORE",
+      "display_name": "Lake Shore",
+      "world": "Avalon",
+      "aliases": [
+        "Lake Shore"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_OUTER_YARD",
+      "display_name": "Outer Yard",
+      "world": "Avalon",
+      "aliases": [
+        "Outer Yard"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AVALON_KEEP_OF_GANELON",
+      "display_name": "Keep of Ganelon",
+      "world": "Avalon",
+      "aliases": [
+        "Keep of Ganelon"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_THREE_POINTS",
+      "display_name": "Three Points Sanctuary",
+      "world": "Azteca",
+      "aliases": [
+        "Zultun Dock"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_CENOTE",
+      "display_name": "Cenote",
+      "world": "Azteca",
+      "aliases": [
+        "Cenote",
+        "Alto Alto"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_MANGROVE_MARSH",
+      "display_name": "Mangrove Marsh",
+      "world": "Azteca",
+      "aliases": [
+        "Mangrove Marsh"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_SALTMEADOW_SWAMP",
+      "display_name": "Saltmeadow Swamp",
+      "world": "Azteca",
+      "aliases": [
+        "Saltmeadow Swamp"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_TIERRA_DE_BREA",
+      "display_name": "Tierra de Brea",
+      "world": "Azteca",
+      "aliases": [
+        "Tierra de Brea"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_CLOUDBURST_FOREST",
+      "display_name": "Cloudburst Forest",
+      "world": "Azteca",
+      "aliases": [
+        "Cloudburst Forest"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_TWIN_GIANTS",
+      "display_name": "Twin Giants",
+      "world": "Azteca",
+      "aliases": [
+        "Twin Giants"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_PITCH_BLACK_LAKE",
+      "display_name": "Pitch Black Lake",
+      "world": "Azteca",
+      "aliases": [
+        "Pitch Black Lake"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_FLOATING_MOUNTAINS",
+      "display_name": "Floating Mountains",
+      "world": "Azteca",
+      "aliases": [
+        "Floating Mountains"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "AZTECA_XIBALBA",
+      "display_name": "Xibalba",
+      "world": "Azteca",
+      "aliases": [
+        "Xibalba"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_SILENT_MARKET",
+      "display_name": "Silent Market",
+      "world": "Khrysalis",
+      "aliases": [
+        "Silent Market",
+        "Moon Cliffs"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_LAST_WOOD",
+      "display_name": "Last Wood",
+      "world": "Khrysalis",
+      "aliases": [
+        "Last Wood",
+        "Tyrian Gorge"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_FORT_RACHIAS",
+      "display_name": "Fort Rachias",
+      "world": "Khrysalis",
+      "aliases": [
+        "Fort Rachias",
+        "Crescent Beach",
+        "Ruined Alcazar"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_SARDONYX",
+      "display_name": "Sardonyx",
+      "world": "Khrysalis",
+      "aliases": [
+        "Sardonyx",
+        "Radiance Reborn",
+        "Kondha Desert"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_THE_HIVE",
+      "display_name": "The Hive",
+      "world": "Khrysalis",
+      "aliases": [
+        "The Hive"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KHRYSALIS_SHADOW_PALACE",
+      "display_name": "Shadow Palace",
+      "world": "Khrysalis",
+      "aliases": [
+        "Shadow Palace"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CATACOMBS",
+      "display_name": "The Catacombs",
+      "world": "WizardCity",
+      "aliases": [
+        "Catacombs",
+        "Abandoned House",
+        "WizardCity/WC_Catacombs"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_WALRUSKBERG",
+      "display_name": "Walruskberg",
+      "world": "Polaris",
+      "aliases": [
+        "Polaris",
+        "Walruskberg",
+        "Polaris/PL_Z00_Hub",
+        "Clovis' Headquarters",
+        "First Precinct",
+        "Imperial Palace",
+        "Walruskberg Armory"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_WALRUSKBERG_HARBOR",
+      "display_name": "Walruskberg Harbor",
+      "world": "Polaris",
+      "aliases": [
+        "Walruskberg Harbor",
+        "Sea Chicken",
+        "Torcido's Office"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_THE_BASSTILLE",
+      "display_name": "The Basstille",
+      "world": "Polaris",
+      "aliases": [
+        "The Basstille",
+        "Basstille",
+        "Cell Block A",
+        "Cell Block B"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_FRIGID_MAW",
+      "display_name": "Frigid Maw",
+      "world": "Polaris",
+      "aliases": [
+        "Frigid Maw",
+        "Frigid Mine Docks",
+        "Cave of Sundered Seam",
+        "Lair of the Pit Boss"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_RIVER_OF_FROZEN_TEARS",
+      "display_name": "River of Frozen Tears",
+      "world": "Polaris",
+      "aliases": [
+        "River of Frozen Tears",
+        "Omen's Hideout",
+        "Sunless Shrine",
+        "Alorna's Cave",
+        "Lord Groff's Cave",
+        "Cave of the Shattered Sky"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_FORLORN_TAYG",
+      "display_name": "Forlorn Tayg",
+      "world": "Polaris",
+      "aliases": [
+        "Forlorn Tayg",
+        "Statue Garden",
+        "Cold Clearing",
+        "Sunken Tower",
+        "Bridge Control Room",
+        "Bullhemoth Cave",
+        "Cave of the Broken Land",
+        "Scary Monster Lair"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_KATABA_ICEBLOCK",
+      "display_name": "Kataba IceBlock",
+      "world": "Polaris",
+      "aliases": [
+        "Kataba IceBlock",
+        "Cold Steel Vault",
+        "Titan Forge",
+        "Kalypso"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_URVILLE_STATION",
+      "display_name": "Urville Station",
+      "world": "Polaris",
+      "aliases": [
+        "Urville Station",
+        "The Kennels",
+        "Commandant's Quarters",
+        "Solitary Confinement Cave"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "POLARIS_BOREALIS_PEAKS",
+      "display_name": "Borealis Peaks",
+      "world": "Polaris",
+      "aliases": [
+        "Borealis Peaks",
+        "Horizon Hold",
+        "Breathing Cave",
+        "Jeweled Slopes"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "TITANS_JAW",
+      "display_name": "Titan's Jaw",
+      "world": "Polaris",
+      "aliases": [
+        "Titans Jaw",
+        "Rasputin"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_CARAVAN",
+      "display_name": "Caravan",
+      "world": "Mirage",
+      "aliases": [
+        "Mirage",
+        "Caravan",
+        "Mirage/MR_Z00_Hub"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_ALKALI_BARROWS",
+      "display_name": "Alkali Barrows",
+      "world": "Mirage",
+      "aliases": [
+        "Alkali Barrows"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_RUBAL_WASTES",
+      "display_name": "Rubal Wastes",
+      "world": "Mirage",
+      "aliases": [
+        "Rubal Wastes",
+        "Baron's Retreat"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_AGGROBAH",
+      "display_name": "Aggrobah",
+      "world": "Mirage",
+      "aliases": [
+        "Aggrobah"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_THIEVES_DEN",
+      "display_name": "Thieves' Den",
+      "world": "Mirage",
+      "aliases": [
+        "Thieves' Den",
+        "The UnderDen",
+        "Ali Baboon's Private Lounge"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_YAKHAL_MOUNTAIN",
+      "display_name": "Yakhal Mountain",
+      "world": "Mirage",
+      "aliases": [
+        "Yakhal Mountain"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_CATERWAUL_CANYONS",
+      "display_name": "Caterwaul Canyons",
+      "world": "Mirage",
+      "aliases": [
+        "Caterwaul Canyons",
+        "Ghost Maze",
+        "Traitor's Cave"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_ISTANBOA",
+      "display_name": "Istanboa",
+      "world": "Mirage",
+      "aliases": [
+        "Istanboa"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_EEREM_PALACE",
+      "display_name": "Eerem Palace",
+      "world": "Mirage",
+      "aliases": [
+        "Eerem Palace"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "MIRAGE_ZRUVAN_GROTTO",
+      "display_name": "Zruvan Grotto",
+      "world": "Mirage",
+      "aliases": [
+        "Zruvan Grotto"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "CHRONOVERGE",
+      "display_name": "The Chronoverge",
+      "world": "Mirage",
+      "aliases": [
+        "Chronoverge",
+        "Sands of Time",
+        "Chapter Hall",
+        "West Time Dunes"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_AERIAL_SHORES",
+      "display_name": "Aerial Shores",
+      "world": "Empyrea",
+      "aliases": [
+        "Empyrea",
+        "Aerial Shores",
+        "Aeriel Shores"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_AERIEL_JUNGLE",
+      "display_name": "Aeriel Jungle",
+      "world": "Empyrea",
+      "aliases": [
+        "Aeriel Jungle",
+        "Caleban's Fort"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_ZANADU",
+      "display_name": "Zanadu",
+      "world": "Empyrea",
+      "aliases": [
+        "Zanadu",
+        "Corporal Tenni'syn Stone Key Room"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_OUTER_ATHANOR",
+      "display_name": "Outer Athanor",
+      "world": "Empyrea",
+      "aliases": [
+        "Outer Athanor"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_INNER_ATHANOR",
+      "display_name": "Inner Athanor",
+      "world": "Empyrea",
+      "aliases": [
+        "Inner Athanor"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_CHAOS_JUNGLE",
+      "display_name": "Chaos Jungle",
+      "world": "Empyrea",
+      "aliases": [
+        "Chaos Jungle"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_SEPIDIOUS",
+      "display_name": "Sepidious",
+      "world": "Empyrea",
+      "aliases": [
+        "Sepidious"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_SW_AERO_PLAINS",
+      "display_name": "Southwest Aero Plains",
+      "world": "Empyrea",
+      "aliases": [
+        "Southwest Aero Plains",
+        "Dark Cloud Base"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_NE_AERO_PLAINS",
+      "display_name": "Northeast Aero Plains",
+      "world": "Empyrea",
+      "aliases": [
+        "Northeast Aero Plains",
+        "Troll Den"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_SAMSARA_VILLAGE",
+      "display_name": "Samsara Village",
+      "world": "Empyrea",
+      "aliases": [
+        "Samsara Village"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_VELO_CITY",
+      "display_name": "Velo City",
+      "world": "Empyrea",
+      "aliases": [
+        "Velo City"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_NEXUS",
+      "display_name": "Nexus",
+      "world": "Empyrea",
+      "aliases": [
+        "Nexus",
+        "Dream Hive"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "EMPYREA_NIMBUS_CITADEL",
+      "display_name": "Nimbus Citadel",
+      "world": "Empyrea",
+      "aliases": [
+        "Nimbus Citadel",
+        "Control Room (Nimbus Citadel)",
+        "Audience Chamber (Nimbus Citadel)"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "HUSK",
+      "display_name": "The Husk",
+      "world": "Empyrea",
+      "aliases": [
+        "Husk",
+        "Storm Titan"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KARAMELLE_CITY",
+      "display_name": "Karamelle City",
+      "world": "Karamelle",
+      "aliases": [
+        "Karamelle",
+        "Sweetzburg",
+        "Candy Cave"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "KARAMELLE_SWEETZBURG",
+      "display_name": "Sweetzburg",
+      "world": "Karamelle",
+      "aliases": [
+        "Sweetzburg Sector"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "KARAMELLE_NIBELHEIM",
+      "display_name": "Nibelheim",
+      "world": "Karamelle",
+      "aliases": [
+        "Nibelheim Mine"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KARAMELLE_BLACK_LICORICE_FOREST",
+      "display_name": "Black Licorice Forest",
+      "world": "Karamelle",
+      "aliases": [
+        "Licorice Forest"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "KARAMELLE_GOBBLERTON",
+      "display_name": "Gobblerton",
+      "world": "Karamelle",
+      "aliases": [
+        "Gobblerton Village"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "GUTENSTADT",
+      "display_name": "Gutenstadt",
+      "world": "Karamelle",
+      "aliases": [
+        "Aberrant Paradox",
+        "Copy Qhat"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "LEMURIA_TELOS",
+      "display_name": "Telos",
+      "world": "Lemuria",
+      "aliases": [
+        "Lemuria",
+        "Telos",
+        "Heap"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "LEMURIA_WILDLANDS",
+      "display_name": "The Wildlands",
+      "world": "Lemuria",
+      "aliases": [
+        "Wildlands"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "LEMURIA_MANDORIA",
+      "display_name": "Mandoria",
+      "world": "Lemuria",
+      "aliases": [
+        "Mandoria Jungle"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "LEMURIA_URSANIA",
+      "display_name": "Ursania",
+      "world": "Lemuria",
+      "aliases": [
+        "Ursania Village"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "LEMURIA_NIGHT_FOREST",
+      "display_name": "Night Forest",
+      "world": "Lemuria",
+      "aliases": [
+        "Night Forest Outpost"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "LEMURIA_HEAP",
+      "display_name": "Heap",
+      "world": "Lemuria",
+      "aliases": [
+        "Heap District"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "HALL_OF_HEROES",
+      "display_name": "Hall of Heroes",
+      "world": "Lemuria",
+      "aliases": [
+        "Sky City",
+        "Old One's Endgame"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "NOVUS_CONATUS",
+      "display_name": "Conatus",
+      "world": "Novus",
+      "aliases": [
+        "Novus",
+        "Conatus",
+        "Puerto Nuevo"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "NOVUS_NEW_VICORGUA",
+      "display_name": "New Vicorgua",
+      "world": "Novus",
+      "aliases": [
+        "Vicorgua"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "NOVUS_STONE_OF_HEAVEN",
+      "display_name": "Stone of Heaven",
+      "world": "Novus",
+      "aliases": [
+        "Stone of Heaven Spire"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "NOVUS_PUERTO_NUEVO",
+      "display_name": "Puerto Nuevo",
+      "world": "Novus",
+      "aliases": [
+        "Puerto Nuevo Harbor"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "ATAVISTIC_PLATEAU",
+      "display_name": "La Ville Rose",
+      "world": "Novus",
+      "aliases": [
+        "Aeon of Atavus",
+        "Atavistic Plateau",
+        "Manticore's Madness"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "WALLARU_HOPE_SPRINGS",
+      "display_name": "Hope Springs",
+      "world": "Wallaru",
+      "aliases": [
+        "Wallaru",
+        "Hope Springs",
+        "Collie Ranch"
+      ],
+      "is_safe_hub": true,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "WALLARU_EUCALYPTUS_HILLS",
+      "display_name": "Eucalyptus Hills",
+      "world": "Wallaru",
+      "aliases": [
+        "Eucalyptus Hills Ridge"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "WALLARU_COLLIE_RANCH",
+      "display_name": "Collie Ranch",
+      "world": "Wallaru",
+      "aliases": [
+        "Collie Ranch Outpost"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "WALLARU_BILLABONG_RESORT",
+      "display_name": "Billabong Resort",
+      "world": "Wallaru",
+      "aliases": [
+        "Billabong"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": true
+    },
+    {
+      "zone_id": "WALLARU_WARINGA_ISLAND",
+      "display_name": "Waringa Island",
+      "world": "Wallaru",
+      "aliases": [
+        "Waringa"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    },
+    {
+      "zone_id": "DREAMING_NIGHTMARE",
+      "display_name": "The Dreaming",
+      "world": "Wallaru",
+      "aliases": [
+        "Nightmare",
+        "Wailingaverns_Dreaming",
+        "Outback_Dreaming"
+      ],
+      "is_safe_hub": false,
+      "has_sidewalks": false
+    }
+  ],
+  "links": [
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "RAVENWOOD",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        0.0,
+        1200.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "HEADMASTERS_OFFICE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        180.0,
+        950.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 6.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "UNICORN_WAY",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        650.0,
+        320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "SHOPPING_DISTRICT",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -700.0,
+        210.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "GOLEM_COURT",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -420.0,
+        -680.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "PET_PAVILION",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        510.0,
+        -540.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "NIGHTSIDE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -120.0,
+        1180.0,
+        -40.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NIGHTSIDE",
+      "to_zone": "SCHOOL_OF_DEATH",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        0.0,
+        -240.0,
+        -60.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 5.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NIGHTSIDE",
+      "to_zone": "DARKMOOR",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        160.0,
+        -310.0,
+        -60.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "RAVENWOOD",
+      "to_zone": "WORLD_TREE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 6.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "SHOPPING_DISTRICT",
+      "to_zone": "OLDE_TOWN",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -980.0,
+        40.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "SHOPPING_DISTRICT",
+      "to_zone": "COLOSSUS_BOULEVARD",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -520.0,
+        640.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "OLDE_TOWN",
+      "to_zone": "BAZAAR",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -340.0,
+        -220.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 6.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "OLDE_TOWN",
+      "to_zone": "TRITON_AVENUE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        420.0,
+        510.0,
+        10.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "OLDE_TOWN",
+      "to_zone": "CYCLOPS_LANE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -610.0,
+        180.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "OLDE_TOWN",
+      "to_zone": "FIRECAT_ALLEY",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -450.0,
+        -620.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CYCLOPS_LANE",
+      "to_zone": "AQUILA",
+      "transition_kind": "TransportNpc",
+      "portal_coords": [
+        310.0,
+        -410.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Romulus",
+      "cost": 10.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "COMMONS",
+      "to_zone": "HOME",
+      "transition_kind": "TeleporterPad",
+      "portal_coords": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 2.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NIGHTSIDE",
+      "to_zone": "SUNKEN_CITY",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -210.0,
+        -180.0,
+        -60.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "TRITON_AVENUE",
+      "to_zone": "CRAB_ALLEY",
+      "transition_kind": "TransportNpc",
+      "portal_coords": [
+        640.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "erman",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KROKOTOPIA_OASIS",
+      "to_zone": "KROKOSPHINX",
+      "transition_kind": "TransportNpc",
+      "portal_coords": [
+        180.0,
+        -140.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Rowboat",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KROKOTOPIA_OASIS",
+      "to_zone": "TOMB_OF_STORMS",
+      "transition_kind": "TransportNpc",
+      "portal_coords": [
+        210.0,
+        -160.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Rowboat",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MARLEYBONE_REGENT_SQUARE",
+      "to_zone": "HYDE_PARK",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        420.0,
+        0.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MARLEYBONE_REGENT_SQUARE",
+      "to_zone": "BIG_BEN",
+      "transition_kind": "SigilInstance",
+      "portal_coords": [
+        0.0,
+        520.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Big Ben",
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "DRAGONSPYRE_BASILICA",
+      "to_zone": "THE_ATHENAEUM",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        0.0,
+        480.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "THE_ATHENAEUM",
+      "to_zone": "CROWN_OF_FIRE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        350.0,
+        740.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "GRIZZLEHEIM_NORTHGUARD",
+      "to_zone": "WINTERTUSK_SUDRILUND",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -480.0,
+        620.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 10.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_BASE_CAMP",
+      "to_zone": "FLOATING_LAND",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        310.0,
+        490.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_BAOBAB",
+      "to_zone": "MIRROR_LAKE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -390.0,
+        520.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AQUILA",
+      "to_zone": "TARTARUS",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -360.0,
+        810.0,
+        -40.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "GOLEM_COURT",
+      "to_zone": "CATACOMBS",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -280.0,
+        -410.0,
+        -30.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Catacombs",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_WALRUSKBERG",
+      "to_zone": "POLARIS_WALRUSKBERG_HARBOR",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Walruskberg Harbor",
+      "cost": 6.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_WALRUSKBERG_HARBOR",
+      "to_zone": "POLARIS_THE_BASSTILLE",
+      "transition_kind": "TransportNpc",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Basstille",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_WALRUSKBERG",
+      "to_zone": "POLARIS_FRIGID_MAW",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Frigid Maw",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_WALRUSKBERG",
+      "to_zone": "POLARIS_RIVER_OF_FROZEN_TEARS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "River of Frozen Tears",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_RIVER_OF_FROZEN_TEARS",
+      "to_zone": "POLARIS_FORLORN_TAYG",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Forlorn Tayg",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_FORLORN_TAYG",
+      "to_zone": "POLARIS_KATABA_ICEBLOCK",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Kataba IceBlock",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_FORLORN_TAYG",
+      "to_zone": "POLARIS_URVILLE_STATION",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Urville Station",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_URVILLE_STATION",
+      "to_zone": "POLARIS_BOREALIS_PEAKS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Borealis Peaks",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "POLARIS_BOREALIS_PEAKS",
+      "to_zone": "TITANS_JAW",
+      "transition_kind": "SigilInstance",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Horizon Hold",
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_CARAVAN",
+      "to_zone": "MIRAGE_ALKALI_BARROWS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Alkali Barrows",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_CARAVAN",
+      "to_zone": "MIRAGE_RUBAL_WASTES",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Rubal Wastes",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_CARAVAN",
+      "to_zone": "MIRAGE_AGGROBAH",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Aggrobah",
+      "cost": 6.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_AGGROBAH",
+      "to_zone": "MIRAGE_THIEVES_DEN",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Thieves' Den",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_AGGROBAH",
+      "to_zone": "MIRAGE_ISTANBOA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Istanboa",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_ALKALI_BARROWS",
+      "to_zone": "MIRAGE_YAKHAL_MOUNTAIN",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Yakhal Mountain",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_RUBAL_WASTES",
+      "to_zone": "MIRAGE_CATERWAUL_CANYONS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Caterwaul Canyons",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_ISTANBOA",
+      "to_zone": "MIRAGE_EEREM_PALACE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Eerem Palace",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_EEREM_PALACE",
+      "to_zone": "MIRAGE_ZRUVAN_GROTTO",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Zruvan Grotto",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "MIRAGE_CARAVAN",
+      "to_zone": "CHRONOVERGE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        520.0,
+        -390.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_AERIAL_SHORES",
+      "to_zone": "EMPYREA_AERIEL_JUNGLE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Aeriel Jungle",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_AERIEL_JUNGLE",
+      "to_zone": "EMPYREA_ZANADU",
+      "transition_kind": "TransportNpc",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Zanadu",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_ZANADU",
+      "to_zone": "EMPYREA_OUTER_ATHANOR",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Outer Athanor",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_OUTER_ATHANOR",
+      "to_zone": "EMPYREA_INNER_ATHANOR",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Inner Athanor",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_ZANADU",
+      "to_zone": "EMPYREA_CHAOS_JUNGLE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Chaos Jungle",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_CHAOS_JUNGLE",
+      "to_zone": "EMPYREA_SEPIDIOUS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Sepidious",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_ZANADU",
+      "to_zone": "EMPYREA_SW_AERO_PLAINS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Southwest Aero Plains",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_ZANADU",
+      "to_zone": "EMPYREA_NE_AERO_PLAINS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Northeast Aero Plains",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_SW_AERO_PLAINS",
+      "to_zone": "EMPYREA_SAMSARA_VILLAGE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Samsara Village",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_NE_AERO_PLAINS",
+      "to_zone": "EMPYREA_VELO_CITY",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Velo City",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_VELO_CITY",
+      "to_zone": "EMPYREA_NEXUS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Nexus",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_NEXUS",
+      "to_zone": "EMPYREA_NIMBUS_CITADEL",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Nimbus Citadel",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "EMPYREA_AERIAL_SHORES",
+      "to_zone": "HUSK",
+      "transition_kind": "TransportNpc",
+      "portal_coords": [
+        310.0,
+        440.0,
+        20.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "Whirlyburly",
+      "cost": 9.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_CITY",
+      "to_zone": "GUTENSTADT",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -440.0,
+        510.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_TELOS",
+      "to_zone": "HALL_OF_HEROES",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        0.0,
+        560.0,
+        15.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NOVUS_CONATUS",
+      "to_zone": "ATAVISTIC_PLATEAU",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        390.0,
+        470.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": null,
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_HOPE_SPRINGS",
+      "to_zone": "DREAMING_NIGHTMARE",
+      "transition_kind": "WalkGate",
+      "portal_coords": [
+        -350.0,
+        610.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "The Dreaming",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_BASE_CAMP",
+      "to_zone": "CELESTIA_SURVEY_CAMP",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Celestia Survey Camp",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_SURVEY_CAMP",
+      "to_zone": "CELESTIA_DISTRICT_OF_THE_STARS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "District of the Stars",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_DISTRICT_OF_THE_STARS",
+      "to_zone": "CELESTIA_GROTTO",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Grotto",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_DISTRICT_OF_THE_STARS",
+      "to_zone": "CELESTIA_STORMRIVEN",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Stormriven",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_STORMRIVEN",
+      "to_zone": "CELESTIA_SCIENCE_CENTER",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Science Center",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_SCIENCE_CENTER",
+      "to_zone": "CELESTIA_CRUSTACEAN_EMPIRE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Crustacean Empire",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_CRUSTACEAN_EMPIRE",
+      "to_zone": "CELESTIA_STELLARIUM",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Stellarium",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "CELESTIA_STELLARIUM",
+      "to_zone": "CELESTIA_TRIAL_OF_THE_SPHERES",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Trial of the Spheres",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_BAOBAB",
+      "to_zone": "ZAFARIA_SAVANNAH",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Savannah",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_SAVANNAH",
+      "to_zone": "ZAFARIA_WATERFRONT",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Waterfront",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_WATERFRONT",
+      "to_zone": "ZAFARIA_STONE_TOWN",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Stone Town",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_STONE_TOWN",
+      "to_zone": "ZAFARIA_ZAMUNDA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Zamunda",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_ZAMUNDA",
+      "to_zone": "ZAFARIA_DRUM_JUNGLE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Drum Jungle",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_DRUM_JUNGLE",
+      "to_zone": "ZAFARIA_ELEPHANT_GRAVEYARD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Elephant Graveyard",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ZAFARIA_ELEPHANT_GRAVEYARD",
+      "to_zone": "MIRROR_LAKE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Mirror Lake",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_CALIBURN",
+      "to_zone": "AVALON_HIGH_ROAD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "High Road",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_HIGH_ROAD",
+      "to_zone": "AVALON_ABBEY_ROAD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Abbey Road",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_ABBEY_ROAD",
+      "to_zone": "AVALON_THE_WILD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Wild",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_THE_WILD",
+      "to_zone": "AVALON_THE_WYRD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Wyrd",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_THE_WYRD",
+      "to_zone": "AVALON_DUN_DARA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Dun Dara",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_DUN_DARA",
+      "to_zone": "AVALON_LAKE_SHORE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Lake Shore",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_LAKE_SHORE",
+      "to_zone": "AVALON_OUTER_YARD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Outer Yard",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AVALON_OUTER_YARD",
+      "to_zone": "AVALON_KEEP_OF_GANELON",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Keep of Ganelon",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_ZOCALO",
+      "to_zone": "AZTECA_THREE_POINTS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Three Points",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_THREE_POINTS",
+      "to_zone": "AZTECA_CENOTE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Cenote",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_CENOTE",
+      "to_zone": "AZTECA_MANGROVE_MARSH",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Mangrove Marsh",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_MANGROVE_MARSH",
+      "to_zone": "AZTECA_SALTMEADOW_SWAMP",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Saltmeadow Swamp",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_SALTMEADOW_SWAMP",
+      "to_zone": "AZTECA_TIERRA_DE_BREA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Tierra de Brea",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_TIERRA_DE_BREA",
+      "to_zone": "AZTECA_CLOUDBURST_FOREST",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Cloudburst Forest",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_CLOUDBURST_FOREST",
+      "to_zone": "AZTECA_TWIN_GIANTS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Twin Giants",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_TWIN_GIANTS",
+      "to_zone": "AZTECA_PITCH_BLACK_LAKE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Pitch Black Lake",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_PITCH_BLACK_LAKE",
+      "to_zone": "AZTECA_FLOATING_MOUNTAINS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Floating Mountains",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "AZTECA_FLOATING_MOUNTAINS",
+      "to_zone": "AZTECA_XIBALBA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Xibalba",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_BASTION",
+      "to_zone": "KHRYSALIS_SILENT_MARKET",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Silent Market",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_SILENT_MARKET",
+      "to_zone": "KHRYSALIS_LAST_WOOD",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Last Wood",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_LAST_WOOD",
+      "to_zone": "KHRYSALIS_FORT_RACHIAS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Fort Rachias",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_FORT_RACHIAS",
+      "to_zone": "KHRYSALIS_SARDONYX",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Sardonyx",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_SARDONYX",
+      "to_zone": "KHRYSALIS_THE_HIVE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Hive",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KHRYSALIS_THE_HIVE",
+      "to_zone": "KHRYSALIS_SHADOW_PALACE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Shadow Palace",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_CITY",
+      "to_zone": "KARAMELLE_SWEETZBURG",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Sweetzburg",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_SWEETZBURG",
+      "to_zone": "KARAMELLE_NIBELHEIM",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Nibelheim",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_NIBELHEIM",
+      "to_zone": "KARAMELLE_BLACK_LICORICE_FOREST",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Black Licorice Forest",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_BLACK_LICORICE_FOREST",
+      "to_zone": "KARAMELLE_GOBBLERTON",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Gobblerton",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "KARAMELLE_GOBBLERTON",
+      "to_zone": "GUTENSTADT",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Gutenstadt",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_TELOS",
+      "to_zone": "LEMURIA_WILDLANDS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Wildlands",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_WILDLANDS",
+      "to_zone": "LEMURIA_MANDORIA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Mandoria",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_MANDORIA",
+      "to_zone": "LEMURIA_URSANIA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Ursania",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_URSANIA",
+      "to_zone": "LEMURIA_NIGHT_FOREST",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Night Forest",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_NIGHT_FOREST",
+      "to_zone": "LEMURIA_HEAP",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Heap",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "LEMURIA_HEAP",
+      "to_zone": "HALL_OF_HEROES",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Hall of Heroes",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NOVUS_CONATUS",
+      "to_zone": "NOVUS_NEW_VICORGUA",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "New Vicorgua",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NOVUS_NEW_VICORGUA",
+      "to_zone": "NOVUS_STONE_OF_HEAVEN",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Stone of Heaven",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NOVUS_STONE_OF_HEAVEN",
+      "to_zone": "NOVUS_PUERTO_NUEVO",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Puerto Nuevo",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "NOVUS_PUERTO_NUEVO",
+      "to_zone": "ATAVISTIC_PLATEAU",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "La Ville Rose",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_HOPE_SPRINGS",
+      "to_zone": "WALLARU_EUCALYPTUS_HILLS",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Eucalyptus Hills",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_EUCALYPTUS_HILLS",
+      "to_zone": "WALLARU_COLLIE_RANCH",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Collie Ranch",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_COLLIE_RANCH",
+      "to_zone": "WALLARU_BILLABONG_RESORT",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Billabong Resort",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_BILLABONG_RESORT",
+      "to_zone": "WALLARU_WARINGA_ISLAND",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "Waringa Island",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WALLARU_WARINGA_ISLAND",
+      "to_zone": "DREAMING_NIGHTMARE",
+      "transition_kind": "WalkGate",
+      "portal_coords": null,
+      "sidewalk_approach": [],
+      "required_prompt": "The Dreaming",
+      "cost": 8.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "KROKOTOPIA_OASIS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "MARLEYBONE_REGENT_SQUARE",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "MOOSHU_JADE_PALACE",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "DRAGONSPYRE_BASILICA",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "GRIZZLEHEIM_NORTHGUARD",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "CELESTIA_BASE_CAMP",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "ZAFARIA_BAOBAB",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "AVALON_CALIBURN",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "AZTECA_ZOCALO",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "KHRYSALIS_BASTION",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "ARCANUM",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "POLARIS_WALRUSKBERG",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "MIRAGE_CARAVAN",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "EMPYREA_AERIAL_SHORES",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "KARAMELLE_CITY",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "LEMURIA_TELOS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "NOVUS_CONATUS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "WORLD_TREE",
+      "to_zone": "WALLARU_HOPE_SPRINGS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        45.0,
+        15.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 12.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "POLARIS_WALRUSKBERG",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "MIRAGE_CARAVAN",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "EMPYREA_AERIAL_SHORES",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "KARAMELLE_CITY",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "LEMURIA_TELOS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "NOVUS_CONATUS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    },
+    {
+      "from_zone": "ARCANUM",
+      "to_zone": "WALLARU_HOPE_SPRINGS",
+      "transition_kind": "WorldGateSpiralDoor",
+      "portal_coords": [
+        0.0,
+        -320.0,
+        0.0
+      ],
+      "sidewalk_approach": [],
+      "required_prompt": "World Gate",
+      "cost": 7.0,
+      "bidirectional": true
+    }
+  ],
+  "anchors": [
+    {
+      "anchor_id": "trainer.velma_shadow",
+      "name": "Velma von Venkman",
+      "aliases": [
+        "Shadow Magic Trainer",
+        "Shadow Shrike"
+      ],
+      "zone": "ARCANUM",
+      "x": 210.0,
+      "y": 195.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Velma von Venkman",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.ignus_ferric",
+      "name": "Ignus Ferric",
+      "aliases": [
+        "Arcanum Crafting",
+        "Revered Crafting"
+      ],
+      "zone": "ARCANUM",
+      "x": -240.0,
+      "y": -110.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Ignus Ferric",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.abandoned_house",
+      "name": "Abandoned House",
+      "aliases": [
+        "King Detritus",
+        "FarmDragoonGearLv130",
+        "The Devourer"
+      ],
+      "zone": "CATACOMBS",
+      "x": 145.0,
+      "y": 380.0,
+      "z": -10.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Abandoned House",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.warden_vissarovich",
+      "name": "The Basstille Cell Block A",
+      "aliases": [
+        "Warden Vissarovich",
+        "Assistant Warden Porfiry"
+      ],
+      "zone": "POLARIS_THE_BASSTILLE",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Cell Block A",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.ivan_frigid_maw",
+      "name": "Frigid Mine Docks",
+      "aliases": [
+        "Ivan",
+        "Pit Boss Minak"
+      ],
+      "zone": "POLARIS_FRIGID_MAW",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Frigid Mine Docks",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.omen_stribog",
+      "name": "Omen's Hideout",
+      "aliases": [
+        "Omen Stribog"
+      ],
+      "zone": "POLARIS_RIVER_OF_FROZEN_TEARS",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Omen's Hideout",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.tajniak",
+      "name": "Sunless Shrine",
+      "aliases": [
+        "Tajniak",
+        "Jawniak"
+      ],
+      "zone": "POLARIS_RIVER_OF_FROZEN_TEARS",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Sunless Shrine",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.baba_yaga",
+      "name": "Statue Garden",
+      "aliases": [
+        "Baba Yaga"
+      ],
+      "zone": "POLARIS_FORLORN_TAYG",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Statue Garden",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.ygor_titan_forge",
+      "name": "Titan Forge",
+      "aliases": [
+        "Ygor"
+      ],
+      "zone": "POLARIS_KATABA_ICEBLOCK",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Titan Forge",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.ludus_beastmaster",
+      "name": "The Kennels",
+      "aliases": [
+        "Ludus the Beastmaster",
+        "Colonel Ivanenko"
+      ],
+      "zone": "POLARIS_URVILLE_STATION",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "The Kennels",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Candidate"
+    },
+    {
+      "anchor_id": "sigil.the_rat",
+      "name": "The Rat",
+      "aliases": [
+        "Rasputin",
+        "Titan's Jaw",
+        "Horizon Hold"
+      ],
+      "zone": "TITANS_JAW",
+      "x": 0.0,
+      "y": 520.0,
+      "z": 30.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Rasputin",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.chronoverge",
+      "name": "The Chronoverge",
+      "aliases": [
+        "Grandfather Spider"
+      ],
+      "zone": "CHRONOVERGE",
+      "x": 0.0,
+      "y": 610.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Chronoverge",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.storm_titan",
+      "name": "Storm Titan",
+      "aliases": [
+        "Trident",
+        "Medulla"
+      ],
+      "zone": "HUSK",
+      "x": 80.0,
+      "y": 690.0,
+      "z": 45.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Storm Titan",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.aberrant_paradox",
+      "name": "Aberrant Paradox",
+      "aliases": [
+        "Karamelle Finale"
+      ],
+      "zone": "GUTENSTADT",
+      "x": -120.0,
+      "y": 470.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Aberrant Paradox",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.hall_of_heroes",
+      "name": "Hall of Heroes",
+      "aliases": [
+        "FarmMercilessGearLv150",
+        "Lemuria Finale"
+      ],
+      "zone": "HALL_OF_HEROES",
+      "x": 0.0,
+      "y": 540.0,
+      "z": 20.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Hall of Heroes",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.aeon_of_atavus",
+      "name": "Aeon of Atavus",
+      "aliases": [
+        "FarmAeonGearLv160",
+        "Atavus"
+      ],
+      "zone": "ATAVISTIC_PLATEAU",
+      "x": 210.0,
+      "y": 630.0,
+      "z": 10.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Aeon of Atavus",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.nightmare",
+      "name": "Nightmare",
+      "aliases": [
+        "FarmReaverGearLv170",
+        "Malus",
+        "Freddie Kroaker"
+      ],
+      "zone": "DREAMING_NIGHTMARE",
+      "x": -90.0,
+      "y": 580.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Nightmare",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "npc.merle_ambrose",
+      "name": "Merle Ambrose",
+      "aliases": [
+        "Headmaster Ambrose"
+      ],
+      "zone": "HEADMASTERS_OFFICE",
+      "x": 0.0,
+      "y": 50.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Merle Ambrose",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.dworgyn",
+      "name": "Dworgyn",
+      "aliases": [
+        "TrainFeintLv26",
+        "Death Professor"
+      ],
+      "zone": "SCHOOL_OF_DEATH",
+      "x": 0.0,
+      "y": 120.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Dworgyn",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "vendor.elrik_dalsgaard",
+      "name": "Elik Silverfist",
+      "aliases": [
+        "Bazaar Counter",
+        "Bazaar"
+      ],
+      "zone": "BAZAAR",
+      "x": 0.0,
+      "y": 180.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Elik Silverfist",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.mount_olympus",
+      "name": "Mount Olympus",
+      "aliases": [
+        "FarmSkyIronHastaLv30",
+        "Zeus Sky Father",
+        "Ares Savage Spear"
+      ],
+      "zone": "AQUILA",
+      "x": 240.0,
+      "y": 620.0,
+      "z": 35.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Mount Olympus",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "npc.lady_oriel",
+      "name": "Lady Oriel",
+      "aliases": [],
+      "zone": "UNICORN_WAY",
+      "x": 1120.0,
+      "y": -310.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Lady Oriel",
+      "corridor_waypoints": [
+        [
+          300.0,
+          -80.0,
+          0.0
+        ],
+        [
+          750.0,
+          -210.0,
+          0.0
+        ]
+      ],
+      "sidewalk_waypoints": [
+        [
+          300.0,
+          -145.0,
+          0.0
+        ],
+        [
+          750.0,
+          -275.0,
+          0.0
+        ]
+      ],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.arcanum_sun",
+      "name": "Qyburn Stellargaze",
+      "aliases": [
+        "TrainEpicLv110"
+      ],
+      "zone": "ARCANUM",
+      "x": -180.0,
+      "y": 260.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Qyburn Stellargaze",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.sunken_city",
+      "name": "Sunken City",
+      "aliases": [
+        "Grubb"
+      ],
+      "zone": "SUNKEN_CITY",
+      "x": 410.0,
+      "y": -520.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Sunken City",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.waterworks",
+      "name": "Waterworks",
+      "aliases": [
+        "FarmWaterworksGearLv60",
+        "Luska Charmbeak",
+        "Sylster Glowstorm"
+      ],
+      "zone": "CRAB_ALLEY",
+      "x": 290.0,
+      "y": -440.0,
+      "z": -20.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Waterworks",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.niles_balance_tree",
+      "name": "Niles",
+      "aliases": [
+        "Balance Tree",
+        "Elemental Blade",
+        "Spirit Blade"
+      ],
+      "zone": "KROKOSPHINX",
+      "x": -140.0,
+      "y": 230.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Niles",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.loremaster",
+      "name": "Loremaster",
+      "aliases": [
+        "Loremaster Chamber"
+      ],
+      "zone": "THE_ATHENAEUM",
+      "x": -85.0,
+      "y": 340.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Loremaster",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.malistaire_drake",
+      "name": "Great Spyre",
+      "aliases": [
+        "Malistaire Drake"
+      ],
+      "zone": "CROWN_OF_FIRE",
+      "x": 0.0,
+      "y": 680.0,
+      "z": 40.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Great Spyre",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.halfang_bristlecrown",
+      "name": "Halfang Bristlecrown",
+      "aliases": [
+        "Vestrilund Cave"
+      ],
+      "zone": "WINTERTUSK_SUDRILUND",
+      "x": -320.0,
+      "y": 410.0,
+      "z": 15.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Halfang",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.celestia_sun",
+      "name": "Leland Burl",
+      "aliases": [
+        "TrainGargantuanLv50",
+        "Sun School Trainer"
+      ],
+      "zone": "CELESTIA_BASE_CAMP",
+      "x": 190.0,
+      "y": -260.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Sun School",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "trainer.zafaria_sun_obelisk",
+      "name": "Drum Jungle Sun Obelisk",
+      "aliases": [
+        "TrainColossalLv64"
+      ],
+      "zone": "ZAFARIA_BAOBAB",
+      "x": 340.0,
+      "y": -190.0,
+      "z": 0.0,
+      "is_npc": true,
+      "is_sigil": false,
+      "required_prompt": "Sun Obelisk",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.mirror_lake",
+      "name": "Mirror Lake",
+      "aliases": [
+        "Pixie Stix"
+      ],
+      "zone": "MIRROR_LAKE",
+      "x": 0.0,
+      "y": 410.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Mirror Lake",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.tartarus",
+      "name": "Tartarus",
+      "aliases": [
+        "Cronus",
+        "Hades the Unseen"
+      ],
+      "zone": "TARTARUS",
+      "x": 120.0,
+      "y": 540.0,
+      "z": -20.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Tartarus",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "sigil.castle_darkmoor",
+      "name": "Castle Darkmoor",
+      "aliases": [
+        "FarmDarkmoorGearLv100",
+        "Malistaire the Undying",
+        "Shane von Shane"
+      ],
+      "zone": "DARKMOOR",
+      "x": 0.0,
+      "y": 490.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": true,
+      "required_prompt": "Castle Darkmoor",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    },
+    {
+      "anchor_id": "kiosk.pet_dance",
+      "name": "Dance Game Kiosk",
+      "aliases": [
+        "Pet Dance"
+      ],
+      "zone": "PET_PAVILION",
+      "x": -60.0,
+      "y": 210.0,
+      "z": 0.0,
+      "is_npc": false,
+      "is_sigil": false,
+      "required_prompt": "Dance Game",
+      "corridor_waypoints": [],
+      "sidewalk_waypoints": [],
+      "evidence_grade": "Repeatable"
+    }
+  ]
+}

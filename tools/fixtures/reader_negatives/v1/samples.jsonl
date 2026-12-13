@@ -1,0 +1,16 @@
+{"id": "states-001", "domain": "states", "expected": "menu", "source": "synthetic-starter", "note": "Stable menu present (JobFactCatalog: menu)."}
+{"id": "states-002", "domain": "states", "expected": "nativeIdle", "source": "synthetic-starter", "note": "Stable native Idle present (JobFactCatalog: nativeIdle)."}
+{"id": "states-003", "domain": "states", "expected": "negative", "source": "synthetic-starter", "note": "No stable UI state present; not the same as unknown."}
+{"id": "states-004", "domain": "states", "expected": "unknown", "source": "synthetic-starter", "note": "Loading/occluded frame; state cannot be determined."}
+{"id": "objects-001", "domain": "objects", "expected": "diego", "source": "synthetic-starter", "note": "Diego visible (diego_vision LABELS)."}
+{"id": "objects-002", "domain": "objects", "expected": "barrel", "source": "synthetic-starter", "note": "Barrel visible (diego_vision LABELS)."}
+{"id": "objects-003", "domain": "objects", "expected": "negative", "source": "synthetic-starter", "note": "Empty scene; no labeled object present."}
+{"id": "objects-004", "domain": "objects", "expected": "unknown", "source": "synthetic-starter", "note": "Object-like region below similarity threshold; unclassifiable."}
+{"id": "actions-001", "domain": "actions", "expected": "key-w", "source": "synthetic-starter", "note": "Forward pulse dispatched (W101ActionProvider steering)."}
+{"id": "actions-002", "domain": "actions", "expected": "key-a", "source": "synthetic-starter", "note": "Turn-left pulse dispatched (W101ActionProvider steering)."}
+{"id": "actions-003", "domain": "actions", "expected": "negative", "source": "synthetic-starter", "note": "No action sent (e.g. CanDispatch false); absence is explicit."}
+{"id": "actions-004", "domain": "actions", "expected": "unknown", "source": "synthetic-starter", "note": "Dispatch attempted but no correlated receipt; not success."}
+{"id": "outcomes-001", "domain": "outcomes", "expected": "accepted", "source": "synthetic-starter", "note": "Receipt reports the input was accepted (Sent=true)."}
+{"id": "outcomes-002", "domain": "outcomes", "expected": "rejected", "source": "synthetic-starter", "note": "Receipt reports the input was rejected (Sent=false)."}
+{"id": "outcomes-003", "domain": "outcomes", "expected": "negative", "source": "synthetic-starter", "note": "No dispatch attempted; no outcome to verify."}
+{"id": "outcomes-004", "domain": "outcomes", "expected": "unknown", "source": "synthetic-starter", "note": "No correlated terminal receipt; outcome_unknown, never inferred."}

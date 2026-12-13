@@ -1,0 +1,21 @@
+{
+  "program_id": "vitals_ready",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "proceed only while health and the secondary pool both clear the pack's floors",
+      "contacts": [
+        { "CompareTags": { "tag": "/ui/hud/health#obs.vital.health_ratio", "op": "GreaterEqual", "other": "/policy/{domain}#ready_health_ratio" } },
+        { "CompareTags": { "tag": "/ui/hud/secondary#obs.vital.secondary_ratio", "op": "GreaterEqual", "other": "/policy/{domain}#ready_secondary_ratio" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.proceed" } } ]
+    }
+  ],
+  "card_coils": [
+    {
+      "coil_tag": "card.{domain}.proceed",
+      "card_id": "proceed_activity",
+      "fill_ins": {}
+    }
+  ]
+}

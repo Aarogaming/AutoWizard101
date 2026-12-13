@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "names": [
+    { "name": "service.auction@building.auctionhouse", "record": "/knowledge/topology/regions/BAZAAR" },
+    { "name": "zone.hub.commons@world.wizard_city", "record": "/knowledge/topology/regions/COMMONS" },
+    { "name": "zone.hub.olde_town@world.wizard_city", "record": "/knowledge/topology/regions/OLDE_TOWN" },
+    { "name": "service.pet_games@building.pet_pavilion", "record": "/knowledge/topology/regions/PET_PAVILION" }
+  ]
+}

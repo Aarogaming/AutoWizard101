@@ -1,0 +1,48 @@
+[
+  {
+    "DeckId": "deck.approach",
+    "Title": "Approach",
+    "Entries": [
+      {
+        "EntryId": "mc.walk",
+        "Label": "Move Forward",
+        "SubDeckId": null,
+        "LeafActionId": "MoveForward",
+        "CostUnits": 2
+      }
+    ]
+  },
+  {
+    "DeckId": "deck.harvest_and_store",
+    "Title": "Harvest And Store",
+    "Entries": [
+      {
+        "EntryId": "mc.approach",
+        "Label": "Approach Target",
+        "SubDeckId": "deck.approach",
+        "LeafActionId": null,
+        "CostUnits": 0
+      },
+      {
+        "EntryId": "mc.interact",
+        "Label": "Interact",
+        "SubDeckId": null,
+        "LeafActionId": "Interact",
+        "CostUnits": 1
+      }
+    ]
+  },
+  {
+    "DeckId": "deck.survival_eat",
+    "Title": "Survival Eat",
+    "Entries": [
+      {
+        "EntryId": "mc.eat",
+        "Label": "Consume Food",
+        "SubDeckId": null,
+        "LeafActionId": "Interact",
+        "CostUnits": 1
+      }
+    ]
+  }
+]

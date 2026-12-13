@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "lore_key_sources": [
+    {
+      "boss": "High Loremagus",
+      "location": "Dragonspyre",
+      "fire_spell": "Brimstone Revenant",
+      "life_spell": "Luminous Weaver",
+      "yuletide_only": false
+    },
+    {
+      "boss": "Takanobu the Masterless",
+      "location": "MooShu",
+      "fire_spell": "A-Baahh-Calypse",
+      "life_spell": "Goat Monk",
+      "yuletide_only": false
+    },
+    {
+      "boss": "Lambent Fire",
+      "location": "Avalon",
+      "fire_spell": "Burning Rampage",
+      "life_spell": "Sacred Charge",
+      "yuletide_only": false
+    },
+    {
+      "boss": "General Lightbane",
+      "location": "Khrysalis",
+      "fire_spell": "Whitehart Fire",
+      "life_spell": "Burrowing Bane",
+      "yuletide_only": false
+    },
+    {
+      "boss": "Baron von Bracken",
+      "location": "Wysteria",
+      "fire_spell": null,
+      "life_spell": "Pigsie",
+      "yuletide_only": false
+    },
+    {
+      "boss": "King Borr",
+      "location": "Grizzleheim",
+      "fire_spell": null,
+      "life_spell": "Ratatoskr's Spin",
+      "yuletide_only": false
+    },
+    {
+      "boss": "Lady Stonegaze",
+      "location": "Aquila",
+      "fire_spell": "Hephaestus",
+      "life_spell": null,
+      "yuletide_only": false
+    },
+    {
+      "boss": "Krampus",
+      "location": "Yuletide Feasting Hall",
+      "fire_spell": "Krampus",
+      "life_spell": null,
+      "yuletide_only": true
+    }
+  ]
+}

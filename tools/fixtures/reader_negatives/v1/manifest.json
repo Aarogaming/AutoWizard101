@@ -1,0 +1,33 @@
+{
+  "fixtureSetVersion": 1,
+  "kind": "maelstrom-reader-negatives-starter",
+  "syntheticOnly": true,
+  "authority": "Synthetic starter golden labels for G5 Q2; NOT measured reader evidence. Fill predictions from saved reader runs, then score with tools/eval_reader_precision_recall.py.",
+  "domains": {
+    "states": {
+      "positives": ["menu", "dialogue", "nativeIdle", "interactionPrompt"],
+      "vocabularySource": "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobFactCatalog.cs"
+    },
+    "objects": {
+      "positives": ["diego", "barrel", "gobbler", "pirate"],
+      "vocabularySource": "tools/diego_vision.py LABELS (lowercased subset)"
+    },
+    "actions": {
+      "positives": ["key-w", "key-a", "key-d", "key-s"],
+      "vocabularySource": "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ActionProvider.cs steering keys"
+    },
+    "outcomes": {
+      "positives": ["accepted", "rejected"],
+      "vocabularySource": "ActionReceipt.Sent discipline (IGameActionProvider.cs)"
+    }
+  },
+  "reservedLabels": {
+    "negative": "Explicit absence: nothing present / nothing sent. Never conflated with unknown.",
+    "unknown": "Cannot be determined from the evidence; never treated as negative or as success."
+  },
+  "samples": 16,
+  "samplesPerDomain": 4,
+  "files": {
+    "samples.jsonl": "Golden labels only (id, domain, expected, source, note); predictions are filled by reader runs."
+  }
+}

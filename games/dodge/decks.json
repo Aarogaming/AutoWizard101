@@ -1,0 +1,35 @@
+[
+  {
+    "DeckId": "deck.dodge_start",
+    "Title": "Start Dodge Round",
+    "Entries": [
+      {
+        "EntryId": "dodge.start",
+        "Label": "Start Round",
+        "SubDeckId": null,
+        "LeafActionId": "StartRound",
+        "CostUnits": 1
+      }
+    ]
+  },
+  {
+    "DeckId": "deck.dodge_evade",
+    "Title": "Directional Evade",
+    "Entries": [
+      {
+        "EntryId": "dodge.up",
+        "Label": "Move Up",
+        "SubDeckId": null,
+        "LeafActionId": "MoveUp",
+        "CostUnits": 1
+      },
+      {
+        "EntryId": "dodge.left",
+        "Label": "Move Left",
+        "SubDeckId": null,
+        "LeafActionId": "MoveLeft",
+        "CostUnits": 1
+      }
+    ]
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "program_id": "evade_lane",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "hazard on the left (negative offset): move right",
+      "contacts": [ { "Compare": { "tag": "/world/arena_2d/hazards#obs.hazard.lane_offset", "op": "Less", "threshold": 0.0 } } ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.move_right" } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "hazard on the right (positive offset): move left",
+      "contacts": [ { "Compare": { "tag": "/world/arena_2d/hazards#obs.hazard.lane_offset", "op": "Greater", "threshold": 0.0 } } ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.move_left" } } ]
+    },
+    {
+      "rung_index": 2,
+      "comment": "lane clear: hold",
+      "contacts": [ { "Compare": { "tag": "/world/arena_2d/hazards#obs.hazard.lane_offset", "op": "Equal", "threshold": 0.0 } } ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.hold" } } ]
+    }
+  ],
+  "card_coils": [
+    { "coil_tag": "card.{domain}.move_right", "card_id": "move_right", "fill_ins": {} },
+    { "coil_tag": "card.{domain}.move_left", "card_id": "move_left", "fill_ins": {} },
+    { "coil_tag": "card.{domain}.hold", "card_id": "hold_position", "fill_ins": {} }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "twofaces-lair",
+  "routineId": "w101.twofaces-battle-visit",
+  "title": "Twoface's Lair",
+  "settings": {
+    "destination": "Twoface's Lair",
+    "interiorZone": "Khrysalis/Interiors/KR_Z00_TwoFaced"
+  }
+}

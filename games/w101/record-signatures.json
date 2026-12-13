@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "source": "Archived WizWalker ActorBody layout as read by tools/w101_pose_reader.py and crates/maelstrom-w101/src/memory_decoders.rs: parent pointer +72, pose x,y,z,pitch,roll,yaw +88, scale +112, player marker 8 at +0x474. Not qualified on a current build; a discovery run must confirm it.",
+  "records": {
+    "player_body": {
+      "align": 8,
+      "value_at": 88,
+      "fields": [
+        { "kind": "u32_eq", "at": 1140, "value": 8 },
+        { "kind": "pointer", "at": 72 },
+        { "kind": "f32_finite", "at": 88, "count": 6, "max_abs": 10000000.0 },
+        { "kind": "f32_range", "at": 112, "min": 0.01, "max": 100.0 }
+      ]
+    }
+  }
+}

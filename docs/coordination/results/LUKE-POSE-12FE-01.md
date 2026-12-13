@@ -1,0 +1,9 @@
+# Luke pose ownership and the Bastion south approach
+
+The installed executable and current Ghidra project both identify build `12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960`. The prior project identifies `818dbe66`. Read-only instruction windows for both are in `.local/owner-profile-comparison/{old,current}.txt`. Two blocks resembled the bucket lookup. The direct call in the current-client accessor identified the correct containing function. The stats accessor and character-ID field guards were checked separately. All seven current guards are recorded in the identity reader. Worker digest pins were updated with it.
+
+The live registry matched both actor-parent and stats ownership before and after the sample. Its opaque profile ID matches the saved Fire wizard Luke SkyWalker in `.local/most-recent-player-stats.json`. A separate character-sheet check declined the capture geometry and sent no input. The name association uses the saved profile, rather than a new name OCR result.
+
+With native Idle verified, the setup backed away along the previously measured foreground approach. The named Travel card started outside prompt range at (94.500, -2307.363). After the countdown the follower evaluated heading, sent one 220 ms forward pulse and confirmed release. The new pose (98.062, -2146.722) was 160.680 planar units away. The exact sigil prompt appeared and the final independent read matched the same owner, prompt and native Idle. The card stopped at the interaction area. This tests one approach with an already-aligned heading.
+
+Operation receipts: `.local/owner-profile-comparison/live.json`, `setup.json`, `return.json`. The final owner/prompt sample is `bastion-return/sample-06/read-00/ui-result.json` in the operation directory referenced by the return receipt.

@@ -1,0 +1,108 @@
+{
+  "clips": [
+    {
+      "id": "combat-sigil-34c9bf63",
+      "receipt": "backend/operations/a9ba823ee1ff4f209ca4211244eec61f/sigil-interaction.json",
+      "traces": [
+        "backend/operations/a9ba823ee1ff4f209ca4211244eec61f/read-00/ui-observations.jsonl",
+        "backend/operations/a9ba823ee1ff4f209ca4211244eec61f/read-01/ui-observations.jsonl",
+        "backend/operations/866adbf8c528409c9d73e803d09854e3/ui-observations.jsonl"
+      ],
+      "frames": [
+        {
+          "ms": 6000,
+          "cue": "sigil_prompt",
+          "note": "Mutation Chamber B shows Press X to Enter while the wizard is Idle.",
+          "sample": "tree",
+          "expect": {"prompt": "Mutation Chamber B"}
+        },
+        {
+          "ms": 19000,
+          "cue": "loading",
+          "note": "The loading illustration replaces the game view.",
+          "sample": "loading",
+          "expect": {"loading": true}
+        },
+        {
+          "ms": 22800,
+          "cue": "instance_arrival",
+          "note": "Old Cob opens dialogue inside the chamber and the Explore Mutation Chamber B goal-complete banner is visible.",
+          "sample": "tree",
+          "expect": {"dialogue": true, "prompt": null}
+        },
+        {
+          "ms": 28000,
+          "cue": "next_objective",
+          "note": "The game announces the new Collect True Essence goal.",
+          "sample": "tree",
+          "expect": {"dialogue": true}
+        }
+      ]
+    },
+    {
+      "id": "combat-turn-5e3c900f",
+      "traces": ["backend/operations/1304d7ed21a1471daee92c73835a2468/ui-observations.jsonl"],
+      "frames": [
+        {
+          "ms": 30800,
+          "cue": "enchant_targeting",
+          "note": "Hand visible, with Sharpened Blade highlighted and the enchantment prompt.",
+          "sample": "tree",
+          "expect_candidates": ["Sharpened Blade", "Fireblade"],
+          "expect": {"hand_visible": true, "selected_card": null}
+        },
+        {
+          "ms": 38500,
+          "cue": "enchanted_card_visible",
+          "note": "The enlarged Fireblade card displays a +45% bonus.",
+          "sample": "tree",
+          "expect_candidates": ["Fireblade"],
+          "expect": {"hand_visible": true, "selected_card": null}
+        },
+        {
+          "ms": 39350,
+          "cue": "fireblade_targeting",
+          "note": "Fireblade remains highlighted. The game requests a highlighted player as a target.",
+          "sample": "tree",
+          "expect_candidates": ["Fireblade"],
+          "expect": {"hand_visible": true, "selected_card": null}
+        },
+        {
+          "ms": 41350,
+          "cue": "hand_closed",
+          "note": "The hand and timer are gone and the camera has shifted to the duel ring.",
+          "sample": "tree",
+          "expect": {"hand_visible": false, "selected_card": null}
+        },
+        {
+          "ms": 47400,
+          "file": "fireblade-effect.jpg",
+          "cue": "fireblade_effect",
+          "note": "Spell resolution shows the +45% Fireblade buff over the player.",
+          "sample": "tree",
+          "expect": {"hand_visible": false, "selected_card": null, "duel_phase": null}
+        }
+      ]
+    },
+    {
+      "id": "combat-turn-f9ad7da4",
+      "traces": ["backend/operations/97aa207140ff4aeabfc8fd49a15ce6ae/ui-observations.jsonl"],
+      "frames": [
+        {
+          "ms": 15000,
+          "cue": "duel_still_visible",
+          "note": "Pit Goliath and the duel ring are visible with no victory banner.",
+          "sample": "tree",
+          "expect": {"hand_visible": false, "victory": null}
+        },
+        {
+          "ms": 17500,
+          "cue": "victory",
+          "note": "VICTORY and Goal Complete: Collect True Essence are visible while Old Cob's dialogue opens.",
+          "sample": "tree",
+          "expect": {"victory": null, "duel_phase": null, "dialogue": false}
+        }
+      ]
+    }
+  ]
+}

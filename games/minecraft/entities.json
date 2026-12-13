@@ -1,0 +1,5202 @@
+{
+  "disposition_counts": {
+    "Hostile": 34,
+    "Inert": 40,
+    "Neutral": 19,
+    "Passive": 24,
+    "Unclassified": 14
+  },
+  "entries": [
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.93
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [],
+      "harms": [],
+      "id": "minecraft:agent",
+      "movement_speed": 1,
+      "name": "Agent",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.16.100",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.35,
+        0.6
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "allay",
+        "mob"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:allay",
+      "movement_speed": 0.1,
+      "name": "Allay",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.0",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [],
+      "harms": [],
+      "id": "minecraft:area_effect_cloud",
+      "name": "Area Effect Cloud",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.16.100",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "spider_eye"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.7,
+        0.65
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "armadillo",
+        "mob"
+      ],
+      "harms": [],
+      "health": 12,
+      "id": "minecraft:armadillo",
+      "movement_speed": 0.0,
+      "name": "Armadillo",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "spider_eye"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        1.975
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "armor_stand",
+        "inanimate",
+        "mob"
+      ],
+      "harms": [],
+      "health": 6,
+      "id": "minecraft:armor_stand",
+      "loot_table": "loot_tables/entities/armor_stand.json",
+      "name": "Armor Stand",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "arrow",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:arrow",
+      "name": "Arrow",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "tropical_fish_bucket"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.75,
+        0.42
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets other mobs, not the player",
+      "families": [
+        "aquatic",
+        "axolotl",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 14,
+      "id": "minecraft:axolotl",
+      "movement_speed": 0.1,
+      "name": "Axolotl",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "axolotls",
+      "tameable": false,
+      "target_radius": 20.0,
+      "targets": [
+        "drowned",
+        "fish",
+        "guardian",
+        "guardian_elder",
+        "squid",
+        "tadpole"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "tropical_fish_bucket"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        0.9
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "bat",
+        "mob"
+      ],
+      "harms": [],
+      "health": 6,
+      "id": "minecraft:bat",
+      "movement_speed": 0.1,
+      "name": "Bat",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "ambient",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "minecraft:allium",
+        "minecraft:azalea_leaves_flowered",
+        "minecraft:azure_bluet",
+        "minecraft:blue_orchid",
+        "minecraft:cactus_flower",
+        "minecraft:cherry_leaves",
+        "minecraft:chorus_flower",
+        "minecraft:cornflower",
+        "minecraft:dandelion",
+        "minecraft:flowering_azalea",
+        "minecraft:lilac",
+        "minecraft:lily_of_the_valley",
+        "minecraft:mangrove_propagule",
+        "minecraft:orange_tulip",
+        "minecraft:oxeye_daisy",
+        "minecraft:peony",
+        "minecraft:pink_petals",
+        "minecraft:pink_tulip",
+        "minecraft:pitcher_plant",
+        "minecraft:poppy",
+        "minecraft:red_tulip",
+        "minecraft:rose_bush",
+        "minecraft:spore_blossom",
+        "minecraft:sunflower",
+        "minecraft:torchflower",
+        "minecraft:white_tulip",
+        "minecraft:wildflowers",
+        "minecraft:wither_rose"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.55,
+        0.5
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "arthropod",
+        "bee",
+        "mob",
+        "pacified"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        },
+        {
+          "detail": "18 s",
+          "kind": "effect:poison"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:bee",
+      "movement_speed": 0.3,
+      "name": "Bee",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 10.0,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "minecraft:allium",
+        "minecraft:azalea_leaves_flowered",
+        "minecraft:azure_bluet",
+        "minecraft:blue_orchid",
+        "minecraft:cactus_flower",
+        "minecraft:cherry_leaves",
+        "minecraft:chorus_flower",
+        "minecraft:cornflower",
+        "minecraft:dandelion",
+        "minecraft:flowering_azalea",
+        "minecraft:lilac",
+        "minecraft:lily_of_the_valley",
+        "minecraft:mangrove_propagule",
+        "minecraft:open_eyeblossom",
+        "minecraft:orange_tulip",
+        "minecraft:oxeye_daisy",
+        "minecraft:peony",
+        "minecraft:pink_petals",
+        "minecraft:pink_tulip",
+        "minecraft:pitcher_plant",
+        "minecraft:poppy",
+        "minecraft:red_tulip",
+        "minecraft:rose_bush",
+        "minecraft:spore_blossom",
+        "minecraft:sunflower",
+        "minecraft:torchflower",
+        "minecraft:white_tulip",
+        "minecraft:wildflowers",
+        "minecraft:wither_rose"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        1.8
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "blaze",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 6,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:small_fireball",
+          "kind": "ranged"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:blaze",
+      "loot_table": "loot_tables/entities/blaze.json",
+      "movement_speed": 0.23,
+      "name": "Blaze",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 48.0,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        0.455
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "boat",
+        "inanimate"
+      ],
+      "harms": [],
+      "id": "minecraft:boat",
+      "loot_table": "loot_tables/entities/boat.json",
+      "name": "Boat",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "wolf"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "bogged",
+        "mob",
+        "monster",
+        "skeleton",
+        "undead"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:bogged",
+      "loot_table": "loot_tables/entities/bogged.json",
+      "movement_speed": 0.25,
+      "name": "Bogged",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.77
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "breeze",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "detail": "hunts the player by a means this compiler does not name",
+          "kind": "unknown"
+        }
+      ],
+      "health": 30,
+      "id": "minecraft:breeze",
+      "loot_table": "loot_tables/entities/breeze.json",
+      "movement_speed": 0.4,
+      "name": "Breeze",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 24.0,
+      "targets": [
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.3125,
+        0.3125
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "breeze_wind_charge_projectile",
+        "projectile",
+        "wind_charge",
+        "wind_charge_projectile"
+      ],
+      "harms": [
+        {
+          "detail": "power 3.0, fuse ?",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:breeze_wind_charge_projectile",
+      "name": "Wind Charge",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "cactus"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        2.11,
+        0.944
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "camel",
+        "mob"
+      ],
+      "harms": [],
+      "health": 32,
+      "id": "minecraft:camel",
+      "movement_speed": 0.09,
+      "name": "Camel",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "cactus"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.7,
+        0.945
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "camel_husk",
+        "mob",
+        "undead"
+      ],
+      "harms": [],
+      "health": 32,
+      "id": "minecraft:camel_husk",
+      "loot_table": "loot_tables/entities/camel_husk.json",
+      "movement_speed": 0.09,
+      "name": "Camel Husk",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "rabbit_foot"
+      ]
+    },
+    {
+      "avoids": [
+        "player"
+      ],
+      "breed_items": [
+        "fish",
+        "salmon"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.7
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets other mobs, not the player",
+      "families": [
+        "cat",
+        "mob"
+      ],
+      "harms": [
+        {
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:cat",
+      "loot_table": "loot_tables/entities/cat.json",
+      "movement_speed": 0.3,
+      "name": "Cat",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": true,
+      "target_radius": 16.0,
+      "targets": [
+        "baby_turtle",
+        "rabbit"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "fish",
+        "salmon"
+      ]
+    },
+    {
+      "avoids": [
+        "armadillo"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.7,
+        0.5
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets the player only once angered",
+      "families": [
+        "arthropod",
+        "cavespider",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        },
+        {
+          "detail": "0 s",
+          "kind": "effect:poison"
+        }
+      ],
+      "health": 12,
+      "id": "minecraft:cave_spider",
+      "loot_table": "loot_tables/entities/spider.json",
+      "movement_speed": 0.3,
+      "name": "Cave Spider",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [
+        "irongolem",
+        "player",
+        "snowgolem"
+      ],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        0.455
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "boat",
+        "inanimate"
+      ],
+      "harms": [],
+      "id": "minecraft:chest_boat",
+      "name": "Boat with Chest",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.7
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate",
+        "minecart"
+      ],
+      "harms": [],
+      "id": "minecraft:chest_minecart",
+      "name": "Minecart with Chest",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "beetroot_seeds",
+        "melon_seeds",
+        "pitcher_pod",
+        "pumpkin_seeds",
+        "torchflower_seeds",
+        "wheat_seeds"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.8
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "chicken",
+        "mob"
+      ],
+      "harms": [],
+      "health": 4,
+      "id": "minecraft:chicken",
+      "loot_table": "loot_tables/entities/chicken.json",
+      "movement_speed": 0.25,
+      "name": "Chicken",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "beetroot_seeds",
+        "melon_seeds",
+        "pitcher_pod",
+        "pumpkin_seeds",
+        "torchflower_seeds",
+        "wheat_seeds"
+      ]
+    },
+    {
+      "avoids": [
+        "axolotl",
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.3
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "aquatic",
+        "cod",
+        "fish"
+      ],
+      "harms": [],
+      "health": 3,
+      "id": "minecraft:cod",
+      "loot_table": "loot_tables/entities/fish.json",
+      "movement_speed": 0.1,
+      "name": "Cod",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.70",
+      "spawn_category": "water_ambient",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.7
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate",
+        "minecart"
+      ],
+      "harms": [],
+      "id": "minecraft:command_block_minecart",
+      "name": "Minecart with Command Block",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.98
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "copper_golem",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 12,
+      "id": "minecraft:copper_golem",
+      "loot_table": "loot_tables/entities/copper_golem.json",
+      "movement_speed": 0.2,
+      "name": "Copper Golem",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.110",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "wheat"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.3
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "cow",
+        "mob"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:cow",
+      "loot_table": "loot_tables/entities/cow.json",
+      "movement_speed": 0.25,
+      "name": "Cow",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "wheat"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        2.7
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "creaking",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 1,
+      "id": "minecraft:creaking",
+      "movement_speed": 0,
+      "name": "Creaking",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "cat",
+        "ocelot"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.8
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "creeper",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "power 6, fuse 1.5",
+          "kind": "explosion"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:creeper",
+      "loot_table": "loot_tables/entities/creeper.json",
+      "movement_speed": 0.2,
+      "name": "Creeper",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.999,
+        0.249
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "actor",
+        "cushion",
+        "inanimate"
+      ],
+      "harms": [],
+      "id": "minecraft:cushion",
+      "name": "Cushion",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "guardian",
+        "guardian_elder"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        0.6
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "aquatic",
+        "dolphin",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:dolphin",
+      "loot_table": "loot_tables/entities/dolphin.json",
+      "movement_speed": 0.1,
+      "name": "Dolphin",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "water_creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "appleEnchanted",
+        "golden_apple",
+        "golden_carrot"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.6
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "donkey",
+        "mob"
+      ],
+      "harms": [],
+      "health": {
+        "range_max": 30,
+        "range_min": 15
+      },
+      "id": "minecraft:donkey",
+      "loot_table": "loot_tables/entities/horse.json",
+      "movement_speed": 0.175,
+      "name": "Donkey",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "appleEnchanted",
+        "golden_apple",
+        "golden_carrot"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.31,
+        0.31
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "dragon_fireball",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:dragon_fireball",
+      "name": "Dragon Fireball",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "baby_undead",
+        "drowned",
+        "mob",
+        "monster",
+        "undead",
+        "zombie"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:thrown_trident",
+          "kind": "ranged"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:drowned",
+      "loot_table": "loot_tables/entities/drowned.json",
+      "movement_speed": 0.35,
+      "name": "Drowned",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 20.0,
+      "targets": [
+        "axolotl",
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "egg",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:egg",
+      "name": "Egg",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.99,
+        1.99
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "aquatic",
+        "guardian_elder",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 8,
+          "kind": "ranged"
+        }
+      ],
+      "health": 80,
+      "id": "minecraft:elder_guardian",
+      "loot_table": "loot_tables/entities/elder_guardian.json",
+      "movement_speed": 0.3,
+      "name": "Elder Guardian",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "axolotl",
+        "player",
+        "squid"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        2.0,
+        2.0
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [],
+      "harms": [
+        {
+          "detail": "power 6, fuse 0",
+          "kind": "explosion"
+        }
+      ],
+      "health": 1,
+      "id": "minecraft:ender_crystal",
+      "name": "Ender Crystal",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.19.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        13.0,
+        4.0
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "dragon",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:dragon_fireball",
+          "kind": "ranged"
+        }
+      ],
+      "health": 200,
+      "id": "minecraft:ender_dragon",
+      "movement_speed": 0.3,
+      "name": "Ender Dragon",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "ender_pearl",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:ender_pearl",
+      "name": "Ender Pearl",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        2.9
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "enderman",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 7,
+          "kind": "melee"
+        }
+      ],
+      "health": 40,
+      "id": "minecraft:enderman",
+      "loot_table": "loot_tables/entities/enderman.json",
+      "movement_speed": 0.45,
+      "name": "Enderman",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 64.0,
+      "targets": [
+        "endermite"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.4,
+        0.3
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "arthropod",
+        "endermite",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 8,
+      "id": "minecraft:endermite",
+      "movement_speed": 0.25,
+      "name": "Endermite",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "enderman",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "creaking",
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "evocation_illager",
+        "illager",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "kind": "summon"
+        }
+      ],
+      "health": 24,
+      "id": "minecraft:evocation_illager",
+      "loot_table": "loot_tables/entities/evocation_illager.json",
+      "movement_speed": 0.5,
+      "name": "Evoker",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 20.0,
+      "targets": [
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [],
+      "harms": [],
+      "id": "minecraft:eye_of_ender_signal",
+      "name": "Eye of Ender",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.16.100",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.0,
+        1.0
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "fireball",
+        "projectile"
+      ],
+      "harms": [
+        {
+          "detail": "power 1, fuse 0",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:fireball",
+      "name": "Fireball",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "fireworks_rocket",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:fireworks_rocket",
+      "name": "Firework Rocket",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.15,
+        0.15
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "fishing_hook",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:fishing_hook",
+      "loot_table": "loot_tables/gameplay/jungle_fishing.json",
+      "name": "Fishing Hook",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "player",
+        "polarbear",
+        "wolf"
+      ],
+      "breed_items": [
+        "glow_berries",
+        "sweet_berries"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.7
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets other mobs, not the player",
+      "families": [
+        "fox",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:fox",
+      "loot_table": "loot_tables/entities/fox.json",
+      "movement_speed": 0.3,
+      "name": "Fox",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 12.0,
+      "targets": [
+        "baby_turtle",
+        "chicken",
+        "cod",
+        "rabbit",
+        "salmon",
+        "tropicalfish"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "glow_berries",
+        "sweet_berries"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "slime_ball"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        0.55
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "frog",
+        "mob"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:frog",
+      "movement_speed": 0.1,
+      "name": "Frog",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "magmacube",
+        "slime"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "slime_ball"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "baby_undead",
+        "frostbite",
+        "mob",
+        "monster",
+        "undead",
+        "zombie"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "3 s",
+          "kind": "effect:freezing"
+        },
+        {
+          "detail": "minecraft:ice_ball",
+          "kind": "ranged"
+        }
+      ],
+      "health": 24,
+      "id": "minecraft:frostbite",
+      "loot_table": "loot_tables/entities/frostbite.json",
+      "movement_speed": 0.35,
+      "name": "Frostbite",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 35.0,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        4.02,
+        4.0
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "ghast",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:fireball",
+          "kind": "ranged"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:ghast",
+      "loot_table": "loot_tables/entities/ghast.json",
+      "movement_speed": 0.03,
+      "name": "Ghast",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.90",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 28.0,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.8,
+        0.8
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "aquatic",
+        "mob",
+        "squid"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:glow_squid",
+      "loot_table": "loot_tables/entities/glow_squid.json",
+      "movement_speed": 0.2,
+      "name": "Glow Squid",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.20",
+      "spawn_category": "underground_water_creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "wheat"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.3
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "animal",
+        "goat"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:goat",
+      "loot_table": "loot_tables/entities/goat.json",
+      "movement_speed": 0.4,
+      "name": "Goat",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "wheat"
+      ]
+    },
+    {
+      "avoids": [
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.85,
+        0.85
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "aquatic",
+        "guardian",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 6,
+          "kind": "ranged"
+        }
+      ],
+      "health": 30,
+      "id": "minecraft:guardian",
+      "loot_table": "loot_tables/entities/guardian.json",
+      "movement_speed": 0.12,
+      "name": "Guardian",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "axolotl",
+        "player",
+        "squid"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        4.0,
+        4.0
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "happy_ghast",
+        "mob"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:happy_ghast",
+      "movement_speed": 0.0,
+      "name": "Happy Ghast",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "minecraft:snowball"
+      ]
+    },
+    {
+      "avoids": [
+        "piglin"
+      ],
+      "breed_items": [
+        "crimson_fungus"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.4
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "hoglin",
+        "hoglin_adult",
+        "hoglin_baby",
+        "hoglin_huntable",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": [
+            3,
+            9
+          ],
+          "kind": "melee"
+        }
+      ],
+      "health": 40,
+      "id": "minecraft:hoglin",
+      "loot_table": "loot_tables/entities/hoglin.json",
+      "movement_speed": 0.3,
+      "name": "Hoglin",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.20",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.7
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate",
+        "minecart"
+      ],
+      "harms": [],
+      "id": "minecraft:hopper_minecart",
+      "name": "Minecart with Hopper",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "appleEnchanted",
+        "golden_apple",
+        "golden_carrot"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.6
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "horse",
+        "mob"
+      ],
+      "harms": [],
+      "health": {
+        "range_max": 30,
+        "range_min": 15
+      },
+      "id": "minecraft:horse",
+      "loot_table": "loot_tables/entities/horse.json",
+      "movement_speed": {
+        "range_max": 0.3375,
+        "range_min": 0.1125
+      },
+      "name": "Horse",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "appleEnchanted",
+        "golden_apple",
+        "golden_carrot"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "baby_undead",
+        "husk",
+        "husk_rider",
+        "mob",
+        "monster",
+        "undead",
+        "zombie"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "30 s",
+          "kind": "effect:hunger"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:husk",
+      "loot_table": "loot_tables/entities/husk_rider.json",
+      "movement_speed": 0.23,
+      "name": "Husk",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 35.0,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "ice_ball",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:ice_ball",
+      "name": "Ice Ball",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        2.9
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "irongolem",
+        "mob"
+      ],
+      "harms": [
+        {
+          "damage": {
+            "range_max": 21,
+            "range_min": 7
+          },
+          "kind": "melee"
+        }
+      ],
+      "health": 100,
+      "id": "minecraft:iron_golem",
+      "loot_table": "loot_tables/entities/iron_golem.json",
+      "movement_speed": 0.25,
+      "name": "Iron Golem",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.20",
+      "tameable": false,
+      "targets": [
+        "creeper",
+        "hoglin",
+        "monster",
+        "zoglin"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "lightning"
+      ],
+      "harms": [],
+      "id": "minecraft:lightning_bolt",
+      "name": "Lightning Bolt",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.16.100",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "lingering_potion",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:lingering_potion",
+      "name": "Lingering Potion",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "hay_block"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.87
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "llama",
+        "mob"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:llama_spit",
+          "kind": "ranged"
+        }
+      ],
+      "health": {
+        "range_max": 30,
+        "range_min": 15
+      },
+      "id": "minecraft:llama",
+      "loot_table": "loot_tables/entities/llama.json",
+      "movement_speed": 0.25,
+      "name": "Llama",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 10.0,
+      "targets": [
+        "wolf"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "hay_block"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.31,
+        0.31
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "llama_spit",
+        "projectile"
+      ],
+      "harms": [],
+      "id": "minecraft:llama_spit",
+      "name": "Llama Spit",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        2.08,
+        2.08
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "magmacube",
+        "mob",
+        "monster"
+      ],
+      "harms": [
+        {
+          "damage": 6,
+          "kind": "melee"
+        },
+        {
+          "damage": 6,
+          "detail": "entity_attack",
+          "kind": "area_effect"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:magma_cube",
+      "loot_table": "loot_tables/entities/magma_cube.json",
+      "movement_speed": 0.75,
+      "name": "Magma Cube",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.7
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate",
+        "minecart"
+      ],
+      "harms": [],
+      "id": "minecraft:minecart",
+      "name": "Minecart",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "wheat"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.3
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "mushroomcow"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:mooshroom",
+      "loot_table": "loot_tables/entities/mooshroom.json",
+      "movement_speed": 0.25,
+      "name": "Mooshroom",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "wheat"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.6
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "mule"
+      ],
+      "harms": [],
+      "health": {
+        "range_max": 30,
+        "range_min": 15
+      },
+      "id": "minecraft:mule",
+      "loot_table": "loot_tables/entities/horse.json",
+      "movement_speed": 0.175,
+      "name": "Mule",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "appleEnchanted",
+        "golden_apple",
+        "golden_carrot"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "clownfish",
+        "cod_bucket",
+        "cooked_fish",
+        "cooked_salmon",
+        "fish",
+        "pufferfish",
+        "pufferfish_bucket",
+        "salmon",
+        "salmon_bucket",
+        "tropical_fish_bucket"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.875,
+        0.95
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "aquatic",
+        "mob",
+        "nautilus"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 15,
+      "id": "minecraft:nautilus",
+      "loot_table": "loot_tables/entities/nautilus.json",
+      "movement_speed": 0.15,
+      "name": "Nautilus",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "water_creature",
+      "tameable": true,
+      "target_radius": 35.0,
+      "targets": [
+        "pufferfish"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "clownfish",
+        "cod_bucket",
+        "cooked_fish",
+        "cooked_salmon",
+        "fish",
+        "pufferfish",
+        "pufferfish_bucket",
+        "salmon",
+        "salmon_bucket",
+        "tropical_fish_bucket"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        2.1
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "mob",
+        "npc"
+      ],
+      "harms": [],
+      "id": "minecraft:npc",
+      "loot_table": "loot_tables/empty.json",
+      "movement_speed": 0.5,
+      "name": "NPC",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "player"
+      ],
+      "breed_items": [
+        "fish",
+        "salmon"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.7
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets other mobs, not the player",
+      "families": [
+        "mob",
+        "ocelot"
+      ],
+      "harms": [
+        {
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:ocelot",
+      "loot_table": "loot_tables/entities/ocelot.json",
+      "movement_speed": 0.3,
+      "name": "Ocelot",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 8.0,
+      "targets": [
+        "baby_turtle",
+        "chicken"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "fish",
+        "salmon"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [],
+      "harms": [],
+      "id": "minecraft:ominous_item_spawner",
+      "name": "Ominous Item Spawner",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.0",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "bamboo"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.3,
+        1.25
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "mob",
+        "panda",
+        "panda_aggressive"
+      ],
+      "harms": [
+        {
+          "damage": 2.0,
+          "kind": "melee"
+        }
+      ],
+      "health": 10,
+      "id": "minecraft:panda",
+      "loot_table": "loot_tables/entities/panda.json",
+      "movement_speed": 0.07,
+      "name": "Panda",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "bamboo"
+      ]
+    },
+    {
+      "avoids": [
+        "wolf"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "parched",
+        "skeleton",
+        "undead"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:parched",
+      "loot_table": "loot_tables/entities/parched.json",
+      "movement_speed": 0.25,
+      "name": "Parched",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        1.0
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "parrot_tame",
+        "parrot_wild"
+      ],
+      "harms": [],
+      "health": 6,
+      "id": "minecraft:parrot",
+      "loot_table": "loot_tables/entities/parrot.json",
+      "movement_speed": 0.4,
+      "name": "Parrot",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.90",
+      "spawn_category": "creature",
+      "tameable": true,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "cat",
+        "ocelot"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.9,
+        0.5
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "phantom",
+        "undead"
+      ],
+      "harms": [
+        {
+          "damage": 6,
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:phantom",
+      "loot_table": "loot_tables/entities/phantom.json",
+      "movement_speed": 1.8,
+      "name": "Phantom",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 64.0,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "beetroot",
+        "carrot",
+        "potato"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        0.9
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "pig"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:pig",
+      "loot_table": "loot_tables/entities/pig.json",
+      "movement_speed": 0.25,
+      "name": "Pig",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "beetroot",
+        "carrot",
+        "carrotOnAStick",
+        "potato"
+      ]
+    },
+    {
+      "avoids": [
+        "hoglin",
+        "zoglin",
+        "zombie_pigman"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "baby_piglin",
+        "mob",
+        "monster",
+        "piglin",
+        "piglin_hunter"
+      ],
+      "harms": [
+        {
+          "damage": 5,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:piglin",
+      "loot_table": "loot_tables/entities/piglin.json",
+      "movement_speed": 0.35,
+      "name": "Piglin",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "hoglin_huntable",
+        "piglin_hunter",
+        "player",
+        "wither"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "adult_piglin",
+        "monster",
+        "piglin",
+        "piglin_brute"
+      ],
+      "harms": [
+        {
+          "damage": 7,
+          "kind": "melee"
+        }
+      ],
+      "health": 50,
+      "id": "minecraft:piglin_brute",
+      "loot_table": "loot_tables/entities/piglin.json",
+      "movement_speed": 0.35,
+      "name": "Piglin Brute",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 12.0,
+      "targets": [
+        "player",
+        "wither"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "creaking"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "illager",
+        "mob",
+        "monster",
+        "pillager"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 24,
+      "id": "minecraft:pillager",
+      "loot_table": "loot_tables/entities/pillager_captain.json",
+      "movement_speed": 0.35,
+      "name": "Pillager",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "irongolem",
+        "player",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.8
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "player"
+      ],
+      "harms": [
+        {
+          "damage": 1,
+          "kind": "melee"
+        }
+      ],
+      "id": "minecraft:player",
+      "loot_table": "loot_tables/empty.json",
+      "movement_speed": 0.1,
+      "name": "Player",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.4
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "polarbear"
+      ],
+      "harms": [
+        {
+          "damage": 6.0,
+          "kind": "melee"
+        }
+      ],
+      "health": 30,
+      "id": "minecraft:polar_bear",
+      "loot_table": "loot_tables/entities/polar_bear.json",
+      "movement_speed": 0.25,
+      "name": "Polar Bear",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [
+        "fox",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "axolotl",
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.8,
+        0.8
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "aquatic",
+        "fish",
+        "pufferfish"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "detail": "contact",
+          "kind": "area_effect"
+        }
+      ],
+      "health": 3,
+      "id": "minecraft:pufferfish",
+      "loot_table": "loot_tables/entities/pufferfish.json",
+      "movement_speed": 0.13,
+      "name": "Pufferfish",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.70",
+      "spawn_category": "water_ambient",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "monster",
+        "player",
+        "wolf"
+      ],
+      "breed_items": [
+        "carrot",
+        "dandelion",
+        "golden_carrot"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.81666666,
+        1.0
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "rabbit"
+      ],
+      "harms": [],
+      "health": 3,
+      "id": "minecraft:rabbit",
+      "loot_table": "loot_tables/entities/rabbit.json",
+      "movement_speed": 0.3,
+      "name": "Rabbit",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "carrot",
+        "dandelion",
+        "golden_carrot"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.95,
+        2.2
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets the player only once angered",
+      "families": [
+        "mob",
+        "monster",
+        "ravager"
+      ],
+      "harms": [
+        {
+          "damage": 12.0,
+          "kind": "melee"
+        },
+        {
+          "kind": "knockback_roar"
+        }
+      ],
+      "health": 100,
+      "id": "minecraft:ravager",
+      "loot_table": "loot_tables/entities/ravager.json",
+      "movement_speed": 0.4,
+      "name": "Ravager",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.21.90",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [],
+      "targets_when_provoked": [
+        "irongolem",
+        "player",
+        "villager",
+        "wandering_trader"
+      ],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "axolotl",
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.5,
+        0.5
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "aquatic",
+        "fish",
+        "salmon"
+      ],
+      "harms": [],
+      "health": 3,
+      "id": "minecraft:salmon",
+      "loot_table": "loot_tables/entities/salmon_large.json",
+      "movement_speed": 0.12,
+      "name": "Salmon",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.70",
+      "spawn_category": "water_ambient",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "wheat"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.3
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "sheep"
+      ],
+      "harms": [],
+      "health": 8,
+      "id": "minecraft:sheep",
+      "loot_table": "loot_tables/entities/sheep_sheared.json",
+      "movement_speed": 0.25,
+      "name": "Sheep",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "wheat"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "shulker"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:shulker_bullet",
+          "kind": "ranged"
+        }
+      ],
+      "health": 30,
+      "id": "minecraft:shulker",
+      "loot_table": "loot_tables/entities/shulker.json",
+      "movement_speed": 0.0,
+      "name": "Shulker",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.625,
+        0.625
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "shulker_bullet"
+      ],
+      "harms": [],
+      "id": "minecraft:shulker_bullet",
+      "name": "Shulker Bullet",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.4,
+        0.3
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "arthropod",
+        "mob",
+        "monster",
+        "silverfish"
+      ],
+      "harms": [
+        {
+          "damage": 1,
+          "kind": "melee"
+        }
+      ],
+      "health": 8,
+      "id": "minecraft:silverfish",
+      "loot_table": "loot_tables/entities/silverfish.json",
+      "movement_speed": 0.25,
+      "name": "Silverfish",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 8.0,
+      "targets": [
+        "irongolem",
+        "player",
+        "snowgolem"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "wolf"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "skeleton",
+        "undead"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:skeleton",
+      "loot_table": "loot_tables/entities/skeleton.json",
+      "movement_speed": 0.25,
+      "name": "Skeleton",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.6
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "mob",
+        "skeletonhorse",
+        "undead"
+      ],
+      "harms": [],
+      "health": 15,
+      "id": "minecraft:skeleton_horse",
+      "loot_table": "loot_tables/entities/skeleton_horse.json",
+      "movement_speed": 0.2,
+      "name": "Skeleton Horse",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        2.08,
+        2.08
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "slime"
+      ],
+      "harms": [
+        {
+          "damage": 4,
+          "kind": "melee"
+        },
+        {
+          "damage": 4,
+          "detail": "entity_attack",
+          "kind": "area_effect"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:slime",
+      "loot_table": "loot_tables/entities/slime.json",
+      "movement_speed": 0.6,
+      "name": "Slime",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.0",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "irongolem",
+        "player",
+        "snowgolem"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.31,
+        0.31
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "small_fireball"
+      ],
+      "harms": [],
+      "id": "minecraft:small_fireball",
+      "name": "Small Fireball",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "torchflower_seeds"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.9,
+        1.75
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "sniffer"
+      ],
+      "harms": [],
+      "health": 14,
+      "id": "minecraft:sniffer",
+      "movement_speed": 0.09,
+      "name": "Sniffer",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "torchflower_seeds"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.4,
+        1.8
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets other mobs, not the player",
+      "families": [
+        "mob",
+        "snowgolem"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:snowball",
+          "kind": "ranged"
+        }
+      ],
+      "health": 4,
+      "id": "minecraft:snow_golem",
+      "loot_table": "loot_tables/entities/snowman.json",
+      "movement_speed": 0.2,
+      "name": "Snow Golem",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "target_radius": 6.0,
+      "targets": [
+        "monster"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "snowball"
+      ],
+      "harms": [],
+      "id": "minecraft:snowball",
+      "name": "Snowball",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "armadillo"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        0.9
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; targets the player only once angered",
+      "families": [
+        "arthropod",
+        "mob",
+        "monster",
+        "spider"
+      ],
+      "harms": [
+        {
+          "damage": 2,
+          "kind": "melee"
+        }
+      ],
+      "health": 16,
+      "id": "minecraft:spider",
+      "loot_table": "loot_tables/entities/spider.json",
+      "movement_speed": 0.3,
+      "name": "Spider",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [
+        "irongolem",
+        "player",
+        "snowgolem"
+      ],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "splash_potion"
+      ],
+      "harms": [],
+      "id": "minecraft:splash_potion",
+      "name": "Potion",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.8,
+        0.8
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "aquatic",
+        "mob",
+        "squid"
+      ],
+      "harms": [],
+      "health": 10,
+      "id": "minecraft:squid",
+      "loot_table": "loot_tables/entities/squid.json",
+      "movement_speed": 0.2,
+      "name": "Squid",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.20",
+      "spawn_category": "water_creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "wolf"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "skeleton",
+        "stray",
+        "undead"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        },
+        {
+          "detail": "10 s",
+          "kind": "effect:slowness"
+        },
+        {
+          "detail": "minecraft:arrow",
+          "kind": "ranged"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:stray",
+      "loot_table": "loot_tables/entities/stray.json",
+      "movement_speed": 0.25,
+      "name": "Stray",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "warped_fungus"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.7
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "strider",
+        "strider_adult",
+        "strider_baby"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:strider",
+      "loot_table": "loot_tables/entities/strider.json",
+      "movement_speed": 0.16,
+      "name": "Strider",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "warped_fungus",
+        "warped_fungus_on_a_stick"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.98
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "animal",
+        "mob",
+        "sulfur_cube"
+      ],
+      "harms": [
+        {
+          "damage": 1,
+          "detail": "magma",
+          "kind": "area_effect"
+        },
+        {
+          "detail": "power 3, fuse 6",
+          "kind": "explosion"
+        }
+      ],
+      "health": 8,
+      "id": "minecraft:sulfur_cube",
+      "movement_speed": 0.4,
+      "name": "Sulfur Cube",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "slime_ball"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.8,
+        0.6
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "aquatic",
+        "mob",
+        "tadpole"
+      ],
+      "harms": [],
+      "health": 6,
+      "id": "minecraft:tadpole",
+      "movement_speed": 0.1,
+      "name": "Tadpole",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.10",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "slime_ball"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.35
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "thrown_trident"
+      ],
+      "harms": [],
+      "id": "minecraft:thrown_trident",
+      "name": "Trident",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.98
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "inanimate",
+        "tnt"
+      ],
+      "harms": [
+        {
+          "detail": "power 4, fuse {\"range_max\":2.0,\"range_min\":0.5}",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:tnt",
+      "name": "Block of TNT",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.18.0",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.98,
+        0.7
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "inanimate",
+        "minecart"
+      ],
+      "harms": [
+        {
+          "detail": "power 3, fuse 0",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:tnt_minecart",
+      "name": "Minecart with TNT",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.30",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "hay_block"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        1.87
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "llama",
+        "mob",
+        "trader_llama"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:llama_spit",
+          "kind": "ranged"
+        }
+      ],
+      "health": {
+        "range_max": 30,
+        "range_min": 15
+      },
+      "id": "minecraft:trader_llama",
+      "loot_table": "loot_tables/entities/llama.json",
+      "movement_speed": 0.25,
+      "name": "Trader Llama",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.60",
+      "spawn_category": "creature",
+      "tameable": false,
+      "target_radius": 10.0,
+      "targets": [
+        "wolf"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "hay_block"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.75,
+        1.8
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate",
+        "mob",
+        "tripodcamera"
+      ],
+      "harms": [],
+      "health": 4,
+      "id": "minecraft:tripod_camera",
+      "loot_table": "loot_tables/empty.json",
+      "name": "Tripod Camera",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.16.100",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "axolotl",
+        "player"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.4,
+        0.4
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "aquatic",
+        "fish",
+        "tropicalfish"
+      ],
+      "harms": [],
+      "health": 3,
+      "id": "minecraft:tropicalfish",
+      "loot_table": "loot_tables/entities/tropicalfish.json",
+      "movement_speed": 0.12,
+      "name": "Tropical Fish",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.70",
+      "spawn_category": "water_ambient",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [
+        "seagrass"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.2,
+        0.4
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "aquatic",
+        "baby_turtle",
+        "mob",
+        "turtle"
+      ],
+      "harms": [],
+      "health": 30,
+      "id": "minecraft:turtle",
+      "loot_table": "loot_tables/entities/sea_turtle.json",
+      "movement_speed": 0.1,
+      "name": "Turtle",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.40",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "seagrass"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.4,
+        0.8
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "vex"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 14,
+      "id": "minecraft:vex",
+      "movement_speed": 1.0,
+      "name": "Vex",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 70.0,
+      "targets": [
+        "irongolem",
+        "player",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "illager",
+        "vex",
+        "zombie",
+        "zombie_villager"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "armorer",
+        "artisan",
+        "blacksmith",
+        "butcher",
+        "cartographer",
+        "cleric",
+        "farmer",
+        "fisherman",
+        "fletcher",
+        "leatherworker",
+        "librarian",
+        "mob",
+        "peasant",
+        "priest",
+        "shepherd",
+        "toolsmith",
+        "villager",
+        "weaponsmith"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:villager",
+      "movement_speed": 0.5,
+      "name": "Villager",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.0",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "illager",
+        "vex",
+        "zoglin",
+        "zombie",
+        "zombie_villager"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "armorer",
+        "artisan",
+        "blacksmith",
+        "butcher",
+        "cartographer",
+        "cleric",
+        "farmer",
+        "fisherman",
+        "fletcher",
+        "leatherworker",
+        "librarian",
+        "mob",
+        "nitwit",
+        "peasant",
+        "priest",
+        "shepherd",
+        "stone_mason",
+        "toolsmith",
+        "unskilled",
+        "villager",
+        "weaponsmith"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:villager_v2",
+      "movement_speed": 0.5,
+      "name": "Villager",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.20",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "creaking"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "illager",
+        "mob",
+        "monster",
+        "vindicator"
+      ],
+      "harms": [
+        {
+          "damage": 8,
+          "kind": "melee"
+        }
+      ],
+      "health": 24,
+      "id": "minecraft:vindicator",
+      "loot_table": "loot_tables/entities/pillager_captain.json",
+      "movement_speed": 0.35,
+      "name": "Vindicator",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 12.0,
+      "targets": [
+        "illager",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "illager",
+        "vex",
+        "zoglin",
+        "zombie",
+        "zombie_pigman",
+        "zombie_villager"
+      ],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Passive",
+      "disposition_basis": "panic, no attack",
+      "families": [
+        "mob",
+        "wandering_trader",
+        "wandering_trader_despawning"
+      ],
+      "harms": [],
+      "health": 20,
+      "id": "minecraft:wandering_trader",
+      "movement_speed": 0.5,
+      "name": "Wandering Trader",
+      "panics_when_hurt": true,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.21.0",
+      "spawn_category": "creature",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.9,
+        2.9
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "mob",
+        "monster",
+        "warden"
+      ],
+      "harms": [
+        {
+          "damage": 30,
+          "kind": "melee"
+        }
+      ],
+      "health": 500,
+      "id": "minecraft:warden",
+      "loot_table": "loot_tables/entities/warden.json",
+      "movement_speed": 0.3,
+      "name": "Warden",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.3125,
+        0.3125
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "projectile",
+        "wind_charge",
+        "wind_charge_projectile"
+      ],
+      "harms": [
+        {
+          "detail": "power 1.2, fuse ?",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:wind_charge_projectile",
+      "name": "Wind Charge",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "witch"
+      ],
+      "harms": [
+        {
+          "detail": "minecraft:splash_potion",
+          "kind": "ranged"
+        }
+      ],
+      "health": 26,
+      "id": "minecraft:witch",
+      "loot_table": "loot_tables/entities/witch.json",
+      "movement_speed": 0.25,
+      "name": "Witch",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 10.0,
+      "targets": [
+        "irongolem",
+        "player",
+        "snowgolem"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.0,
+        3.0
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "skeleton",
+        "undead",
+        "wither"
+      ],
+      "harms": [
+        {
+          "detail": "hunts the player by a means this compiler does not name",
+          "kind": "unknown"
+        }
+      ],
+      "health": 600,
+      "id": "minecraft:wither",
+      "loot_table": "loot_tables/entities/wither_boss.json",
+      "movement_speed": 0.25,
+      "name": "Wither",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 70.0,
+      "targets": [
+        "inanimate",
+        "player",
+        "undead"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.72,
+        2.01
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "mob",
+        "monster",
+        "skeleton",
+        "undead",
+        "wither"
+      ],
+      "harms": [
+        {
+          "damage": 4,
+          "kind": "melee"
+        },
+        {
+          "detail": "10 s",
+          "kind": "effect:wither"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:wither_skeleton",
+      "loot_table": "loot_tables/entities/wither_skeleton.json",
+      "movement_speed": 0.25,
+      "name": "Wither Skeleton",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "piglin",
+        "player"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.15,
+        0.15
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "projectile",
+        "wither_skull"
+      ],
+      "harms": [
+        {
+          "detail": "power 1, fuse 0",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:wither_skull",
+      "name": "Wither Skull",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.15,
+        0.15
+      ],
+      "disposition": "Unclassified",
+      "disposition_basis": "attack behaviours without a recognised trigger",
+      "families": [
+        "projectile",
+        "wither_skull_dangerous"
+      ],
+      "harms": [
+        {
+          "detail": "power 1, fuse 0",
+          "kind": "explosion"
+        }
+      ],
+      "id": "minecraft:wither_skull_dangerous",
+      "name": "Wither Skull",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.50",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [
+        "llama"
+      ],
+      "breed_items": [
+        "beef",
+        "chicken",
+        "cooked_beef",
+        "cooked_chicken",
+        "cooked_porkchop",
+        "cooked_rabbit",
+        "muttonCooked",
+        "muttonRaw",
+        "porkchop",
+        "rabbit",
+        "rotten_flesh"
+      ],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        0.8
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "mob",
+        "wolf"
+      ],
+      "harms": [
+        {
+          "damage": 4,
+          "kind": "melee"
+        }
+      ],
+      "health": 40,
+      "id": "minecraft:wolf",
+      "loot_table": "loot_tables/entities/wolf.json",
+      "movement_speed": 0.3,
+      "name": "Wolf",
+      "panics_when_hurt": true,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.50",
+      "spawn_category": "creature",
+      "tameable": true,
+      "target_radius": 16.0,
+      "targets": [
+        "baby_turtle",
+        "fox",
+        "rabbit",
+        "sheep",
+        "skeleton"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "projectile",
+        "xp_bottle"
+      ],
+      "harms": [],
+      "id": "minecraft:xp_bottle",
+      "name": "Bottle o' Enchanting",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.25,
+        0.25
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "inanimate"
+      ],
+      "harms": [],
+      "health": 5,
+      "id": "minecraft:xp_orb",
+      "name": "Experience Orb",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": false,
+      "source_pack": "vanilla_1.20.60",
+      "spawn_category": "misc",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        1.4,
+        1.4
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "mob",
+        "monster",
+        "undead",
+        "zoglin",
+        "zoglin_adult",
+        "zoglin_baby"
+      ],
+      "harms": [
+        {
+          "damage": {
+            "max": 8,
+            "min": 3
+          },
+          "kind": "melee"
+        }
+      ],
+      "health": 40,
+      "id": "minecraft:zoglin",
+      "loot_table": "loot_tables/entities/zoglin.json",
+      "movement_speed": 0.25,
+      "name": "Zoglin",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": false,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 16.0,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "baby_undead",
+        "mob",
+        "monster",
+        "undead",
+        "zombie",
+        "zombie_rider"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:zombie",
+      "loot_table": "loot_tables/entities/zombie.json",
+      "movement_speed": 0.23,
+      "name": "Zombie",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 35.0,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        1.4,
+        1.6
+      ],
+      "disposition": "Inert",
+      "disposition_basis": "no attack, no panic",
+      "families": [
+        "mob",
+        "undead",
+        "zombiehorse"
+      ],
+      "harms": [],
+      "health": 25,
+      "id": "minecraft:zombie_horse",
+      "loot_table": "loot_tables/entities/zombie_horse.json",
+      "movement_speed": {
+        "range_max": 0.275,
+        "range_min": 0.205
+      },
+      "name": "Zombie Horse",
+      "panics_when_hurt": false,
+      "retaliates": false,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "red_mushroom"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.875,
+        0.95
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "aquatic",
+        "mob",
+        "monster",
+        "undead",
+        "zombie_nautilus"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 15,
+      "id": "minecraft:zombie_nautilus",
+      "loot_table": "loot_tables/entities/zombie_nautilus.json",
+      "movement_speed": 0.15,
+      "name": "Zombie Nautilus",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": true,
+      "target_radius": 35.0,
+      "targets": [
+        "pufferfish"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": [
+        "clownfish",
+        "cod_bucket",
+        "cooked_fish",
+        "cooked_salmon",
+        "fish",
+        "pufferfish",
+        "pufferfish_bucket",
+        "salmon",
+        "salmon_bucket",
+        "tropical_fish_bucket"
+      ]
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": false,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Neutral",
+      "disposition_basis": "can attack; hurt_by_target (fights back when hit)",
+      "families": [
+        "baby_undead",
+        "baby_zombie_pigman",
+        "mob",
+        "monster",
+        "undead",
+        "zombie_pigman"
+      ],
+      "harms": [
+        {
+          "damage": 5,
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:zombie_pigman",
+      "loot_table": "loot_tables/entities/zombie_pigman.json",
+      "movement_speed": 0.23,
+      "name": "Zombified Piglin",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "targets": [],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "armorer",
+        "butcher",
+        "cartographer",
+        "cleric",
+        "farmer",
+        "fisherman",
+        "fletcher",
+        "leatherworker",
+        "librarian",
+        "mob",
+        "monster",
+        "shepherd",
+        "toolsmith",
+        "undead",
+        "weaponsmith",
+        "zombie",
+        "zombie_villager"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:zombie_villager",
+      "loot_table": "loot_tables/entities/zombie.json",
+      "movement_speed": 0.23,
+      "name": "Zombie Villager",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.20.80",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 35.0,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    },
+    {
+      "avoids": [],
+      "breed_items": [],
+      "burns_in_daylight": true,
+      "collision_box": [
+        0.6,
+        1.9
+      ],
+      "disposition": "Hostile",
+      "disposition_basis": "targets the player unprovoked (nearest_attackable_target)",
+      "families": [
+        "armorer",
+        "baby_undead",
+        "butcher",
+        "cartographer",
+        "cleric",
+        "farmer",
+        "fisherman",
+        "fletcher",
+        "leatherworker",
+        "librarian",
+        "mob",
+        "monster",
+        "nitwit",
+        "shepherd",
+        "stone_mason",
+        "toolsmith",
+        "undead",
+        "unskilled",
+        "weaponsmith",
+        "zombie",
+        "zombie_villager"
+      ],
+      "harms": [
+        {
+          "damage": 3,
+          "kind": "melee"
+        }
+      ],
+      "health": 20,
+      "id": "minecraft:zombie_villager_v2",
+      "loot_table": "loot_tables/entities/zombie.json",
+      "movement_speed": 0.23,
+      "name": "Zombie Villager",
+      "panics_when_hurt": false,
+      "retaliates": true,
+      "rideable": true,
+      "source_pack": "vanilla_1.26.70",
+      "spawn_category": "monster",
+      "tameable": false,
+      "target_radius": 35.0,
+      "targets": [
+        "baby_turtle",
+        "irongolem",
+        "player",
+        "snowgolem",
+        "villager",
+        "wandering_trader"
+      ],
+      "targets_when_provoked": [],
+      "tempted_by": []
+    }
+  ],
+  "kind": "minecraft.entities.v2",
+  "provenance": {
+    "source": {
+      "data_root": "C:\\XboxGames\\Minecraft for Windows\\Content\\data",
+      "lang": "C:\\XboxGames\\Minecraft for Windows\\Content\\data\\resource_packs\\vanilla\\texts\\en_US.lang",
+      "packs": [
+        [
+          "vanilla",
+          "ac56297100e54527521f2e9e8399a72298b6d842760199d8442056be424bbb2a"
+        ],
+        [
+          "vanilla_1.14",
+          "49946cad8f02b3398032744793cbaa6d7e33fdc3e2d110ebf3d1660864884102"
+        ],
+        [
+          "vanilla_1.15",
+          "050912f2688a8b438b64b6552ce642c39b6ac517e3fb89d4043f384a24bf3ae0"
+        ],
+        [
+          "vanilla_1.16",
+          "fc909a1a74ea9edbc9a5cc925d69a782eabe87035b5e91f0397f3fabd01e17fa"
+        ],
+        [
+          "vanilla_1.16.100",
+          "9d0ede40d91ce11eaa50396d656e435af39e1bb0c59b3048d1ae6db4a7860a64"
+        ],
+        [
+          "vanilla_1.16.200",
+          "9f29a4dd27799b5c3956e607ac0fc5e986afd89c85b08740884d190109714bdf"
+        ],
+        [
+          "vanilla_1.16.220",
+          "6052c5a0d7b36704dd1d089e8fb3e8aedd180e46552ac3c79fa0feb21d420f7a"
+        ],
+        [
+          "vanilla_1.17.0",
+          "6e7902fe8209ecde87c84864a60c08d3c526171dcb019078f151f73618329a28"
+        ],
+        [
+          "vanilla_1.17.10",
+          "3b594d6027d18874dd63c36612430047a9458131ca9cf2b4baef99dcced1b39d"
+        ],
+        [
+          "vanilla_1.17.20",
+          "c1964e0b443d63fbb6a881ad61be4029d783f2767f2705a07bb9634bc1a5a07e"
+        ],
+        [
+          "vanilla_1.18.0",
+          "1f73bf540edb409c5ee6ba81d4fe90acd3e0d7fd879f60c3224ee96ddd96fd70"
+        ],
+        [
+          "vanilla_1.18.10",
+          "e3fc05ee26916968ee81334395b8b849779af792a31914b4d2f9cfd177dfe27c"
+        ],
+        [
+          "vanilla_1.18.20",
+          "5caedc75c46ffe6eca68caee50b54df1d6fa92c11af9769148fc936690814eff"
+        ],
+        [
+          "vanilla_1.18.30",
+          "dcb7903060178c4135ef4293ef35cd80ac83c963dbb6d2f0c04afe27cb60f7ab"
+        ],
+        [
+          "vanilla_1.19.0",
+          "ff8e893c074e06d244e59485db7adf1d55b82527b234e9764c65ce159164809b"
+        ],
+        [
+          "vanilla_1.19.10",
+          "48524a35fa54138437343b93990e76b6b0b8becea0228c58d782f0bcac5b0a87"
+        ],
+        [
+          "vanilla_1.19.20",
+          "00055292ca63bbb779c2aa518f05d6ce719ba90f01bb6f02b31b7c76c7dcd72d"
+        ],
+        [
+          "vanilla_1.19.30",
+          "e6a645bb5475e41f696db5c1f9fb808bc033b4437cb7c1ce7145a76574c05050"
+        ],
+        [
+          "vanilla_1.19.40",
+          "c7f619bed375683860e33a9da925dc3f6dd394c2b77001e3c3e243894f0d23ae"
+        ],
+        [
+          "vanilla_1.19.50",
+          "94cfa1ccaaa98a2083193e26d42ce122ecdc5245fb135ca55d2a4d7938e3b7ef"
+        ],
+        [
+          "vanilla_1.19.60",
+          "6f4d8e8052e8a72bea5f31c9fd166b97d2daae039c420041f351b15a63f55568"
+        ],
+        [
+          "vanilla_1.19.70",
+          "db314579ba70ea4b0e378f3f0d86e28f6e782dcfde06e413611559701c83ad79"
+        ],
+        [
+          "vanilla_1.19.80",
+          "03a8a767d1591318577c07a234c494ddcc0fe77821252ece02544649f651c5d3"
+        ],
+        [
+          "vanilla_1.20.0",
+          "3b0b2090e0f54d112c5217a9b1772e3d9dab69386578769ef6dac80c2249d20a"
+        ],
+        [
+          "vanilla_1.20.10",
+          "7ab340836fc583c3240c2128a90f9e93164244552fe06df607f4b46eadaea706"
+        ],
+        [
+          "vanilla_1.20.20",
+          "c405fdd9d055200573dd42e9fa9d18dc325edbea07e78e6ad645a6c2c27d3ba8"
+        ],
+        [
+          "vanilla_1.20.30",
+          "f065e401f5c2aaee97448db68ca8819e210ce8da97c96f785dabebffd0fccde8"
+        ],
+        [
+          "vanilla_1.20.40",
+          "9b27856844adf45f43ae4b3ca484a1303f618ed1877557f3379d20ff36a097a6"
+        ],
+        [
+          "vanilla_1.20.50",
+          "f9221d236bd6042a1b6eb0079272bda39130534b1b44a947cb0699846afc8164"
+        ],
+        [
+          "vanilla_1.20.60",
+          "b462714c29bd1babad5eb6be5b517b0390cb901cdb9474bb22785db011c07c72"
+        ],
+        [
+          "vanilla_1.20.70",
+          "a854c074247c57744df0e387c633748f0c7b999234b5d832cb1d4ee747b271df"
+        ],
+        [
+          "vanilla_1.20.80",
+          "8774d9e6dea652b568a727ebe8c47a0fb518ce51fc7b54a15920ff5daa978034"
+        ],
+        [
+          "vanilla_1.21.0",
+          "ac63ebd0f68588192145d78a3c36dc22a61c9676c4480494fced8f2f6afe9805"
+        ],
+        [
+          "vanilla_1.21.10",
+          "d442e58c8abe8196fe0a82f5016190fbcc9d30a3faaecd9c999e93dd7afc17f9"
+        ],
+        [
+          "vanilla_1.21.20",
+          "0cfbb8adb533726b5b80d5ef0bc17fc07e675dc87af6d5fe52a6248d785c793d"
+        ],
+        [
+          "vanilla_1.21.30",
+          "ffad19b46ccdb84cc7a09f1499c8680e242f0260e9a4cf7b2943fda284c54e50"
+        ],
+        [
+          "vanilla_1.21.40",
+          "f1ce75f8121b86c24b5b90fd512f25aa7df67d4a0c11f1c3ee0c2f8366410afd"
+        ],
+        [
+          "vanilla_1.21.50",
+          "e3ec5fb3e459af1677eeba3bf846b9dcac690e37b8e85b95874f5511e03ac2ec"
+        ],
+        [
+          "vanilla_1.21.60",
+          "7f35ab02060d2c8c36f003b21185689cd73e68aa7b72ad6e2ee8b9a9abfbf031"
+        ],
+        [
+          "vanilla_1.21.70",
+          "4b51131143abae1829d6954fc6031781ef6ef6f280a52f26292a5bcea3ae61e6"
+        ],
+        [
+          "vanilla_1.21.80",
+          "dd1841febcb2305f1ce53a651312456cdf845a3091b8ab0e7ce4ecdca6301ac3"
+        ],
+        [
+          "vanilla_1.21.90",
+          "0c68edccba9a8b4291b339a71fc17812319b32e53afbbcdb43ac0c634523d9fd"
+        ],
+        [
+          "vanilla_1.21.100",
+          "579d7d302ef532ee4ffa6faf1e8c7771290b2a9e062b796bc5fbaef3c42a2b8c"
+        ],
+        [
+          "vanilla_1.21.110",
+          "69a3038882aaa1063f8d2e3fe7847a081c2a1c6d9c5d7d9c49b51593f9ff0975"
+        ],
+        [
+          "vanilla_1.21.120",
+          "2683bd154748f279d159e0c2cb015a545af92ea42bf66859c1783d762bffb65a"
+        ],
+        [
+          "vanilla_1.21.130",
+          "a2c4496e4f427018f49fc2a29304c889fca238fe92e2d14a74dfb373bc100e3e"
+        ],
+        [
+          "vanilla_1.26.0",
+          "786aae8007e2879eb2ebd6977f194df8a9d79a5a95e3217a83b118a4b50da632"
+        ],
+        [
+          "vanilla_1.26.10",
+          "87d4b0c4041c662d851b80e2d9eb70e72eb3353778681c959d342915e48c4a2d"
+        ],
+        [
+          "vanilla_1.26.20",
+          "efc206348aca62d2718b92adca0ba9d52fc52fa137c3875cbe3d6fe7401b3167"
+        ],
+        [
+          "vanilla_1.26.30",
+          "83acb8e92fe646d44e11da55f96c18351b8e00f471fed6fa5130655d86b99826"
+        ],
+        [
+          "vanilla_1.26.40",
+          "c4b198fd65824a124406a322a13fd4fb3e3106b30c2a07884b71522bfb8dbec3"
+        ],
+        [
+          "vanilla_1.26.50",
+          "e3dfa5a3ac54fbf83e04ea7422936e60b18c0808417423e44a7289ca0850d584"
+        ],
+        [
+          "vanilla_1.26.60",
+          "1eecd74054a18c458d017e542eb253af1c4db191ce8bdc9f79e5f5a88a0bb613"
+        ],
+        [
+          "vanilla_1.26.70",
+          "71b95717cd12d215234f6bfcecd65f9d127c62e881fabd68d87e71190e940c0d"
+        ]
+      ]
+    },
+    "stacking": "vanilla, then vanilla_<version> ascending; later replaces earlier",
+    "via": "bedrock_codex::compile_into_workspace"
+  },
+  "schema_version": 2,
+  "status": "Candidate",
+  "trust": "ground truth for what the files state (installed game's own definitions); behaviour still verified live before a Verified claim",
+  "unknown": {
+    "block_properties": "Bedrock compiles vanilla block hardness and tool rules into the executable; no data file states them."
+  }
+}

@@ -1,0 +1,61 @@
+# cargo-deny supply-chain policy (PROP-SUPPLY-01 / PROP-GOV-01)
+# Enforces permissive OSI licenses, blocks copyleft (GPL/AGPL) and unknown registries,
+# and rejects known RustSec advisories or yanked crates in CI.
+
+[graph]
+targets = [
+    "x86_64-pc-windows-msvc",
+]
+all-features = false
+
+[advisories]
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+# Unmaintained notices with no safe upgrade of the flagged crate; owner accepted 2026-12-05.
+# Remove each entry once nothing depends on the crate.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono: used by maelstrom-platform and by rmcp" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: reached through the egui 0.29 GUI libraries" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: reached through the egui 0.29 GUI libraries" },
+]
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+    "Unlicense",
+    # No conditions on use; owner allowed 2026-12-05.
+    "0BSD",
+]
+private = { ignore = true }
+# Fonts embedded by the Rust GUI; owner allowed these for this package only, 2026-12-05.
+# Distributing the GUI means shipping the font license texts with it.
+exceptions = [
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "LicenseRef-UFL-1.0"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between our own `publish = false` crates carry no version.
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

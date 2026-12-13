@@ -1,0 +1,25 @@
+{
+  "program_id": "stage_ready",
+  "rungs": [
+    {
+      "rung_index": 0,
+      "comment": "the affordance reached the pack's ready stage: harvest",
+      "contacts": [
+        { "CompareTags": { "tag": "/world/active_zone/affordances#obs.affordance.stage", "op": "GreaterEqual", "other": "/policy/{domain}#ready_stage" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.harvest" } } ]
+    },
+    {
+      "rung_index": 1,
+      "comment": "still growing: wait",
+      "contacts": [
+        { "CompareTags": { "tag": "/world/active_zone/affordances#obs.affordance.stage", "op": "Less", "other": "/policy/{domain}#ready_stage" } }
+      ],
+      "coils": [ { "Ote": { "tag": "card.{domain}.wait" } } ]
+    }
+  ],
+  "card_coils": [
+    { "coil_tag": "card.{domain}.harvest", "card_id": "harvest_affordance", "fill_ins": {} },
+    { "coil_tag": "card.{domain}.wait", "card_id": "wait_affordance", "fill_ins": {} }
+  ]
+}

@@ -1,0 +1,8 @@
+# Bedrock foreground host qualification
+
+The installed Windows Rust runner and Minecraft manifest were qualified together on Bedrock 1.26.65.1. The installed runner SHA-256 is D8488D5ADBB58ED023F9A55288AF4F89338024887B5776F2D3327D7770B9D9AA. The adapter pins the full process-image SHA-256 9138ed5c5a213c3de891f56693542c6de1f5258b04fac4889ac37233785a700e.
+
+The installed serve-pipe entry point accepted the measured PID and image and rejected an all-zero expected hash. The installed offline replay produced four mock keyboard events, verified release, and measured five blocks between fixture coordinates. No game inputs were emitted by that replay. Original deployment files, hashes and the per-command results are retained in the Studio control-discovery folder under installed-bedrock-b16fcb42-d30a-49d4-aa75-988bc92f156c.
+
+The first P-34 live attempt obtained the native reservation and exclusive host lease. Windows declined the foreground request. No keys were sent. The controller lease was released, cleanup verified, host stopped and P-34 reservation released. Evidence is under bedrock-live-7349e4fc-3b2a-4282-bcbc-b45772f5be35.
+P-34 partial. The installed Rust runner (94B1F9474A9F68F7C6C2FB4F84265C3C95BF7612E84BBE001A530F05D5C8796C) sent Escape and Bedrock entered gameplay. A fresh HUD showed XYZ (63, 70, -40). Whole-frame OCR returned ambiguous digits. The old error did not distinguish the two HUD reads around W, so its dispatch and distance are unknown. The controller was released and cleanup verified. The reservation was finished with bedrock-live-2672134d-1ee7-4871-9668-8cd5a380fb9a/outcome.json.

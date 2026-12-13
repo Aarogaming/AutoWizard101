@@ -1,0 +1,775 @@
+{
+  "source": ".local/twofaces-visit-01/live-183808/operations/66414794956b4658ab8b2c4a8efcd914/02-battle/turn-002",
+  "files": {
+    "combat-turn.json": {
+      "sha256": "e9a9edffe46bc20434fd0ae3432818b2733f67d15626d3a1a441359bb8e81eb6",
+      "excerpt": {
+        "schemaVersion": 2,
+        "target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "plan": {
+          "SnapshotId": "a3daea60dc5c48d28afe2a4b344dfe6e",
+          "Kind": 0,
+          "ControlSubjectId": "spell:4207582",
+          "TargetSubjectId": null
+        },
+        "openingSnapshotId": "a3daea60dc5c48d28afe2a4b344dfe6e",
+        "events": [
+          {
+            "kind": "observation",
+            "file": "combat-observation-001.json",
+            "Id": "a3daea60dc5c48d28afe2a4b344dfe6e",
+            "Phase": 2,
+            "Round": 2
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-002.json",
+            "Id": "1c26314695394c768f569c60d4405c41",
+            "Phase": 2,
+            "Round": 2
+          },
+          {
+            "kind": "input-receipt",
+            "action": {
+              "ProposalId": "876392916aae4a9ca335004456f943c2/combat-one-turn/1",
+              "ActionId": "combat.select-card",
+              "SnapshotId": "1c26314695394c768f569c60d4405c41",
+              "GeometryId": "2542x1333.client",
+              "Control": {
+                "Id": "spell:4207582",
+                "SubjectId": "spell:4207582",
+                "Role": 0,
+                "Bounds": {
+                  "Location": {
+                    "IsEmpty": false,
+                    "X": 0.5357986,
+                    "Y": 0.46061516
+                  },
+                  "Size": {
+                    "IsEmpty": false,
+                    "Width": 0.03461841,
+                    "Height": 0.08102026
+                  },
+                  "X": 0.5357986,
+                  "Y": 0.46061516,
+                  "Width": 0.03461841,
+                  "Height": 0.08102026,
+                  "Left": 0.5357986,
+                  "Top": 0.46061516,
+                  "Right": 0.57041705,
+                  "Bottom": 0.5416354,
+                  "IsEmpty": false
+                },
+                "Enabled": true,
+                "Alive": null
+              }
+            },
+            "receipt": {
+              "ProposalId": "876392916aae4a9ca335004456f943c2/combat-one-turn/1",
+              "ActionId": "combat.select-card",
+              "TimeMs": 677448618.847,
+              "Accepted": true,
+              "InputReleased": true
+            }
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-003.json",
+            "Id": "aeeade7348d343a7b4f3d3bc6dd32e29",
+            "Phase": 4,
+            "Round": 2
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-004.json",
+            "Id": "b6d5c0ba64b542638a255ee404f89c3e",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-005.json",
+            "Id": "93ed569c42c448559ad324bd5eb16237",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-006.json",
+            "Id": "dce47fd38aee49e9b9f32b0557dddc2f",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-007.json",
+            "Id": "611e78a8455944f7a6ce61895c7b44c9",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-008.json",
+            "Id": "a901b61f28a6431f831fd561711b40c3",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-009.json",
+            "Id": "f34e4ecfcd524859a8ee34ef7fa945e2",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-010.json",
+            "Id": "519d923dca8247d3a0f816acd113d2c4",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-011.json",
+            "Id": "e61796fad4604348b1541e7465cce018",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-012.json",
+            "Id": "14ed7f4031f14c01af80d06444730d09",
+            "Phase": 0,
+            "Round": null
+          },
+          {
+            "kind": "observation",
+            "file": "combat-observation-013.json",
+            "Id": "b5daf81cc88c47f587af9e38045f4ec4",
+            "Phase": 2,
+            "Round": 3
+          }
+        ]
+      }
+    },
+    "combat-observation-001.json": {
+      "sha256": "633a2a942a5ccaa0d98966add997c2ce9dc14d7abf36c8ff6a4fcf7725c2f039",
+      "excerpt": {
+        "Id": "a3daea60dc5c48d28afe2a4b344dfe6e",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": "2428566099064065624",
+        "Round": 2,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741274045481,
+        "Phase": 2,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": "1688849862594384",
+        "ActionObserved": null,
+        "Controls": [
+          {
+            "Id": "spell:4207582",
+            "SubjectId": "spell:4207582",
+            "Role": 0,
+            "Bounds": {
+              "Location": {
+                "IsEmpty": false,
+                "X": 0.5357986,
+                "Y": 0.46061516
+              },
+              "Size": {
+                "IsEmpty": false,
+                "Width": 0.03461841,
+                "Height": 0.08102026
+              },
+              "X": 0.5357986,
+              "Y": 0.46061516,
+              "Width": 0.03461841,
+              "Height": 0.08102026,
+              "Left": 0.5357986,
+              "Top": 0.46061516,
+              "Right": 0.57041705,
+              "Bottom": 0.5416354,
+              "IsEmpty": false
+            },
+            "Enabled": true,
+            "Alive": null
+          }
+        ]
+      }
+    },
+    "combat-observation-002.json": {
+      "sha256": "4859a44717456922e90d4538044ceb0b4432b434d93bbe5c0dbb06f5519bd441",
+      "excerpt": {
+        "Id": "1c26314695394c768f569c60d4405c41",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": "2428566099064065624",
+        "Round": 2,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741290463592,
+        "Phase": 2,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": "1688849862594384",
+        "ActionObserved": null,
+        "Controls": [
+          {
+            "Id": "spell:4207582",
+            "SubjectId": "spell:4207582",
+            "Role": 0,
+            "Bounds": {
+              "Location": {
+                "IsEmpty": false,
+                "X": 0.5357986,
+                "Y": 0.46061516
+              },
+              "Size": {
+                "IsEmpty": false,
+                "Width": 0.03461841,
+                "Height": 0.08102026
+              },
+              "X": 0.5357986,
+              "Y": 0.46061516,
+              "Width": 0.03461841,
+              "Height": 0.08102026,
+              "Left": 0.5357986,
+              "Top": 0.46061516,
+              "Right": 0.57041705,
+              "Bottom": 0.5416354,
+              "IsEmpty": false
+            },
+            "Enabled": true,
+            "Alive": null
+          }
+        ]
+      }
+    },
+    "combat-observation-003.json": {
+      "sha256": "92ec3d84497d0a551f42a4a04d8617c44599e884a3a186f906f399790ad36c9c",
+      "excerpt": {
+        "Id": "aeeade7348d343a7b4f3d3bc6dd32e29",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": "2428566099064065624",
+        "Round": 2,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741330079306,
+        "Phase": 4,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": "1688849862594384",
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-004.json": {
+      "sha256": "b5dea88d8071132b3aceb3da0cff203a219a2a0cf52eb968b38745f4d8a1fbff",
+      "excerpt": {
+        "Id": "b6d5c0ba64b542638a255ee404f89c3e",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741387958174,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-005.json": {
+      "sha256": "fd865695b256002c9ae71f311d4a54b806ccf9e2f663f22474955800ba4ea52a",
+      "excerpt": {
+        "Id": "93ed569c42c448559ad324bd5eb16237",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741431823079,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-006.json": {
+      "sha256": "e5a0b05f3b3f2024d2a46b967e61d2df644766c5cf133ba4c96b32bec19baf29",
+      "excerpt": {
+        "Id": "dce47fd38aee49e9b9f32b0557dddc2f",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741475516746,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-007.json": {
+      "sha256": "c9e7cf924f64d958ff4be2e7b8c6b99ff7b6a079620c614eabfbc1b397064917",
+      "excerpt": {
+        "Id": "611e78a8455944f7a6ce61895c7b44c9",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741519866132,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-008.json": {
+      "sha256": "bc33fcbb4bac82cc07698fd6af1af82754d454a349d5777471e2c943bc6d1655",
+      "excerpt": {
+        "Id": "a901b61f28a6431f831fd561711b40c3",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741564396398,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-009.json": {
+      "sha256": "abac8d5480d1acc4c94906a4868e0f97ff64932a2ce0315811cd73243562a5ff",
+      "excerpt": {
+        "Id": "f34e4ecfcd524859a8ee34ef7fa945e2",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741609113369,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-010.json": {
+      "sha256": "f6834e35a84035b6d283f1652b6074e4c416c2c8e2dfc204eb924471f15be499",
+      "excerpt": {
+        "Id": "519d923dca8247d3a0f816acd113d2c4",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741653178401,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-011.json": {
+      "sha256": "5fe74a9d027db8e96974691e7ab8f7682a3c949b6499f7482118dd16853a7c35",
+      "excerpt": {
+        "Id": "e61796fad4604348b1541e7465cce018",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741696824974,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-012.json": {
+      "sha256": "ac42ff21784aa162262ea8fb6aa11c16d29189bbaae89947caa40bcfd866a88e",
+      "excerpt": {
+        "Id": "14ed7f4031f14c01af80d06444730d09",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": null,
+        "Round": null,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741741007830,
+        "Phase": 0,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": null,
+        "ActionObserved": null,
+        "Controls": []
+      }
+    },
+    "combat-observation-013.json": {
+      "sha256": "140e0eac6942c5ee5b37e72588816bcdbeb48a6568ff3902becc1884ac90808c",
+      "excerpt": {
+        "Id": "b5daf81cc88c47f587af9e38045f4ec4",
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "EncounterId": "2428566099064065624",
+        "Round": 3,
+        "GeometryId": "2542x1333.client",
+        "ObservedUtcTicks": 639310741750098862,
+        "Phase": 2,
+        "SelectedCardSubjectId": null,
+        "CleanupConfirmed": true,
+        "PlayerSubjectId": "1688849862594384",
+        "ActionObserved": null,
+        "Controls": [
+          {
+            "Id": "spell:4207540",
+            "SubjectId": "spell:4207540",
+            "Role": 0,
+            "Bounds": {
+              "Location": {
+                "IsEmpty": false,
+                "X": 0.60385525,
+                "Y": 0.45611402
+              },
+              "Size": {
+                "IsEmpty": false,
+                "Width": 0.029897718,
+                "Height": 0.08852213
+              },
+              "X": 0.60385525,
+              "Y": 0.45611402,
+              "Width": 0.029897718,
+              "Height": 0.08852213,
+              "Left": 0.60385525,
+              "Top": 0.45611402,
+              "Right": 0.63375294,
+              "Bottom": 0.54463613,
+              "IsEmpty": false
+            },
+            "Enabled": true,
+            "Alive": null
+          }
+        ]
+      }
+    },
+    "live-combat-read-015/ui-result.json": {
+      "sha256": "5e01fa5d6b033e8e86694ce7c74242c49845aa1ae1024b5626bd2247ce6c8d0b",
+      "excerpt": {
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "Status": "cancelled",
+        "HookRestored": true,
+        "CleanupConfirmed": true,
+        "Loading": false,
+        "StatesObservedUtcTicks": 639310741290463592,
+        "CombatContext": {
+          "PlanningVisible": true,
+          "HandVisible": true,
+          "DuelCandidates": {
+            "Status": "matched",
+            "Phase": "planning",
+            "DuelId": "2428566099064065624",
+            "Round": 2,
+            "ParticipantOwnerIds": [
+              "1688849862594384",
+              "2428566099064065734",
+              "2428566099064065740"
+            ]
+          },
+          "FieldCandidates": {
+            "Rejected": [
+              {
+                "ControlIndex": 167,
+                "Kind": "card",
+                "Reason": "type-mismatch",
+                "ExpectedType": "SpellEffect",
+                "ObservedType": null
+              }
+            ],
+            "Participants": [
+              {
+                "OwnerId": "2428566099064065734",
+                "IsPlayer": false,
+                "Health": 18880,
+                "HealthHidden": false,
+                "TeamId": 1
+              },
+              {
+                "OwnerId": "2428566099064065740",
+                "IsPlayer": false,
+                "Health": 3730,
+                "HealthHidden": false,
+                "TeamId": 1
+              },
+              {
+                "OwnerId": "1688849862594384",
+                "IsPlayer": true,
+                "Health": 4608,
+                "HealthHidden": false,
+                "TeamId": 0
+              }
+            ],
+            "Cards": [
+              {
+                "TemplateId": 1596035799,
+                "SpellId": 4207540,
+                "TemplateName": "Primordial",
+                "ControlIndex": 164
+              },
+              {
+                "TemplateId": 158663651,
+                "SpellId": 4207569,
+                "TemplateName": "Reshuffle",
+                "ControlIndex": 165
+              },
+              {
+                "TemplateId": 921541606,
+                "SpellId": 4207582,
+                "TemplateName": "Fire Dragon",
+                "ControlIndex": 166
+              },
+              {
+                "TemplateId": 235884281,
+                "SpellId": 4207546,
+                "TemplateName": "Empowerment",
+                "ControlIndex": 168
+              },
+              {
+                "TemplateId": 322641447,
+                "SpellId": 4207589,
+                "TemplateName": "Wand-Fire-T8-Blade-006",
+                "ControlIndex": 169
+              },
+              {
+                "TemplateId": 1596035799,
+                "SpellId": 4207537,
+                "TemplateName": "Primordial",
+                "ControlIndex": 170
+              }
+            ]
+          }
+        },
+        "TreeSamples": 1
+      }
+    },
+    "live-combat-read-026/ui-result.json": {
+      "sha256": "730a79952a49b5392343b92ff29f02a0ac09cc427775bea33673430a9d19f7ac",
+      "excerpt": {
+        "Target": {
+          "Handle": 1911949122,
+          "ProcessId": 15752,
+          "StartedUtcTicks": 639310499980145056,
+          "ProcessName": "WizardGraphicalClient",
+          "ImagePath": "C:\\ProgramData\\KingsIsle Entertainment\\Wizard101\\Bin\\WizardGraphicalClient.exe",
+          "ImageSha256": "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+        },
+        "Status": "cancelled",
+        "HookRestored": true,
+        "CleanupConfirmed": true,
+        "Loading": false,
+        "StatesObservedUtcTicks": 639310741750098862,
+        "CombatContext": {
+          "PlanningVisible": true,
+          "HandVisible": true,
+          "DuelCandidates": {
+            "Status": "matched",
+            "Phase": "planning",
+            "DuelId": "2428566099064065624",
+            "Round": 3,
+            "ParticipantOwnerIds": [
+              "1688849862594384",
+              "2428566099064065734",
+              "2428566099064065740"
+            ]
+          },
+          "FieldCandidates": {
+            "Rejected": [
+              {
+                "ControlIndex": 168,
+                "Kind": "card",
+                "Reason": "type-mismatch",
+                "ExpectedType": "SpellEffect",
+                "ObservedType": null
+              },
+              {
+                "ControlIndex": 172,
+                "Kind": "card",
+                "Reason": "type-mismatch",
+                "ExpectedType": "SpellEffect",
+                "ObservedType": null
+              }
+            ],
+            "Participants": [
+              {
+                "OwnerId": "2428566099064065734",
+                "IsPlayer": false,
+                "Health": 17190,
+                "HealthHidden": false,
+                "TeamId": 1
+              },
+              {
+                "OwnerId": "2428566099064065740",
+                "IsPlayer": false,
+                "Health": 329,
+                "HealthHidden": false,
+                "TeamId": 1
+              },
+              {
+                "OwnerId": "1688849862594384",
+                "IsPlayer": true,
+                "Health": 4126,
+                "HealthHidden": false,
+                "TeamId": 0
+              }
+            ],
+            "Cards": [
+              {
+                "TemplateId": 1596035799,
+                "SpellId": 4207540,
+                "TemplateName": "Primordial",
+                "ControlIndex": 166
+              },
+              {
+                "TemplateId": 158663651,
+                "SpellId": 4207569,
+                "TemplateName": "Reshuffle",
+                "ControlIndex": 167
+              },
+              {
+                "TemplateId": 235884281,
+                "SpellId": 4207546,
+                "TemplateName": "Empowerment",
+                "ControlIndex": 169
+              },
+              {
+                "TemplateId": 322641447,
+                "SpellId": 4207589,
+                "TemplateName": "Wand-Fire-T8-Blade-006",
+                "ControlIndex": 170
+              },
+              {
+                "TemplateId": 1596035799,
+                "SpellId": 4207537,
+                "TemplateName": "Primordial",
+                "ControlIndex": 171
+              }
+            ]
+          }
+        },
+        "TreeSamples": 1
+      }
+    }
+  }
+}
