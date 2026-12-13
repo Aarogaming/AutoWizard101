@@ -823,6 +823,33 @@ HEAD `8a2322b3`. No survivors.
 - "Dealer" for the job runner (11-23) beside "scheduler" and "deck host": the same component
   under a metaphor, used once; no second implementation behind it.
 
+## Run 15: aw101.claude, L9 and L10
+
+Same slice. Checked at HEAD `cafff2f9`.
+
+### P29. The owner teaches by example; agents build the example
+
+**L9, owner as teacher.** 11-24 (Gemini chat): "I was trying to give examples, please, try to
+make something vague enough yet bounded, that we can give you creative freedom". The owner's
+messages give one instance and mean the class: Flappy Bird for a genre (P28), the Bazaar for an
+auction service, a potion below a health percentage for a recovery rule, a gas/ice/plasma state
+for an attribute axis (12-13).
+
+**L10, on agents.** The failure is literal transcription. At HEAD the Bazaar example became four
+names in the W101 pack (`RG-UNIVERSAL-NAMES-C1`), and on 12-12 I turned the owner's "job card
+deck or combat deck?" question into a proposal to split the word, which the owner corrected
+the same day (`RG-CARD-ONTOLOGY-01`).
+
+**Cross-check.** `RG-UNIVERSAL-NAMES-01` fixes names after the fact; nothing asks the agent to
+name the class before building. Not a runtime decision.
+
+### Dropped this run
+
+- Studio 5000 ladder logic (L10): a PLC scans fresh inputs every cycle, a game reading can be
+  stale. Covered by `PROP-HELD-READING-01` (P7), which refuses stale tags.
+- Genetics and Hox for cards (12-13, L10): the known failure is biological names in code,
+  covered by `RG-NAMING-01` and noted in `PROP-CARD-GENOME-01`.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -839,6 +866,7 @@ Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
 Run 11: P25 as `RG-CARD-ONTOLOGY-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
 Run 12: P27 as `PROP-OBSERVE-ADVICE-01`.
 Run 13: P28 as `PROP-GENRE-PROGRAMS-01`.
+Run 15: P29 as `RG-EXAMPLE-IS-A-CLASS-01`.
 
 ## Next runs
 
