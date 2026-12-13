@@ -808,6 +808,21 @@ that the ladder lacks (a grid-match search).
 - "minecraft just maps differently" (12-12): the skeleton's soft paths already let each pack
   mount its own map shape.
 
+## Run 14: aw101.claude, L6 and L7
+
+Same slice as run 13; messages naming, renaming or contrasting terms read in full. Checked at
+HEAD `8a2322b3`. No survivors.
+
+### Dropped this run
+
+- Maelstrom and Marionette (12-08, 12-11): two names, one split, defined once in `PRODUCT.md`
+  (Surface plane and Process plane) and used that way in code (`marionette_process`); no drift.
+- "you called it expensive, but it's processing on local hardware, so it's only taking time"
+  (11-21): one mention, about an agent's habit, with no code or rule that prices local work.
+- "isn't Maelstrom supposed to be doing the working" (12-08): `RG-MAINLOOP-01`.
+- "Dealer" for the job runner (11-23) beside "scheduler" and "deck host": the same component
+  under a metaphor, used once; no second implementation behind it.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
