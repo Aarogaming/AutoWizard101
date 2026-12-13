@@ -871,6 +871,26 @@ session samples all. Added to `PROP-QUIET-MONITOR-01` as its second trigger.
 - Cheat Engine, iCue and an IDE with games as workspaces (11-10), a video editor for routines
   (11-12): the Studio and workspace model carry these.
 
+## Run 17: aw101.codex, L8
+
+Slice: the short Codex owner messages that float an idea ("what if", "can we", "I wonder"), read
+in full. Checked at HEAD `5e1b99a0`. No survivors.
+
+### Dropped this run
+
+- Read the quest locations and reuse the quest arrow (11-20): `quest_arrow_detector.rs` in
+  `maelstrom-reflex`, registered.
+- Toggle the map with N and retry before giving up (11-20): `RG-WAIT-01`, and map toggling is
+  referenced in `loop_timing.rs` and `universal_name.rs`.
+- A short mode that stops at a goal (11-21): `goal_count_exit.json`.
+- School-aware snack suggestions (11-10): `pet_pavilion_orchestrator.rs`.
+- Maelstrom emitting a fleet of per-game bots (11-04), and registering as an input device
+  (11-09): single mentions, outside the one-input-owner boundary as stated.
+
+**Saturation.** Runs 16 and 17 added no survivor, which meets the owner's stop rule, so the
+recurring pass ends here. Not read: the aw101.codex L9 and L10 cells, and every Aaroneous and
+devtools cell except the run-1 keyword sample. A later pass can start from those.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
