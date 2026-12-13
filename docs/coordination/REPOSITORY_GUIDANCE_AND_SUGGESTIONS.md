@@ -153,6 +153,16 @@ data; the loader rejects ids missing from the capability registry. Acceptance: n
 `minecraft.` id in `achievement_constellation.rs` outside tests, and the same tree loads from
 the two pack files.
 
+### PROP-OBSERVE-ADVICE-01: in Observe, card coils become advice for the player
+
+Status: proposed (pattern P27). The owner asked for help while playing (11-25, 11-28). The W101
+combat coach exists but runs only in the offline `maelstrom-replay` and `maelstrom-combat-log`
+binaries. Proposal: under `Observe`, a rung program's card coils render on the overlay as
+advice and are recorded like dispatch receipts, with zero input; `PROP-SHADOW-01`'s comparison
+grades them against what the player did. Engine gap: an advice sink for card coils. No new
+decision code. Acceptance: in replay under `Observe`, a program that would dispatch a card emits
+one advice record and no input, and the record is matched to the player's next action.
+
 ## B. Guidance for how the repository works
 
 | ID | Guidance | Source | Twin |
@@ -209,3 +219,4 @@ the two pack files.
 | 2026-12-12 | — | Pattern run 9 (aw101.gemini L3+L4) added `RG-RULE-SOURCE-01` and `RG-SCRIPT-RATCHET-01`. No match in `PROPOSED_CHANGES.md`: its "provenance" entries (`PROP-EXTERNAL-PRIOR-TRUST-01`, the skeleton recorder) concern game facts, not rules. The first rule's runtime twin is that game-fact provenance. No duplicates. |
 | 2026-12-12 | — | Pattern run 10 (aw101.gemini L1+L2) added `PROP-QUIET-MONITOR-01` and `RG-FREEZE-BEFORE-RETIRE-01`. Against `PROPOSED_CHANGES.md`: the second generalizes the evidence gate of Codex's `PROP-RUST-UI-01` (C#/Rust parity tests before retiring `ProjectMaelstrom.exe`), which the 12-05 removal skipped. Complementary pair. The first has no match there; the closest is the `BoundedJitterPoller` cadence guard, which bounds jitter and does not skip sampling. No duplicates. |
 | 2026-12-12 | — | Pattern run 11 (aw101.gemini L6+L7) added `PROP-PACK-ACHIEVEMENTS-01` and `RG-LOADOUT-NAME-01`. Against `PROPOSED_CHANGES.md`: the first complements Codex's `PROP-MC-ACHIEVEMENT-OPERATIONS-01`, which builds Minecraft achievement operations; their track ids are what would move into `games/minecraft/achievements.json`. No match for the second. No duplicates. |
+| 2026-12-12 | — | Pattern run 12 (aw101.gemini L8+L9+L10, row complete) added `PROP-OBSERVE-ADVICE-01`. Against `PROPOSED_CHANGES.md`: complements Codex's parked `PROP-COPILOT-01`, which shares control and still names removed C# files (`OperationScheduler.cs`, `OverlayHudForm.cs`); this one takes no input. It reuses `PROP-SHADOW-01`'s comparison to grade the advice. No duplicates. |

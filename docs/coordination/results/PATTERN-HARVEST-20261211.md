@@ -720,6 +720,45 @@ gates.
 - 11-27 input/output grouping of crates (data and vision in, navigation and actions out): the
   data service and the lease already split it; no drift found.
 
+## Run 12: aw101.gemini, L8, L9 and L10 (row complete)
+
+Same slice as runs 9 to 11. Checked at HEAD `e50fde48`.
+
+### P27. Advise the player while they play, from the same rungs
+
+**L9.** The owner as player asked for help without handing over the game. 11-28: "i'm questing
+in polaris, so if you can help, that would be great". 11-25: "I'm trying to build the craftable
+fire and life school cards right now ... can you help me set those up". Both came while the
+owner held the input.
+
+**Cross-check at HEAD.** The advice exists, offline. `combat_coach.rs` in `maelstrom-w101` has
+`suggest_card` and `suggest_observed_card`, but their only callers are two offline binaries,
+`maelstrom-replay` and `maelstrom-combat-log`. Nothing on the live loop calls them, and the
+overlay draws the spell-deck book, not advice. Codex's `PROP-COPILOT-01` is parked and still
+names the removed C# files (`OperationScheduler.cs`, `OverlayHudForm.cs`); it also shares
+control, with Maelstrom acting while the user steers.
+
+**L10.** Advice in the middle of a battle is the interruption P18 warned about. It belongs on
+the overlay the player can glance at, not in a prompt.
+
+**Rung form.** No new decision code. In `Observe`, a rung program's `card_coils` render as
+advice ("next: cast X") instead of dispatching, so the advice is the decision the program would
+make in `Play`. Engine gap, game-neutral: an advice sink for card coils under `Observe`, drawn by
+the overlay and recorded like a dispatch receipt so it can be graded against what the player did
+(the comparison `PROP-SHADOW-01` already makes).
+
+### Dropped this run
+
+- L8, ideas that seemed to die: the locked-item whitelist (11-27) is built
+  (`inventory_lock_vision.rs`, `inventory_manager.rs`); the ladder logic on the back of a card
+  (11-23) is drawn by `overlay_renderer.rs`; offline minigame replay (11-22) exists for the pet
+  dance (`dance_parity.rs`).
+- L10, Rust ownership as an operating standard (11-26): a borrow cannot be taken back, but the
+  user can always take the lease. The code models that: leases carry a generation that a takeover
+  revokes (`revoke_lease_generation` in `deck_pipe_server.rs`), so the analogy has not misled it.
+- L10, "no point in raking your lawn in a hurricane" (11-29, tidy proposals after the
+  brainstorm): the tidy happened; Codex folded the duplicates into C1–C3 on 12-01.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
@@ -734,6 +773,7 @@ Run 8: P19 as `PROP-LOCATE-NOT-CHAIN-01`, P20 as `PROP-ONE-MEMORY-TRUST-01`.
 Run 9: P21 as `RG-RULE-SOURCE-01`, P22 as `RG-SCRIPT-RATCHET-01` and a section D row.
 Run 10: P23 as `PROP-QUIET-MONITOR-01`, P24 as `RG-FREEZE-BEFORE-RETIRE-01`.
 Run 11: P25 as `RG-LOADOUT-NAME-01`, P26 as `PROP-PACK-ACHIEVEMENTS-01`.
+Run 12: P27 as `PROP-OBSERVE-ADVICE-01`.
 
 ## Next runs
 
