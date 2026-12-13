@@ -141,7 +141,7 @@ cadence for the whole loop from two literals (15 and 100 ms). Proposal: a `sense
 program sets `sense.{pool}.quiet` when a pool is at its cap and clears it on a `TON` from the
 ETA tag; the cadences move to `/policy/cadence`. Engine gap: the data supply honours a per-tag
 quiet coil and due time. Acceptance: in replay, a full pool is not sampled until its due time
-or an event on its tag, and an unexpected refill still wakes it.
+or an event on its tag, and an unexpected refill still wakes it. Second trigger (owner, 11-13, "like an MoE"): during live play a tag that no rung or subscriber consumes is not sampled; a learning session samples everything.
 
 ### PROP-PACK-ACHIEVEMENTS-01: achievement tracks come from packs, not the kernel
 

@@ -850,6 +850,27 @@ name the class before building. Not a runtime decision.
 - Genetics and Hox for cards (12-13, L10): the known failure is biological names in code,
   covered by `RG-NAMING-01` and noted in `PROP-CARD-GENOME-01`.
 
+## Run 16: aw101.codex, L1 and L2
+
+Slice: 1,228 Codex owner messages; the 45 short ones carrying an analogy read in full. Checked
+at HEAD `e791dce8`. No new survivors; one refinement.
+
+**Refinement to P23.** 11-13: "similar to how an MoE activates ... It only actively reads what's
+looking to be consumed for live play, for learning it looks at everything". This is the demand
+side of P23: a tag no rung or subscriber consumes needs no live sampling, while a learning
+session samples all. Added to `PROP-QUIET-MONITOR-01` as its second trigger.
+
+### Dropped this run
+
+- OBD2 freeze frame and PLC scan snapshot (11-12): built. `FlightRecorderBuffer` in
+  `maelstrom_vm.rs` keeps a ring of frames, and `platform_runner.rs` dumps it on sensor
+  disagreement, innovation outliers, unreadable vitals and the deadman watchdog.
+- Rolling diff "show only what this image didn't show" (11-22): delta vision, settled.
+- Loading screen as a pause (11-09), on-screen countdown (11-12), a fail-safe (11-11): AGENTS.md
+  NORMAL mode and the pre-resume countdown.
+- Cheat Engine, iCue and an IDE with games as workspaces (11-10), a video editor for routines
+  (11-12): the Studio and workspace model carry these.
+
 ## Register queue
 
 Moved to [Repository Guidance and Suggestions](../REPOSITORY_GUIDANCE_AND_SUGGESTIONS.md):
